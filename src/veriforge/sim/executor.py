@@ -22,6 +22,7 @@ from veriforge.model.expressions import (
     Identifier,
     PartSelect,
     RangeSelect,
+    StringLiteral,
 )
 from veriforge.model.statements import (
     BlockingAssign,
@@ -101,12 +102,21 @@ def _wait_events(condition: Expression) -> list[SensitivityEdge]:
 
 
 class DisableBlock(Exception):
-    """Raised by 'disable' statement to exit a named block."""
+    """Raised by 'disable' statement to exit a named block.
+
+    `sv_functions.lower_disable` has already turned every disable of an
+    enclosing block or task into flags; one that still gets here is caught by
+    a named block of the calling stack (a task disabling its caller's block),
+    or escapes with the message below.
+    """
 
     __slots__ = ("target",)
 
     def __init__(self, target: str) -> None:
-        super().__init__()
+        super().__init__(
+            f"disable {target}: no block or task named {target!r} is active in this process "
+            "(`disable fork` and disabling another process's block are not supported)"
+        )
         self.target = target
 
 
@@ -184,6 +194,10 @@ class StatementExecutor:  # cm:c2f9a1
         "_dump_request",
         "_dump_session",
         "_function_map",
+        "_monitor",
+        "_monitor_last",
+        "_monitor_on",
+        "_strobes",
         "_task_map",
         "_vcd_filename",
         "_write_buffer",
@@ -191,6 +205,7 @@ class StatementExecutor:  # cm:c2f9a1
         "evaluator",
         "loop_limit",
         "nba_queue",
+        "plusargs",
         "time",
     )
 
@@ -217,6 +232,15 @@ class StatementExecutor:  # cm:c2f9a1
         # $dumpoff/$dumpon/$dumpall/$dumpflush/$dumplimit calls, as
         # (task, arg), applied by the scheduler with the request.
         self._dump_ctl: list[tuple[str, int]] = []
+        # The postponed region (`postponed`): queued $strobe calls, and the
+        # active $monitor with the values it last printed (None: print at the
+        # next one, after `$monitor` or `$monitoron`).
+        self._strobes: list[tuple[SystemTaskCall, EvalContext]] = []
+        self._monitor: tuple[SystemTaskCall, EvalContext] | None = None
+        self._monitor_last: tuple[tuple[int, int, int], ...] | None = None
+        self._monitor_on = True
+        # `+name` arguments for $test$plusargs / $value$plusargs (none by default).
+        self.plusargs: list[str] = []
 
     def execute(self, stmt: Statement, ctx: EvalContext) -> None:  # noqa: PLR0911, PLR0912, PLR0915
         """Execute a statement tree, mutating ctx."""
@@ -1286,12 +1310,28 @@ class StatementExecutor:  # cm:c2f9a1
             self._write_buffer += self._format_display(task, ctx)
             return
 
-        if name in ("$monitor",):
-            text = self._format_display(task, ctx)
-            self.display_output.append(text)
+        if name == "$strobe":
+            self._strobes.append((task, ctx))
             return
 
-        if name in ("$finish", "$stop"):
+        if name in VALUE_SYSTEM_FUNCTIONS:
+            # (`$sscanf(...);` and friends as a statement: the value is discarded.)
+            self.evaluator.eval(FunctionCall(task.task_name, list(task.arguments)), ctx)
+            return
+
+        if name == "$monitor":
+            self._monitor, self._monitor_last = (task, ctx), None
+            return
+
+        if name == "$monitoroff":
+            self._monitor_on = False
+            return
+
+        if name == "$monitoron":
+            self._monitor_on, self._monitor_last = True, None
+            return
+
+        if name in ("$finish", "$stop", "$exit"):
             raise StopExecution()
 
         if name in ("$time", "$realtime", "$stime"):
@@ -1318,6 +1358,37 @@ class StatementExecutor:  # cm:c2f9a1
             return
 
         # Unknown system task — ignore silently
+
+    @property
+    def has_postponed(self) -> bool:
+        """True when `postponed` has anything to do."""
+        return bool(self._strobes) or (self._monitor is not None and self._monitor_on)
+
+    # cm:3e6b0c
+    def postponed(self) -> None:
+        """The end of a time step (IEEE 1800-2017 4.4.2.9): the active $monitor
+        if one of its arguments other than `$time` (`$stime`, `$realtime`)
+        changed since it last printed, then each queued $strobe with the
+        values now (Icarus's order, also at `$finish`). Every engine's
+        scheduler calls this once per step, after the last event at that time
+        (they used to print a $strobe never and a $monitor once, when called)."""
+        if self._monitor is not None and self._monitor_on:
+            task, ctx = self._monitor
+            values = []
+            for arg in task.arguments:
+                if isinstance(arg, StringLiteral) or _reads_time(arg):
+                    continue
+                v = self.evaluator.eval(arg, ctx)
+                values.append((v.val, v.mask, v.width))
+            key = tuple(values)
+            if key != self._monitor_last:
+                self._monitor_last = key
+                self.display_output.append(self._write_buffer + self._format_display(task, ctx))
+                self._write_buffer = ""
+        strobes, self._strobes = self._strobes, []
+        for task, ctx in strobes:
+            self.display_output.append(self._write_buffer + self._format_display(task, ctx))
+            self._write_buffer = ""
 
     def _format_display(self, task: SystemTaskCall, ctx: EvalContext) -> str:
         """Format $display arguments into a string, handling Verilog format strings."""
@@ -1654,3 +1725,27 @@ def _case_match(case_type: str, sel: Value, item: Value) -> bool:
         return (sel.val & ~dc) == (item.val & ~dc)
 
     return sel.val == item.val
+
+
+_TIME_FUNCTIONS = frozenset(("$time", "$stime", "$realtime"))
+# System functions that write an argument back; the reference executor alone
+# has code for them (as a task, they run for that side effect).
+VALUE_SYSTEM_FUNCTIONS = frozenset(
+    (
+        "$sscanf",
+        "$value$plusargs",
+        "$test$plusargs",
+        "$dist_uniform",
+        "$dist_normal",
+        "$dist_exponential",
+        "$dist_poisson",
+        "$dist_chi_square",
+        "$dist_t",
+        "$dist_erlang",
+    )
+)
+
+
+def _reads_time(expr: Expression) -> bool:
+    """True if *expr* reads the simulation time (a $monitor change ignores it)."""
+    return any(isinstance(n, FunctionCall) and n.name.lower() in _TIME_FUNCTIONS for n in expr.walk())

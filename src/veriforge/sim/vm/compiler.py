@@ -93,6 +93,14 @@ class ProcessType(Enum):
     INITIAL = auto()
 
 
+class NeedsReference(NotImplementedError):  # cm:a91f37
+    """A process uses a system task or function the VM has no opcode for.
+
+    The process is then run by the reference executor as a coroutine, like a
+    process with timing controls (it used to stop the whole build).
+    """
+
+
 class CompiledProcess:
     """A compiled process ready for VM execution.
 
@@ -102,9 +110,19 @@ class CompiledProcess:
         sensitivity:   Set of signal IDs that trigger re-execution.
         edge_signals:  Dict of sig_id → "posedge"/"negedge" for sequential.
         source_block:  Reference to original AST block (for debug/initial).
+        reference_only: Run by the reference executor (see `NeedsReference`).
     """
 
-    __slots__ = ("edge_signals", "has_timing", "process_type", "program", "self_sens", "sensitivity", "source_block")
+    __slots__ = (
+        "edge_signals",
+        "has_timing",
+        "process_type",
+        "program",
+        "reference_only",
+        "self_sens",
+        "sensitivity",
+        "source_block",
+    )
 
     def __init__(
         self,
@@ -122,6 +140,7 @@ class CompiledProcess:
         self.edge_signals = edge_signals or {}
         self.source_block = source_block
         self.has_timing = has_timing
+        self.reference_only = False
         # A combinational block's sensitivity signals it also writes: its own
         # change to one doesn't re-trigger it (IEEE 1364-2005 9.7.5).
         self.self_sens: frozenset[int] = frozenset()
@@ -877,7 +896,11 @@ class Compiler:  # cm:8c1e4a
         """Compile always blocks."""
         for block in module.always_blocks:
             program: list[tuple[int, int, int]] = []
-            has_timing = self._compile_stmt(block.body, program)
+            reference_only = False
+            try:
+                has_timing = self._compile_stmt(block.body, program)
+            except NeedsReference:
+                program, has_timing, reference_only = [], True, True
             program.append(instr(Op.PROC_END))
 
             sensitivity, edges = self._always_sensitivity(block)
@@ -895,7 +918,8 @@ class Compiler:  # cm:8c1e4a
                 source_block=block,
                 has_timing=has_timing,
             )
-            if ptype is ProcessType.COMBINATIONAL:
+            proc.reference_only = reference_only
+            if ptype is ProcessType.COMBINATIONAL and not reference_only:
                 not_written = set(sensitivity)
                 self._collect_stmt_writes(block.body, not_written)  # (removes the written ids)
                 proc.self_sens = frozenset(sensitivity - not_written)
@@ -910,7 +934,11 @@ class Compiler:  # cm:8c1e4a
         """
         for block in module.initial_blocks:
             program: list[tuple[int, int, int]] = []
-            has_timing = self._compile_stmt(block.body, program)
+            reference_only = False
+            try:
+                has_timing = self._compile_stmt(block.body, program)
+            except NeedsReference:
+                program, has_timing, reference_only = [], True, True
             program.append(instr(Op.PROC_END))
 
             proc = CompiledProcess(
@@ -920,6 +948,7 @@ class Compiler:  # cm:8c1e4a
                 source_block=block,
                 has_timing=has_timing,
             )
+            proc.reference_only = reference_only
             self.processes.append(proc)
 
     # ── Expression compilation ───────────────────────────────────
@@ -2042,6 +2071,8 @@ class Compiler:  # cm:8c1e4a
             self._compile_user_function(func, call, program)
             return
 
+        if name.startswith("$"):
+            raise NeedsReference(f"VM bytecode compiler: no opcode for system function '{name}'")
         raise NotImplementedError(
             f"VM bytecode compiler: unknown function '{name}' — user-defined functions not yet supported"
         )
@@ -2476,7 +2507,7 @@ class Compiler:  # cm:8c1e4a
 
         # -- Disable statement --
         if stype is DisableStatement:
-            raise NotImplementedError("'disable' statement is not supported in VM bytecode compilation")
+            raise NeedsReference("'disable' of a block outside this process (sv_functions.lower_disable)")
 
         # -- Event trigger (-> event) --
         if stype is EventTrigger:
@@ -2580,6 +2611,10 @@ class Compiler:  # cm:8c1e4a
             return False
         name = task.task_name.lower()
 
+        if name in ("$monitor", "$monitoron", "$monitoroff", "$strobe"):
+            # (The reference executor's postponed region: StatementExecutor.postponed.)
+            raise NeedsReference(f"VM bytecode compiler: {name} runs on the reference executor")
+
         if name in ("$display", "$write", "$monitor"):
             # Check if first argument is a format string
             fmt_id = 0  # 0 = no format string
@@ -2617,7 +2652,7 @@ class Compiler:  # cm:8c1e4a
                 program.append(instr(Op.SYS_DISPLAY, len(value_args) | (fmt_id << 16), fmt_id))
             return False
 
-        if name in ("$finish", "$stop"):
+        if name in ("$finish", "$stop", "$exit"):  # ($exit: no program blocks, so $finish)
             program.append(instr(Op.SYS_FINISH))
             return False
 
@@ -2680,7 +2715,7 @@ class Compiler:  # cm:8c1e4a
             # executor, which handles VCD creation natively.
             return True
 
-        raise NotImplementedError(f"VM bytecode compiler: unknown system task '{name}' not yet supported")
+        raise NeedsReference(f"VM bytecode compiler: no opcode for system task '{name}'")
 
     # ── Expression width inference ───────────────────────────────
 

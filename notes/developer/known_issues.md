@@ -22,10 +22,11 @@ simulation, so all four engines run them the same way (Icarus-checked,
 
 - `disable` of a block another process is running (a fork branch's, another
   `initial`'s; sv-tests 9.6.2 `disable_other`), `disable fork`, `wait fork`:
-  every engine rejects them (reference raises `DisableBlock`, vm/compiled
-  `NotImplementedError`).
+  every engine stops with the same `DisableBlock` message when one runs (vm
+  runs the process on the reference executor).
 - A fork started again while its branches still run (`join_none` in a loop
-  at one time) runs each branch once. Forks inside tasks stay sequential.
+  at one time) runs each branch once. Forks inside tasks and functions run
+  their branches in order.
 - `q <= #d v` keeps up to 32 updates in flight per statement; with an event
   (`q <= @(posedge c) v`) the queued updates wait for successive events.
 - `force`/`assign` of a select or concatenation, and `force` of a net with no
@@ -33,6 +34,34 @@ simulation, so all four engines run them the same way (Icarus-checked,
 - An `@(...)`/`wait` in a vm/compiled timed process sees changes at the end
   of a time step (`_coro_poll_waits`), not between delta cycles: a glitch
   that returns within one step is missed.
+
+### System tasks and functions: what is still missing
+
+**Status**: Open (2026-11-23). A process calling a system task or function
+that vm/vm-fast have no opcode for runs on the reference executor
+(`vm.compiler.NeedsReference`; compiled: `_has_reference_tasks`), so the
+engines agree, but these are still wrong on reference itself:
+
+- `$timeformat`/`%t` and `$printtimescale`: `timescale` and fractional
+  delays aren't modelled (`#12.5` rounds to 13), so `%t` prints raw units.
+- `$cast`, `$typename`, `$bitstoshortreal`/`$shortrealtobits`, `$ftell`,
+  `$ferror`, `$dumpports`: unknown tasks are ignored and unknown functions
+  read x (sv-tests 6.24, 20.5, 20.6, 21.3, 21.7).
+- No way to pass plusargs: `$test$plusargs`/`$value$plusargs` always report
+  none (`StatementExecutor.plusargs` is empty).
+- When a `$monitor` and a `$strobe` print in the same step, the monitor
+  goes first. Icarus orders them by when the monitored value first changed
+  relative to the `$strobe` call; IEEE leaves the order open.
+- An argument evaluated after a side-effecting call in the same `$display`
+  (`$display(seed, $dist_t(seed, 4))`) reads the old value; Icarus evaluates
+  the call first. IEEE leaves the order open.
+- The VM's own `$monitor` machinery (`SYS_MONITOR`, `monitor_programs`,
+  `_fire_monitors`) is no longer reached and can be removed.
+- A NaN result is always the canonical `7ff8...` (`reals.CANONICAL_NAN`);
+  Icarus keeps the hardware's sign (`$sqrt(-1.0)` is `fff8...`).
+- The reference engine doesn't see a forked `Clock`'s first rise at t=0 as a
+  posedge (vm and compiled do, as Icarus does with `#0 clk = 1`), so a
+  clocked process lags one edge behind there.
 
 ### Source locations of preprocessed files are preprocessed-text lines
 

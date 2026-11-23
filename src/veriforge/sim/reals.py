@@ -79,7 +79,57 @@ DISPLAY_MARKER = "$__vf_rdisp"
 # `$__vf_real(op, a, b)` operations. a and b are double bit patterns, except
 # ITOR_S/ITOR_U's a (an integer of b bits, b > 0) and the unary ops' b (0).
 ITOR_S, ITOR_U, ADD, SUB, MUL, DIV, POW, LT, LE, EQ, RTOI, TRUNC = range(12)
+# The real math functions (IEEE 1800-2017 20.8.2), as C's libm computes them
+# (`$ln(0)` is -inf, a domain error NaN); ATAN2 and HYPOT take b, the rest
+# ignore it.
+(
+    LN,
+    LOG10,
+    EXP,
+    SQRT,
+    FLOOR,
+    CEIL,
+    SIN,
+    COS,
+    TAN,
+    ASIN,
+    ACOS,
+    ATAN,
+    SINH,
+    COSH,
+    TANH,
+    ASINH,
+    ACOSH,
+    ATANH,
+    ATAN2,
+    HYPOT,
+) = range(12, 32)
 COMPARE_OPS = frozenset((LT, LE, EQ))  # (1-bit results; the others are 64 bits)
+MATH_FUNCTIONS = {
+    "$ln": LN,
+    "$log10": LOG10,
+    "$exp": EXP,
+    "$sqrt": SQRT,
+    "$floor": FLOOR,
+    "$ceil": CEIL,
+    "$sin": SIN,
+    "$cos": COS,
+    "$tan": TAN,
+    "$asin": ASIN,
+    "$acos": ACOS,
+    "$atan": ATAN,
+    "$sinh": SINH,
+    "$cosh": COSH,
+    "$tanh": TANH,
+    "$asinh": ASINH,
+    "$acosh": ACOSH,
+    "$atanh": ATANH,
+    "$atan2": ATAN2,
+    "$hypot": HYPOT,
+    "$pow": POW,
+}
+_MATH_BINARY = frozenset((ATAN2, HYPOT, POW))
+_OUTPUT_ARG_FUNCTIONS = frozenset(("$sscanf", "$value$plusargs", "$fscanf"))
 _BINARY = {"+": ADD, "-": SUB, "*": MUL, "/": DIV, "**": POW}
 _SIGN = 1 << 63
 # Every NaN a real operation makes (C and Python alike would otherwise keep
@@ -149,6 +199,64 @@ def _power(a: float, b: float) -> float:
         return math.inf if a == 0.0 else math.nan
 
 
+def _log(f: Callable[[float], float]) -> Callable[[float], float]:
+    def g(x: float) -> float:
+        if x == 0.0:
+            return -math.inf
+        if not x > 0.0:  # (negative or NaN)
+            return math.nan
+        return f(x)
+
+    return g
+
+
+def _rounding(f: Callable[[float], int]) -> Callable[[float], float]:
+    return lambda x: x if math.isinf(x) or math.isnan(x) else float(f(x))
+
+
+def _atanh(x: float) -> float:
+    if abs(x) == 1.0:
+        return math.copysign(math.inf, x)
+    return math.atanh(x)
+
+
+_MATH_UNARY: dict[int, Callable[[float], float]] = {
+    LN: _log(math.log),
+    LOG10: _log(math.log10),
+    EXP: math.exp,
+    SQRT: math.sqrt,
+    FLOOR: _rounding(math.floor),
+    CEIL: _rounding(math.ceil),
+    SIN: math.sin,
+    COS: math.cos,
+    TAN: math.tan,
+    ASIN: math.asin,
+    ACOS: math.acos,
+    ATAN: math.atan,
+    SINH: math.sinh,
+    COSH: math.cosh,
+    TANH: math.tanh,
+    ASINH: math.asinh,
+    ACOSH: math.acosh,
+    ATANH: _atanh,
+}
+
+
+def _math(op: int, x: float, y: float) -> float:
+    """A math function as C's libm gives it: Python raises where C returns
+    NaN (a domain error) or an infinity (overflow)."""
+    try:
+        if op == ATAN2:
+            return math.atan2(x, y)
+        if op == HYPOT:
+            return math.hypot(x, y)
+        return _MATH_UNARY[op](x)
+    except ValueError:
+        return math.nan
+    except OverflowError:
+        return math.copysign(math.inf, x) if op == SINH else math.inf
+
+
 def real_op(op: int, a: int, a_mask: int, a_width: int, b: int) -> tuple[int, int]:
     """``$__vf_real(op, a, b)``: (value, width). *a_mask* matters only to
     ITOR_S/ITOR_U (a real's bits are never x)."""
@@ -176,6 +284,8 @@ def real_op(op: int, a: int, a_mask: int, a_width: int, b: int) -> tuple[int, in
         r = _divide(x, y)
     elif op == POW:
         r = _power(x, y)
+    elif LN <= op <= HYPOT:
+        r = _math(op, x, y)
     else:
         raise ValueError(f"$__vf_real: unknown operation {op}")
     return (CANONICAL_NAN if math.isnan(r) else to_bits(r)), 64
@@ -421,11 +531,20 @@ class _Lowerer:
             return self.real(args[0]), False
         if name == "$bitstoreal" and args:
             return WidthCast(_lit32(64), self.integral(args[0])), True
+        math_op = MATH_FUNCTIONS.get(name)
+        if math_op is not None and len(args) == (2 if math_op in _MATH_BINARY else 1):
+            second = self.real(args[1]) if math_op in _MATH_BINARY else None
+            return _call(math_op, self.real(args[0]), second), True
         if name in ("$signed", "$unsigned") and args:
             inner, is_real = self.lower(args[0])
             if is_real:
                 raise TypeError(f"{e.name} of a real")
             return FunctionCall(e.name, [inner], loc=e.loc), False
+        if name in _OUTPUT_ARG_FUNCTIONS:
+            # (An output argument stays a name: a real one gets the double's bits.)
+            return FunctionCall(
+                e.name, [a if self.is_real_target(a) else self.integral(a) for a in args], loc=e.loc
+            ), False
         func = self.scope.functions.get(e.name)
         if func is not None:
             real_ports = [_is_real_port(p) for p in func.ports]
@@ -570,12 +689,9 @@ def _mentions_real(module: Module) -> bool:
             return True
         if getattr(node, "return_kind", None) in ("real", "realtime"):
             return True
-        if isinstance(node, FunctionCall) and node.name.lower() in (
-            "$realtime",
-            "$itor",
-            "$rtoi",
-            "$realtobits",
-            "$bitstoreal",
+        if isinstance(node, FunctionCall) and (
+            node.name.lower() in ("$realtime", "$itor", "$rtoi", "$realtobits", "$bitstoreal")
+            or node.name.lower() in MATH_FUNCTIONS
         ):
             return True
     return False

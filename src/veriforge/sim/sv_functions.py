@@ -1736,8 +1736,8 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
     ``release`` wrote ``lhs = ?`` (x). For a variable ``q``: the statements
     set ``__vf_force_q``/``__vf_assign_q`` to the active statement's number
     (0: none); a generated ``always @*`` re-applies its expression (force
-    over assign) whenever an input changes; and every other procedural write
-    of ``q`` is skipped while either is active. ``deassign``/``release`` keep
+    over assign) whenever an input or ``q`` itself changes; and every other
+    procedural write of ``q`` is skipped while either is active. ``deassign``/``release`` keep
     the value until the next write. For a net driven by a continuous
     assignment, ``force`` overrides it through ``__vf_forceval_n`` and
     ``release`` restores the driver. Other targets (a select, a
@@ -1753,14 +1753,18 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
         ProceduralContinuousAssign,
         SeqBlock,
     )
+    from veriforge.model.nets import NetKind  # noqa: PLC0415
     from veriforge.model.variables import Variable, VariableKind  # noqa: PLC0415
 
     statements = [n for n in module.walk() if isinstance(n, ProceduralContinuousAssign)]
     if not statements:
         return module
-    variables = {v.name: v for v in module.variables}
-    nets = {n.name: n for n in module.nets if n.name not in variables}
     driven = {a.lhs.name for a in module.continuous_assigns if isinstance(a.lhs, Identifier) and not a.lhs.hierarchy}
+    variables: dict[str, object] = {v.name: v for v in module.variables}
+    # (`logic q;` with no continuous driver is a variable, even as an output
+    # port's type: sv-tests 10.6.1 fell back to the one-time assignment.)
+    variables.update({n.name: n for n in module.nets if n.kind is NetKind.LOGIC and n.name not in driven})
+    nets = {n.name: n for n in module.nets if n.name not in variables}
     int32 = Range(Literal(31, width=32), Literal(0, width=32))
 
     def target(stmt: ProceduralContinuousAssign) -> str | None:
@@ -1863,6 +1867,11 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
             body = cases("assign")
         if kinds["force"]:
             body = IfStatement(eq(sel[name, "force"], 0, "!="), cases("force"), body)
+        if body is not None and holder == name:
+            # (Reads `q`, so another process's write wakes it: a clocked `q <= d`
+            # that passed its guard before the `assign` took effect in the same
+            # step is overwritten again. Its own write doesn't wake it.)
+            body = IfStatement(BinaryOp("===", Identifier(name), Identifier(name)), body)
         if body is not None:
             module.always_blocks.append(
                 AlwaysBlock(body, sensitivity_list=[], sensitivity_type=SensitivityType.COMBINATIONAL)
@@ -2044,8 +2053,8 @@ def lower_fork_join(module: Module) -> Module:
     module integers ``__vf_fork<k>_go``/``_seen<i>``/``_done<i>``. A
     ``join`` whose branches cannot suspend stays sequential (one valid
     order). Limits: a fork started again while its branches still run (a
-    ``join_none`` in a loop) runs each branch once; forks inside tasks are
-    left alone (their branches would read the task's locals).
+    ``join_none`` in a loop) runs each branch once; a fork inside a task or
+    function runs its branches in order (they would read its locals).
     """
     from veriforge.model.behavioral import InitialBlock  # noqa: PLC0415
     from veriforge.model.expressions import BinaryOp  # noqa: PLC0415
@@ -2079,10 +2088,8 @@ def lower_fork_join(module: Module) -> Module:
 
     def lower_fork(stmt: ParBlock, processes: bool) -> Statement:
         branches = list(stmt.statements)
-        if stmt.join == "join" and (not processes or not any(_fork_branch_waits(b) for b in branches)):
+        if not processes or (stmt.join == "join" and not any(_fork_branch_waits(b) for b in branches)):
             return SeqBlock(branches, local_vars=stmt.local_vars, name=stmt.name, loc=stmt.loc)
-        if not processes:
-            return stmt
         counter[0] += 1
         k = counter[0]
         go = integer(f"__vf_fork{k}_go")
@@ -2130,6 +2137,8 @@ def lower_fork_join(module: Module) -> Module:
         block.body = lower(block.body, True) or block.body
     for task in module.tasks:
         task.body = lower(task.body, False)
+    for function in module.functions:  # (a function can't suspend: its forks run in order)
+        function.body = lower(function.body, False)
     module.initial_blocks.extend(new_blocks)
     return module
 
@@ -2141,7 +2150,8 @@ def lower_array_slices(module: Module) -> Module:
     pattern to an unpacked array or slice (``m = '{8'h11, 8'h22, 8'h33};``,
     ``'{1: x, default: y}``), into one assignment per element, left index to
     left index (IEEE 1800 7.6, 10.9.1), in place -- procedural and continuous.
-    Bounds must be constant, and only an array's first unpacked dimension is
+    Bounds (and an indexed slice's base and width: ``b[4 +: c] = a[1 +: c]``)
+    must be constant, and only an array's first unpacked dimension is
     expanded (an element that is itself an unpacked array is left alone).
 
     Every engine read a slice as a bit range of the array (reference and
@@ -2174,6 +2184,20 @@ def lower_array_slices(module: Module) -> Module:
             if left_v is None or right_v is None:
                 return None
             left, right = left_v, right_v
+        elif (
+            isinstance(expr, PartSelect)
+            and isinstance(expr.target, Identifier)
+            and not expr.target.hierarchy
+            and expr.target.name in arrays
+        ):
+            # (`a[b +: w]`/`a[b -: w]`: elements b..b+w-1 / b-w+1..b, left to
+            # right in the array's declared direction; IEEE 1800 7.4.6.)
+            base, width = const_int(expr.base, env), const_int(expr.width, env)
+            if base is None or width is None or width < 1:
+                return None
+            lo, hi = (base, base + width - 1) if expr.direction == "+:" else (base - width + 1, base)
+            decl_left, decl_right = arrays[expr.target.name]
+            left, right = (hi, lo) if decl_left >= decl_right else (lo, hi)
         else:
             return None
         name = expr.name if isinstance(expr, Identifier) else expr.target.name  # type: ignore[attr-defined]
@@ -2206,7 +2230,7 @@ def lower_array_slices(module: Module) -> Module:
             if items is None:
                 return None
             return [(element(dst[0], d), copy.deepcopy(v)) for d, v in zip(dst[1], items, strict=True)]
-        if not isinstance(lhs, RangeSelect) and not isinstance(rhs, RangeSelect):
+        if not isinstance(lhs, (RangeSelect, PartSelect)) and not isinstance(rhs, (RangeSelect, PartSelect)):
             return None  # (a whole-array copy: already handled by the engines)
         dst, src = indices(lhs), indices(rhs)
         if dst is None or src is None or len(dst[1]) != len(src[1]):

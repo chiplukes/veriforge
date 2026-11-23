@@ -1782,9 +1782,12 @@ class _ProcessCompilerMixin:
 
     @staticmethod
     def _has_system_tasks(stmt) -> bool:  # noqa: PLR0911
-        """Check if a statement tree contains system task calls ($display etc.)."""
+        """Check if a statement tree contains system task calls ($display etc.),
+        or calls a system function only the reference executor has ($sscanf, ...)."""
         if stmt is None:
             return False
+        if _ProcessCompilerMixin._has_reference_tasks(stmt):
+            return True
         stype = type(stmt)
         if stype is SystemTaskCall:
             return True
@@ -1805,6 +1808,32 @@ class _ProcessCompilerMixin:
         if stype in (WhileLoop, RepeatLoop, ForeverLoop):
             return _ProcessCompilerMixin._has_system_tasks(stmt.body)
         return False
+
+    # System tasks `_emit_system_task` has code for (any other is skipped there).
+    _NATIVE_TASKS = frozenset(
+        ("$display", "$write", "$fflush", "$finish", "$stop", "$exit", "$info", "$warning", "$error", "$fatal")
+    )
+
+    @staticmethod
+    def _has_reference_tasks(stmt) -> bool:
+        """True if *stmt* calls a system task compiled code has no code for
+        ($strobe, $monitor, file output, ...): its always block then runs on
+        the reference executor, as a timed one does (the task used to be
+        silently skipped)."""
+        if stmt is None:
+            return False
+        from veriforge.sim.executor import VALUE_SYSTEM_FUNCTIONS  # noqa: PLC0415
+
+        return any(
+            (isinstance(node, SystemTaskCall) and node.task_name.lower() not in _ProcessCompilerMixin._NATIVE_TASKS)
+            or (isinstance(node, FunctionCall) and node.name.lower() in VALUE_SYSTEM_FUNCTIONS)
+            for node in stmt.walk()
+        )
+
+    @staticmethod
+    def _runs_on_reference(block) -> bool:
+        """An always block the scheduler runs as a reference coroutine."""
+        return _ProcessCompilerMixin._has_timing(block.body) or _ProcessCompilerMixin._has_reference_tasks(block.body)
 
     @property
     def has_compiled_initials(self) -> bool:
@@ -1865,6 +1894,11 @@ class _ProcessCompilerMixin:
 
         for i, block in enumerate(module.always_blocks, start=1):
             if not self._has_timing(block.body):
+                if self._has_reference_tasks(block.body):
+                    diags.append(
+                        f"always block {i}: system tasks ($strobe/$monitor/file output/…) → reference executor "
+                        f"fallback; {_COST}."
+                    )
                 continue
             tag = f"always block {i}"
             if self._detect_clock_gen_pattern(block.body):
@@ -1918,7 +1952,7 @@ class _ProcessCompilerMixin:
 
         combo_self: list[set[int]] = []
         for block in module.always_blocks:
-            if self._has_timing(block.body):
+            if self._runs_on_reference(block):
                 continue  # handled by reference executor fallback
 
             sensitivity: set[int] = set()

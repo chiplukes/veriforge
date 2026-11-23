@@ -22,7 +22,7 @@ from veriforge.model.statements import Statement, SystemTaskCall, TaskEnable
 
 from ..evaluator import EvalContext, ExpressionEvaluator
 from ..severity import DisplayLog
-from ..event_queue import CoroutineMixin, EventQueueMixin, SignalDictBase, TimedEvent
+from ..event_queue import CoroutineMixin, EventQueueMixin, SignalDictBase, TimedEvent, reference_always_body
 from ..executor import StatementExecutor
 from ..scheduler import init_declaration_info
 from ..trace import flush_dump, start_dump
@@ -699,6 +699,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
             raise ValueError("Cannot mix VM batch execution with run()/run_step(); use a new Simulator")
         self._event_started = True
         if self.ensure_bootstrapped():
+            self._coro_postponed(final=True)
             return
 
         # Drives since the last run(): through the ordinary trigger/delta loop
@@ -768,6 +769,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
 
         # (A coroutine's `@(...)`/`wait` the start-up changes fired.)
         self._coro_poll_waits()
+        self._coro_postponed()
 
         # Run event loop
         self._run_event_loop(max_time)
@@ -816,10 +818,13 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
             raise ValueError(
                 "Cannot mix VM batch execution with queued events or run()/run_step(); use a new Simulator"
             )
+        if any(proc.reference_only for proc in self.compiler.processes):
+            raise ValueError(
+                "VM batch execution does not support processes calling a system task the VM has no opcode for "
+                "($monitor, $strobe, $sscanf, ...); use run()"
+            )
         if any(proc.has_timing for proc in self.compiler.processes):
             raise ValueError("VM batch execution does not support timed HDL processes; use run()")
-        if self.compiler.monitor_programs:
-            raise ValueError("VM batch execution does not support $monitor; use run()")
 
         ev_cycles, ev_sids, ev_vals = array("q"), array("i"), array("Q")
         previous = -1
@@ -988,9 +993,11 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
                 self._event_queue.clear()
                 stopped = True
             if stopped:
+                self._coro_postponed(final=True)
                 break
             # (Coroutines whose `@(...)`/`wait` fired: resumed at this time, next iteration.)
             self._coro_poll_waits()
+            self._coro_postponed()
 
         # Collect any remaining display output
         if self.interpreter:
@@ -1091,6 +1098,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
             stopped = True
         elif not stopped:
             self._coro_poll_waits()  # (resumed at this time, next step)
+        self._coro_postponed(final=stopped)
         return not stopped
 
     def _fire_time_step_callback(self) -> None:
@@ -1273,10 +1281,11 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
             return
 
         proc_id = id(proc)
+        body = reference_always_body(block) if proc.reference_only else block.body
 
-        self._coro_sync_names[proc_id] = self._coroutine_sync_plan(block.body)
+        self._coro_sync_names[proc_id] = self._coroutine_sync_plan(body)
 
-        self._start_always_coro(block.body, proc_id)
+        self._start_always_coro(body, proc_id)
 
     def _coroutine_sync_plan(self, body: Statement) -> _CoroutineSignalNames | None:
         """Return targeted names only when the body can be inspected fully."""

@@ -100,8 +100,9 @@ src/veriforge/
 │   ├── packed.py         # Packed dimension selectors lowered to guarded word slices (lower_packed_dimensions)
 │   ├── readmem.py        # $readmemh/$readmemb file loading (1364-2005 rules: x/z digits, comments, start/end, @address in declared addresses), shared by executor and VM
 │   ├── sv_functions.py   # SV query/bit functions ($size/$left/$countones/$countbits...), width casts, 2-state lowering
-│   ├── reals.py          # real/realtime lowering: 64-bit IEEE 754 bit patterns, $__vf_real operations (lower_reals, real_op)
+│   ├── reals.py          # real/realtime lowering: 64-bit IEEE 754 bit patterns, $__vf_real operations incl. the real math functions (lower_reals, real_op)
 │   ├── display_format.py # $display-family formatting (Icarus conventions), %m scope names, display-arg lowering
+│   ├── scanf.py          # $sscanf / $value$plusargs input conversion (scan: %d %h %o %b %s %c %e %f %g, x/z digits)
 │   ├── severity.py       # $info/$warning/$error/$fatal lowered to marked $display (+ $finish)
 │   ├── testbench.py      # SignalHandle, Triggers, Clock, Simulator (engine selection)
 │   ├── vcd.py            # VCD waveform output (IEEE 1364-2001)

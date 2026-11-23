@@ -926,6 +926,10 @@ def _extract_disable_statement(
     loc = _loc_from_tree(tree, source_file)
 
     for child in tree.children:
+        if isinstance(child, Tree) and child.data == "hierarchical_block_identifier" and child.children:
+            child = child.children[
+                0
+            ]  # (`disable fork;`: a keyword name parses only as a block identifier)  # noqa: PLW2901
         if isinstance(child, Tree) and child.data in ("hierarchical_task_identifier", "hierarchical_identifier"):
             ident = callbacks.build_hierarchical_identifier(child, source_file)
             target = ident.name

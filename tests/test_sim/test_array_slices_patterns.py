@@ -86,3 +86,46 @@ def test_array_slices_and_patterns(engine):
     }
     wv = sim.read("wv")
     assert (wv.val, wv.mask) == ((0x3F << 64) | 3, 0)
+
+
+_INDEXED = """\
+module tb;
+  bit [69:0] a [7:0];
+  bit [69:0] b [7:0];
+  logic [7:0] u [0:5];
+  logic [7:0] v [0:5];
+  parameter integer c = 3;
+  integer i;
+  initial begin
+    for (i = 0; i < 8; i = i + 1) begin a[i] = {i[5:0], 64'hdead_beef_0000_0000 + i}; b[i] = 0; end
+    for (i = 0; i < 6; i = i + 1) begin u[i] = 8'h10 + i; v[i] = 0; end
+    b[4+:c] = a[1+:c];
+    b[7-:2] = a[0+:2];
+    v[1+:3] = u[3-:3];
+    for (i = 7; i >= 4; i = i - 1) $display("b[%0d]=%h", i, b[i]);
+    for (i = 0; i < 5; i = i + 1) $display("v[%0d]=%h", i, v[i]);
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_indexed_unpacked_slices(engine):
+    """`b[4 +: c] = a[1 +: c]` (sv-tests 7.4.6 variable-slice): vm/vm-fast
+    copied nothing. Elements go left to right in each array's declared
+    direction (IEEE 1800 7.4.6; Icarus rejects array slices, so checked by
+    hand: `b[6:4] = a[3:1]`, then `b[7:6] = a[1:0]`; `v[1:3] = u[1:3]`)."""
+    design = parse_text(_INDEXED)
+    sim = Simulator(design.get_module("tb"), engine=engine, design=design)
+    sim.run(max_time=10)
+    assert sim.display_output == [
+        "b[7]=01deadbeef00000001",
+        "b[6]=00deadbeef00000000",
+        "b[5]=02deadbeef00000002",
+        "b[4]=01deadbeef00000001",
+        "v[0]=00",
+        "v[1]=11",
+        "v[2]=12",
+        "v[3]=13",
+        "v[4]=00",
+    ]

@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 import heapq
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
+
+from veriforge.model.expressions import Identifier, Literal
 
 from .executor import StopExecution
 from .value import Value
+
+if TYPE_CHECKING:
+    from veriforge.model.behavioral import AlwaysBlock
+    from veriforge.model.statements import Statement
 
 __all__ = ["CoroutineMixin", "EventQueueMixin", "SignalDictBase", "TimedEvent"]
 
@@ -148,6 +154,21 @@ class CoroutineMixin:  # cm:f1d5b8
             ):
                 return True
         return False
+
+    def _coro_postponed(self, *, final: bool = False) -> None:
+        """The reference executor's postponed region ($monitor, $strobe: see
+        `StatementExecutor.postponed`), after the last event of the current
+        step: none is queued at this time any more, or *final* ($finish)."""
+        ex = self._ref_executor  # type: ignore[attr-defined]
+        if ex is None or not ex.has_postponed:
+            return
+        queue = self._event_queue  # type: ignore[attr-defined]
+        if not final and queue and queue[0].time == self.time:  # type: ignore[attr-defined]
+            return
+        self._coro_sync_in(None)
+        ex.postponed()
+        self.display_output.extend(ex.display_output)  # type: ignore[attr-defined]
+        ex.display_output.clear()
 
     def _coro_post_resume(self) -> None:
         """Hook called after successful coroutine resume (e.g. VCD wiring). Default no-op."""
@@ -330,3 +351,29 @@ class SignalDictBase:  # cm:6c4a9f
 
     def keys(self):
         return self._sig_map().keys()
+
+
+# cm:c58e21
+def reference_always_body(block: AlwaysBlock) -> Statement:
+    """The body of an untimed always block run by the reference executor as a
+    coroutine (vm and compiled, for a system task they have no code for),
+    waiting on its sensitivity.
+
+    A coroutine runs the body alone (a timed always block's waits are in it),
+    so an untimed block falling back for a system task gets its event control
+    back: `@(list) body`, `@*` as a list of every signal it reads, and an
+    `always_comb` running once at time 0 first (IEEE 1800-2017 9.2.2.2.2).
+    """
+    from veriforge.model.behavioral import SensitivityType  # noqa: PLC0415
+    from veriforge.model.statements import EventControl, SensitivityEdge, SeqBlock, WaitStatement  # noqa: PLC0415
+
+    from .scheduler import _always_sensitivity  # noqa: PLC0415
+
+    if block.sensitivity_type != SensitivityType.COMBINATIONAL and block.sensitivity_list:
+        return EventControl(list(block.sensitivity_list), block.body)
+    reads, _ = _always_sensitivity(block)
+    events = [SensitivityEdge("level", Identifier(name)) for name in sorted(reads)]
+    wait = EventControl(events, None) if events else WaitStatement(Literal(0, width=1), None)  # (never wakes)
+    if block.keyword == "always_comb":
+        return SeqBlock([block.body, wait])
+    return EventControl(events, block.body) if events else wait

@@ -3335,7 +3335,7 @@ class _StmtEmittersMixin:
         if name == "$fflush":
             return [f"{pad}pass  # $fflush (no-op in compiled)"]
 
-        if name in ("$finish", "$stop"):
+        if name in ("$finish", "$stop", "$exit"):
             return self._emit_finish_lines(pad, name, context)
 
         if name in ("$display", "$write"):

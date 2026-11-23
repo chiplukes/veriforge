@@ -23,6 +23,8 @@ always unsigned regardless of the sliced signal's own declared signedness).
 
 from __future__ import annotations
 
+import math
+
 from collections.abc import Callable, Collection, Iterator, Mapping
 
 from .model.base import VerilogNode
@@ -627,6 +629,16 @@ INTEGER_SYSTEM_FUNCTIONS = frozenset(
         "$random",
         "$__vf_random",
         "$__vf_random_seed",
+        "$sscanf",
+        "$test$plusargs",
+        "$value$plusargs",
+        "$dist_uniform",
+        "$dist_normal",
+        "$dist_exponential",
+        "$dist_poisson",
+        "$dist_chi_square",
+        "$dist_t",
+        "$dist_erlang",
     }
 )
 """System functions that return `integer` or `int`, a signed 32-bit type (IEEE 1800
@@ -664,6 +676,90 @@ def has_impure_call(node: object) -> bool:
     return False
 
 
+def _s32(x: int) -> int:
+    x &= 0xFFFFFFFF
+    return x - (1 << 32) if x >> 31 else x
+
+
+_LONG_MAX, _LONG_MIN = 2147483647, -2147483648
+
+
+class _IeeeSeed:
+    """The seed of IEEE 1364-2005 17.9.3's C reference (``long *seed``, a
+    32-bit ``long``), threaded through its distribution functions."""
+
+    __slots__ = ("seed",)
+
+    def __init__(self, seed: int) -> None:
+        self.seed = _s32(seed)
+
+    def uniform(self, start: int, end: int) -> float:
+        import struct  # noqa: PLC0415
+
+        if self.seed == 0:
+            self.seed = 259341593
+        a, b = (0.0, 2147483647.0) if start >= end else (float(start), float(end))
+        self.seed = _s32(69069 * self.seed + 1)
+        c = struct.unpack("<f", struct.pack("<I", ((self.seed & 0xFFFFFFFF) >> 9) | 0x3F800000))[0]
+        c = c + c * 0.00000011920928955078125
+        return (b - a) * (c - 1.0) + a
+
+    def normal(self, mean: int, deviation: int) -> float:
+        v1 = s = 1.0
+        while s >= 1.0 or s == 0.0:
+            v1, v2 = self.uniform(-1, 1), self.uniform(-1, 1)
+            s = v1 * v1 + v2 * v2
+        return v1 * math.sqrt(-2.0 * math.log(s) / s) * float(deviation) + float(mean)
+
+    def exponential(self, mean: int) -> float:
+        n = self.uniform(0, 1)
+        return -math.log(n) * mean if n != 0 else n
+
+    def poisson(self, mean: int) -> int:
+        n, p, q = 0, math.exp(-float(mean)), self.uniform(0, 1)
+        while p < q:
+            n += 1
+            q = self.uniform(0, 1) * q
+        return n
+
+    def chi_square(self, deg_of_free: int) -> float:
+        x = self.normal(0, 1) ** 2 if deg_of_free % 2 else 0.0
+        for _ in range(2, deg_of_free + 1, 2):
+            x = x + 2 * self.exponential(1)
+        return x
+
+    def t(self, deg_of_free: int) -> float:
+        root = math.sqrt(self.chi_square(deg_of_free) / float(deg_of_free))
+        return self.normal(0, 1) / root
+
+    def erlang(self, k: int, mean: int) -> float:
+        x = 1.0
+        for _ in range(k):
+            x = x * self.uniform(0, 1)
+        return -float(mean) * math.log(x) / float(k)
+
+    def dist_uniform(self, start: int, end: int) -> int:
+        if start >= end:
+            return start
+        if end != _LONG_MAX:
+            end += 1
+            r = self.uniform(start, end)
+            i = int(r) if r >= 0 else int(r - 1)
+            return min(max(i, start), end - 1)
+        if start != _LONG_MIN:
+            start -= 1
+            r = self.uniform(start, end) + 1.0
+            i = int(r) if r >= 0 else int(r - 1)
+            return min(max(i, start + 1), end)
+        r = (self.uniform(start, end) + 2147483648.0) / 4294967295.0
+        r = r * 4294967296.0 - 2147483648.0
+        return int(r) if r >= 0 else int(r - 1)
+
+
+def _round_half_away(r: float) -> int:
+    return int(r + 0.5) if r >= 0 else int(r - 0.5)
+
+
 # cm:8b3e57
 def ieee_random(seed: int) -> tuple[int, int]:
     """``(value, next seed)`` of ``$random(seed)``: IEEE 1364-2005 17.9.2's
@@ -674,21 +770,44 @@ def ieee_random(seed: int) -> tuple[int, int]:
     Every engine read ``$random`` from Python's (or C's) own generator, so each
     gave a different sequence, a new one on every run.
     """
-    import struct  # noqa: PLC0415
+    state = _IeeeSeed(seed)
+    value = state.dist_uniform(_LONG_MIN, _LONG_MAX)
+    return _s32(value), state.seed
 
-    def s32(x: int) -> int:
-        x &= 0xFFFFFFFF
-        return x - (1 << 32) if x >> 31 else x
 
-    seed = s32(seed)
-    if seed == 0:  # (`uniform`'s own fix-up)
-        seed = 259341593
-    seed = s32(69069 * seed + 1)
-    c = struct.unpack("<f", struct.pack("<I", ((seed & 0xFFFFFFFF) >> 9) | 0x3F800000))[0]
-    c = c + c * 0.00000011920928955078125
-    lo, hi = -2147483648.0, 2147483647.0
-    r = (hi - lo) * (c - 1.0) + lo
-    r = (r + 2147483648.0) / 4294967295.0
-    r = r * 4294967296.0 - 2147483648.0
-    value = int(r) if r >= 0 else int(r - 1)
-    return s32(value), seed
+# Each `$dist_*` function's argument count after the seed.
+DIST_FUNCTIONS = {
+    "$dist_uniform": 2,
+    "$dist_normal": 2,
+    "$dist_exponential": 1,
+    "$dist_poisson": 1,
+    "$dist_chi_square": 1,
+    "$dist_t": 1,
+    "$dist_erlang": 2,
+}
+
+
+# cm:7d4a19
+def ieee_dist(name: str, seed: int, args: list[int]) -> tuple[int, int]:
+    """``(value, next seed)`` of ``$dist_*(seed, args...)`` (IEEE 1364-2005
+    17.9.3's C reference, 32-bit ``long``: Icarus' sequences). A non-positive
+    mean, degree of freedom or k gives 0 (the reference prints an error)."""
+    state = _IeeeSeed(seed)
+    a = [_s32(v) for v in args]
+    if name == "$dist_uniform":
+        value = state.dist_uniform(a[0], a[1])
+    elif name == "$dist_normal":
+        value = _round_half_away(state.normal(a[0], a[1]))
+    elif name == "$dist_exponential":
+        value = _round_half_away(state.exponential(a[0])) if a[0] > 0 else 0
+    elif name == "$dist_poisson":
+        value = state.poisson(a[0]) if a[0] > 0 else 0
+    elif name == "$dist_chi_square":
+        value = _round_half_away(state.chi_square(a[0])) if a[0] > 0 else 0
+    elif name == "$dist_t":
+        value = _round_half_away(state.t(a[0])) if a[0] > 0 else 0
+    elif name == "$dist_erlang":
+        value = _round_half_away(state.erlang(a[0], a[1])) if a[0] > 0 else 0
+    else:
+        raise ValueError(f"not a $dist_ function: {name}")
+    return _s32(value), state.seed

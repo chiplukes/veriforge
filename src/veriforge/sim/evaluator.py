@@ -34,6 +34,7 @@ from veriforge.model.expressions import (
 from .elaborate import match_assignment_pattern_layout
 from veriforge.model.functions import unranged_return_width
 
+from veriforge.semantics import DIST_FUNCTIONS as _DIST_FUNCTIONS
 from veriforge.semantics import INTEGER_SYSTEM_FUNCTIONS
 
 from .value import Value, _verilog_pow, signed_literal_width
@@ -1469,6 +1470,61 @@ class ExpressionEvaluator:  # cm:7e8b5d
 
         return Value.x(width)
 
+    def _eval_dist(self, call: FunctionCall, name: str, args: list[Value], ctx: EvalContext) -> Value:
+        """``$dist_*(seed, ...)``: IEEE 1364-2005 17.9.3; the seed is written
+        back, as for an inout argument."""
+        from veriforge.semantics import ieee_dist  # noqa: PLC0415
+
+        seed = args[0].val & ~args[0].mask
+        value, next_seed = ieee_dist(name, seed, [a.val & ~a.mask for a in args[1:]])
+        if self._executor is not None and _is_lvalue(call.arguments[0]):
+            width = max(args[0].width, 1)
+            self._executor._write_target(
+                call.arguments[0], Value(next_seed & ((1 << width) - 1), width=width), ctx, immediate=True
+            )
+        return Value(value & 0xFFFFFFFF, width=32)
+
+    def _write_scanned(self, targets: list[Expression], items: list, ctx: EvalContext) -> None:
+        """Write `scanf.scan` items to their output arguments, in order."""
+        from .reals import to_bits  # noqa: PLC0415
+
+        if self._executor is None:
+            return
+        for target, item in zip(targets, items, strict=False):
+            if not _is_lvalue(target):
+                continue
+            width = max(self.eval(target, ctx).width, 1)
+            full = (1 << width) - 1
+            if item.kind == "real":
+                value = Value(to_bits(item.val) & full, width=width)
+            elif item.kind == "str":
+                data = item.val.encode("latin-1", "replace")[-((width + 7) // 8) :]
+                value = Value(int.from_bytes(data, "big") & full if data else 0, width=width)
+            else:
+                mask = item.mask & full
+                if item.mask and item.width < width:  # (an unknown digit run: x fills the rest of an x-led value)
+                    mask = item.mask
+                value = Value(item.val & full & ~mask, width=width, mask=mask & full)
+            self._executor._write_target(target, value, ctx, immediate=True)
+
+    def _eval_plusargs(self, call: FunctionCall, name: str, args: list[Value], ctx: EvalContext) -> Value:
+        """``$test$plusargs`` / ``$value$plusargs`` (IEEE 1800-2017 21.6)
+        against the executor's `plusargs` (none unless a caller sets them)."""
+        from .scanf import scan  # noqa: PLC0415
+
+        first = call.arguments[0]
+        pattern = first.value if isinstance(first, StringLiteral) else _value_text(args[0])
+        plusargs = self._executor.plusargs if self._executor is not None else ()
+        if name == "$test$plusargs":
+            return Value(int(any(p.startswith(pattern) for p in plusargs)), width=32)
+        prefix, pct, conv = pattern.partition("%")
+        for arg in plusargs:
+            if arg.startswith(prefix):
+                if pct and len(call.arguments) > 1:
+                    self._write_scanned(call.arguments[1:2], scan(arg[len(prefix) :], pct + conv).items, ctx)
+                return Value(1, width=32)
+        return Value(0, width=32)
+
     def _eval_function_call(self, call: FunctionCall, ctx: EvalContext) -> Value:
         """Evaluate built-in system function calls."""
         name = call.name.lower()
@@ -1521,6 +1577,21 @@ class ExpressionEvaluator:  # cm:7e8b5d
             a, b = args[1], args[2]
             val, w = real_op(int(args[0].val), a.val, a.mask, a.width, b.val)
             return Value(val, width=w)
+
+        if name in _DIST_FUNCTIONS and len(args) == 1 + _DIST_FUNCTIONS[name]:
+            return self._eval_dist(call, name, args, ctx)
+
+        if name == "$sscanf" and len(args) >= 2:  # noqa: PLR2004
+            from .scanf import scan  # noqa: PLC0415
+
+            text = _value_text(args[0])
+            fmt = call.arguments[1].value if isinstance(call.arguments[1], StringLiteral) else _value_text(args[1])
+            result = scan(text, fmt)
+            self._write_scanned(call.arguments[2:], result.items, ctx)
+            return Value(result.value & 0xFFFFFFFF, width=32)
+
+        if name in ("$test$plusargs", "$value$plusargs") and args:
+            return self._eval_plusargs(call, name, args, ctx)
 
         # User-defined function call
         if self._executor is not None:
@@ -2230,3 +2301,15 @@ def evaluate_constant(expr: Expression, width: int, params: Mapping[str, object]
     except Exception:  # noqa: BLE001 -- not a constant expression
         return None
     return value if value.width == width else value.resize(width)
+
+
+def _value_text(v: Value) -> str:
+    """A string-valued argument as text: its bytes MSB first, without the
+    leading zero bytes of a wider register."""
+    width = max(v.width, 1)
+    data = (v.val & ~v.mask).to_bytes((width + 7) // 8, "big")
+    return data.lstrip(b"\0").decode("latin-1")
+
+
+def _is_lvalue(expr: Expression) -> bool:
+    return isinstance(expr, (Identifier, BitSelect, RangeSelect, PartSelect, Concatenation))

@@ -1777,8 +1777,8 @@ class TestTernaryXMerge:
 class TestDisableStatement:
     """Test that DisableStatement raises NotImplementedError during compilation."""
 
-    def test_disable_raises(self):
-        """Compiler should raise NotImplementedError for disable statement."""
+    def test_disable_runs_on_reference_executor(self):
+        """A process with a disable statement runs on the reference executor."""
         m = Module(
             "disable_test",
             ports=[],
@@ -1797,8 +1797,9 @@ class TestDisableStatement:
             )
         )
         c = Compiler()
-        with pytest.raises(NotImplementedError, match="disable"):
-            c.compile_module(m)
+        c.compile_module(m)
+        assert c.processes[0].reference_only
+        assert c.processes[0].has_timing
 
 
 # ── PartSelect LHS Tests ────────────────────────────────────────────
@@ -1961,14 +1962,14 @@ class TestDisplayFormatStrings:
 class TestMonitorOpcode:
     """Test that $monitor compiles and executes."""
 
-    def test_monitor_opcode_emitted(self, engine):
-        """Compiler emits SYS_MONITOR for $monitor call."""
+    def test_monitor_runs_on_reference_executor(self, engine):
+        """$monitor's process runs on the reference executor (its postponed region)."""
         m = Module("mon_test", variables=[])
         m.initial_blocks.append(InitialBlock(SystemTaskCall("$monitor", [Literal(99, width=8)])))
         c = Compiler()
         c.compile_module(m)
-        opcodes = [op for op, _, _ in c.processes[0].program]
-        assert Op.SYS_MONITOR in opcodes
+        assert c.processes[0].reference_only
+        assert c.processes[0].has_timing
 
     def test_monitor_produces_output(self, engine):
         """$monitor produces display output."""
@@ -3404,16 +3405,10 @@ class TestMonitorRefire:
         sim = Simulator(m, engine=engine)
         clk = Clock(sim.signal("clk"), period=10)
         sim.fork(clk)
-        # Run for 25 time units: posedge at t=5,15,25 → count becomes 1,2,3
+        # The clock rises at t=0, 10, 20; $monitor prints each step's final
+        # value (the t=0 posedge has already made count 1), as in Icarus.
         sim.run(max_time=25)
-        output = sim.display_output
-        # Should have:
-        # t=0: initial $monitor prints count=0
-        # t=5: count changes 0→1, monitor re-fires
-        # t=15: count changes 1→2, monitor re-fires
-        # t=25: count changes 2→3, monitor re-fires
-        # That's 4 monitor outputs total
-        assert len(output) >= 4, f"Expected >= 4 monitor outputs, got {len(output)}: {output}"
+        assert sim.display_output == ["  1", "  2", "  3"]
 
     def test_monitor_no_refire_if_unchanged(self, engine):
         """$monitor does not re-fire at timestep where monitored signal is unchanged."""
@@ -3490,11 +3485,8 @@ class TestMonitorRefire:
         sim.fork(clk)
         sim.run(max_time=15)
         output = sim.display_output
-        # t=0: cnt=0, t=5: cnt=1, t=15: cnt=2
-        assert len(output) >= 3, f"Expected >= 3, got {len(output)}: {output}"
-        assert "cnt=0" in output[0]
-        assert "cnt=1" in output[1]
-        assert "cnt=2" in output[2]
+        # Posedges at t=0 and 10: the values at the end of those steps.
+        assert output == ["cnt=1", "cnt=2"]
 
 
 @pytest.mark.parametrize("engine", ["vm", "vm-fast"])

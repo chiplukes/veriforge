@@ -811,6 +811,10 @@ class Scheduler:  # cm:9a7f2c
         if self.executor._dump_request is not None or self.executor._dump_ctl:
             start_dump(self, self.executor)
 
+        # $monitor/$strobe, after the step's last event (see executor.postponed).
+        if self.executor.has_postponed and (self._finish_requested or self.event_queue.peek_time() != self.time):
+            self.executor.postponed()
+
         # Fire time-step callback (all delta cycles resolved).
         # If the callback drives signals (e.g. an AXI responder), propagate
         # those changes through continuous assigns immediately.  Without this,

@@ -258,3 +258,111 @@ def test_assign_deassign_force_release(engine):
         "t=49 n=77 (net still forced)",
         "t=50 n=01 (net released)",
     ]
+
+
+_FORK_IN_FUNCTION = """\
+module tb;
+  function int fun(int val);
+    fork
+      $display("abc");
+      $display("def");
+    join_none
+    return val + 2;
+  endfunction
+  initial $display("$d", fun(2));
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_fork_in_a_function_runs_in_order(engine):
+    # (sv-tests 13.4.4: compiled raised on the ParBlock left in the function.)
+    assert _run(_FORK_IN_FUNCTION, engine) == ["abc", "def", "$d          4"]
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_disable_fork_reports_what_is_unsupported(engine):
+    # (It parsed with an empty target and raised a bare DisableBlock; vm refused to build.)
+    src = """\
+module tb; reg a = 0;
+  initial begin fork #50 a = 1; #100 a = 0; join_any disable fork; end
+endmodule
+"""
+    with pytest.raises(Exception, match=r"disable fork: .*not supported"):
+        _run(src, engine)
+
+
+_ASSIGN_RACE = """\
+module tb;
+  reg clk = 0, clr = 0, set = 0, d = 1;
+  reg [69:0] q;
+  always @(clr or set)
+    if (clr) assign q = 0;
+    else if (set) assign q = {70{1'b1}};
+    else deassign q;
+  always @(posedge clk) q <= {69'd0, d};
+  initial begin
+    #1 clk = 1; clr = 1;
+    #1 $display("a q=%h", q);
+    clr = 0; clk = 0;
+    #1 clk = 1;
+    #1 $display("b q=%h", q);
+    set = 1; clk = 0;
+    #1 clk = 1;
+    #1 $display("c q=%h", q);
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_assign_wins_over_a_clocked_write_in_the_same_step(engine):
+    # (sv-tests 10.6.1: the clocked `q <= d` passed its guard before `assign`
+    # took effect in the same step, and compiled kept d.)
+    assert _run(_ASSIGN_RACE, engine) == [
+        "a q=000000000000000000",
+        "b q=000000000000000001",
+        "c q=3fffffffffffffffff",
+    ]
+
+
+_ASSIGN_LOGIC_PORT = """\
+module top(clk, q, d, clr, set);
+  input clk, d, clr, set;
+  output q;
+  logic q;
+  always @(clr or set)
+    if (clr) assign q = 0;
+    else if (set) assign q = 1;
+    else deassign q;
+  always @(posedge clk) q <= d;
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_assign_of_a_logic_output_port_holds_through_clock_edges(engine):
+    # (sv-tests 10.6.1 under the corpus harness: `logic q;` is a net in the
+    # model, so the lowering fell back to a one-time `q = 0`, and a clock
+    # edge with `clr` high overwrote it.)
+    from veriforge.sim.value import Value
+
+    design = parse_text(_ASSIGN_LOGIC_PORT)
+    sim = Simulator(design.get_module("top"), engine=engine, design=design)
+    for name in ("clk", "d", "clr", "set"):
+        sim.drive(name, Value(0, width=1))
+    sim.run(max_time=0)
+    seen = []
+    for clr, set_, d in ((0, 1, 0), (1, 0, 1), (1, 1, 1), (0, 0, 1), (0, 0, 0)):
+        sim.drive("clr", Value(clr, width=1))
+        sim.drive("set", Value(set_, width=1))
+        sim.drive("d", Value(d, width=1))
+        sim.settle()
+        sim.drive("clk", Value(1, width=1))
+        sim.settle()
+        sim.drive("clk", Value(0, width=1))
+        sim.settle()
+        seen.append(int(sim.read("q")))
+    # set -> 1; clr -> 0 through both edges; clr wins over set; deassign keeps 0
+    # until the edge clocks d in; then d.
+    assert seen == [1, 0, 0, 1, 0]

@@ -25,7 +25,13 @@ from veriforge._env import get_env
 from veriforge.model.expressions import Identifier
 from veriforge.sim.evaluator import EvalContext, ExpressionEvaluator
 from veriforge.sim.severity import DisplayLog
-from veriforge.sim.event_queue import CoroutineMixin, EventQueueMixin, SignalDictBase, TimedEvent
+from veriforge.sim.event_queue import (
+    CoroutineMixin,
+    EventQueueMixin,
+    SignalDictBase,
+    TimedEvent,
+    reference_always_body,
+)
 from veriforge.sim.executor import StatementExecutor, StopExecution
 from veriforge.sim.scheduler import init_declaration_info
 from veriforge.sim.trace import flush_dump, start_dump
@@ -50,7 +56,9 @@ _TRACE_RECORD_CAP = 1 << 16
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from veriforge.model.behavioral import AlwaysBlock
     from veriforge.model.design import Module
+    from veriforge.model.statements import Statement
 
 log = logging.getLogger(__name__)
 
@@ -520,7 +528,9 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
         ]
 
         # Collect always blocks with timing controls (skipped by codegen)
-        self._always_timing_blocks = [block for block in module.always_blocks if CythonCodegen._has_timing(block.body)]
+        self._always_timing_blocks = [
+            block for block in module.always_blocks if CythonCodegen._runs_on_reference(block)
+        ]
 
         # Set up reference executor for fallback
         self._ref_evaluator = ExpressionEvaluator()
@@ -543,7 +553,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
         # This avoids syncing all 273+ signals when a timing block only touches a few.
         self._always_timing_sync_names = {}
         for i, block in enumerate(self._always_timing_blocks):
-            names = _collect_identifiers(block.body) & set(self._signal_map)
+            names = _collect_identifiers(_coroutine_body(block)) & set(self._signal_map)
             self._always_timing_sync_names[i] = names if names else None
 
         # Pre-compute per-initial-block sync name sets for targeted sync.
@@ -963,7 +973,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
     def _schedule_always_with_timing(self) -> None:
         """Start all always blocks with timing as coroutines."""
         for i, block in enumerate(self._always_timing_blocks):
-            self._start_always_coro(block.body, i)
+            self._start_always_coro(_coroutine_body(block), i)
 
     # -- CoroutineMixin hooks --------------------------------------------------
 
@@ -1074,6 +1084,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
         # (A coroutine's `@(...)`/`wait` the start-up changes fired.)
         if not self._stopped:
             self._coro_poll_waits()
+        self._coro_postponed(final=self._stopped)
 
         while self._event_queue and not self._stopped:
             ev = self._event_queue[0]
@@ -1106,6 +1117,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
                 self._drain_compiled_output()
                 if self._on_time_step is not None:
                     self._on_time_step(self)
+                self._coro_postponed(final=True)
                 break
 
             # Run delta loop after events
@@ -1115,6 +1127,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
                 self._stopped = True
                 if self._on_time_step is not None:
                     self._on_time_step(self)
+                self._coro_postponed(final=True)
                 break
 
             # Fire time-step callback
@@ -1123,6 +1136,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
 
             # (Coroutines whose `@(...)`/`wait` fired: resumed at this time, next iteration.)
             self._coro_poll_waits()
+            self._coro_postponed()
 
         if self._ref_executor is not None:
             flush_dump(self._ref_executor)
@@ -1153,6 +1167,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
                 self._drain_compiled_output()
                 if self._on_time_step is not None:
                     self._on_time_step(self)
+                self._coro_postponed(final=True)
                 return False
 
         # Consume the snapshot: clear flag before the delta loop runs
@@ -1172,6 +1187,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
             self._stopped = True
             if self._on_time_step is not None:
                 self._on_time_step(self)
+            self._coro_postponed(final=True)
             return False
 
         # Fire time-step callback
@@ -1179,6 +1195,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
             self._on_time_step(self)
 
         self._coro_poll_waits()  # (resumed at this time, next step)
+        self._coro_postponed()
         return True
 
     def _execute_event(self, payload: object) -> bool:
@@ -1469,3 +1486,9 @@ class _CompSignalDict(SignalDictBase):
             self._sim.drive_wide(sid, val, mask)
         else:
             self._sim.drive(sid, _to_i64(val), _to_i64(mask))
+
+
+def _coroutine_body(block: AlwaysBlock) -> Statement:
+    """What a timing-fallback always block's coroutine runs: a timed block's
+    own body, an untimed one's wrapped in its sensitivity."""
+    return block.body if CythonCodegen._has_timing(block.body) else reference_always_body(block)
