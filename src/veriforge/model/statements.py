@@ -35,62 +35,82 @@ class Statement(VerilogNode):
 
 
 class BlockingAssign(Statement):
-    """Blocking assignment: lhs = rhs;"""
+    """Blocking assignment: lhs = rhs; or, with an intra-assignment
+    timing control, lhs = #5 rhs; / @(posedge clk) / repeat (3) @(...).
 
-    __slots__ = ("lhs", "rhs")
+    ``intra`` is that control: a body-less ``DelayControl`` or
+    ``EventControl``, or a ``RepeatLoop`` around one (``sv_functions.
+    lower_intra_assignment_timing`` lowers it for simulation).
+    """
+
+    __slots__ = ("intra", "lhs", "rhs")
 
     def __init__(
         self,
         lhs: Expression,
         rhs: Expression,
         *,
+        intra: Statement | None = None,
         loc: SourceLocation | None = None,
     ):
         super().__init__(loc=loc)
         self.lhs = lhs
         self.rhs = rhs
+        self.intra = intra
 
     def __repr__(self) -> str:
         return f"BlockingAssign({self.lhs!r} = {self.rhs!r})"
 
     def _child_nodes(self) -> list[VerilogNode]:
-        return [self.lhs, self.rhs]
+        return [self.lhs, self.rhs] if self.intra is None else [self.lhs, self.intra, self.rhs]
 
     def to_dict(self) -> dict:
         d = super().to_dict()
         d["type"] = "BlockingAssign"
         d["lhs"] = self.lhs.to_dict()
         d["rhs"] = self.rhs.to_dict()
+        if self.intra is not None:
+            d["intra"] = self.intra.to_dict()
         return d
 
 
 class NonblockingAssign(Statement):
-    """Nonblocking assignment: lhs <= rhs;"""
+    """Nonblocking assignment: lhs <= rhs; or, with an intra-assignment
+    timing control, lhs <= #5 rhs; / @(posedge clk) / repeat (3) @(...).
 
-    __slots__ = ("lhs", "rhs")
+    ``intra`` is that control: a body-less ``DelayControl`` or
+    ``EventControl``, or a ``RepeatLoop`` around one (``sv_functions.
+    lower_intra_assignment_timing`` lowers it for simulation).
+    """
+
+    __slots__ = ("intra", "lhs", "rhs")
 
     def __init__(
         self,
         lhs: Expression,
         rhs: Expression,
         *,
+        intra: Statement | None = None,
         loc: SourceLocation | None = None,
     ):
         super().__init__(loc=loc)
         self.lhs = lhs
         self.rhs = rhs
+        self.intra = intra
 
     def __repr__(self) -> str:
         return f"NonblockingAssign({self.lhs!r} <= {self.rhs!r})"
 
     def _child_nodes(self) -> list[VerilogNode]:
-        return [self.lhs, self.rhs]
+        return [self.lhs, self.rhs] if self.intra is None else [self.lhs, self.intra, self.rhs]
 
     def to_dict(self) -> dict:
         d = super().to_dict()
         d["type"] = "NonblockingAssign"
         d["lhs"] = self.lhs.to_dict()
         d["rhs"] = self.rhs.to_dict()
+        if self.intra is not None:
+            d["intra"] = self.intra.to_dict()
         return d
 
 
@@ -389,9 +409,9 @@ class SeqBlock(Statement):
 
 
 class ParBlock(Statement):
-    """fork ... join"""
+    """fork ... join (``join`` is "join", "join_any" or "join_none")"""
 
-    __slots__ = ("local_vars", "name", "statements")
+    __slots__ = ("join", "local_vars", "name", "statements")
 
     def __init__(
         self,
@@ -399,10 +419,12 @@ class ParBlock(Statement):
         *,
         local_vars: list[Variable] | None = None,
         name: str | None = None,
+        join: str = "join",
         loc: SourceLocation | None = None,
     ):
         super().__init__(loc=loc)
         self.name = name
+        self.join = join
         self.local_vars = local_vars or []
         self.statements = statements or []
 
@@ -419,6 +441,8 @@ class ParBlock(Statement):
         d["type"] = "ParBlock"
         if self.name:
             d["name"] = self.name
+        if self.join != "join":
+            d["join"] = self.join
         if self.local_vars:
             d["locals"] = [v.to_dict() for v in self.local_vars]
         d["statements"] = [s.to_dict() for s in self.statements]
@@ -475,6 +499,38 @@ class DisableStatement(Statement):
         d = super().to_dict()
         d["type"] = "DisableStatement"
         d["target"] = self.target
+        return d
+
+
+class ProceduralContinuousAssign(Statement):
+    """assign/force lhs = rhs; deassign/release lhs; (IEEE 1364 9.3)
+
+    ``kind`` is "assign", "force", "deassign" or "release"; ``rhs`` is None
+    for the last two. (They used to become a one-time blocking assignment,
+    and deassign/release ``lhs = ?``.)
+    """
+
+    __slots__ = ("kind", "lhs", "rhs")
+
+    def __init__(self, kind: str, lhs: Expression, rhs: Expression | None = None, *, loc: SourceLocation | None = None):
+        super().__init__(loc=loc)
+        self.kind = kind
+        self.lhs = lhs
+        self.rhs = rhs
+
+    def __repr__(self) -> str:
+        return f"ProceduralContinuousAssign({self.kind!r}, {self.lhs!r}, {self.rhs!r})"
+
+    def _child_nodes(self) -> list[VerilogNode]:
+        return [self.lhs] if self.rhs is None else [self.lhs, self.rhs]
+
+    def to_dict(self) -> dict:
+        d = super().to_dict()
+        d["type"] = "ProceduralContinuousAssign"
+        d["kind"] = self.kind
+        d["lhs"] = self.lhs.to_dict()
+        if self.rhs is not None:
+            d["rhs"] = self.rhs.to_dict()
         return d
 
 

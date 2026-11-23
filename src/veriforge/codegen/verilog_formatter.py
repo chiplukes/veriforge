@@ -35,6 +35,7 @@ from ..model.statements import (
     CaseStatement,
     DelayControl,
     DisableStatement,
+    ProceduralContinuousAssign,
     EventControl,
     EventTrigger,
     ForeverLoop,
@@ -54,7 +55,7 @@ from ..model.statements import (
 from ..model.variables import Variable
 from ..model.variables import INTEGER_ATOM_WIDTHS
 from .format_style import FormatStyle
-from .verilog_emitter import emit_expression, select_scope, split_dimensions
+from .verilog_emitter import delay_text, emit_expression, emit_intra_timing, select_scope, split_dimensions
 
 
 # ---------------------------------------------------------------------------
@@ -371,9 +372,9 @@ class VerilogFormatter:
         if isinstance(stmt, ParBlock):
             return self._par_block(stmt, ci)
         if isinstance(stmt, BlockingAssign):
-            return f"{ci}{emit_expression(stmt.lhs)} = {emit_expression(stmt.rhs)};"
+            return f"{ci}{emit_expression(stmt.lhs)} = {emit_intra_timing(stmt)}{emit_expression(stmt.rhs)};"
         if isinstance(stmt, NonblockingAssign):
-            return f"{ci}{emit_expression(stmt.lhs)} <= {emit_expression(stmt.rhs)};"
+            return f"{ci}{emit_expression(stmt.lhs)} <= {emit_intra_timing(stmt)}{emit_expression(stmt.rhs)};"
         if isinstance(stmt, IfStatement):
             return self._if_stmt(stmt, ci)
         if isinstance(stmt, CaseStatement):
@@ -398,6 +399,9 @@ class VerilogFormatter:
             return self._wait_stmt(stmt, ci)
         if isinstance(stmt, DisableStatement):
             return f"{ci}disable {stmt.target};"
+        if isinstance(stmt, ProceduralContinuousAssign):
+            rhs = "" if stmt.rhs is None else f" = {emit_expression(stmt.rhs)}"
+            return f"{ci}{stmt.kind} {emit_expression(stmt.lhs)}{rhs};"
         if isinstance(stmt, EventTrigger):
             return f"{ci}-> {stmt.event};"
         return f"{ci}/* unknown statement */;"
@@ -604,9 +608,11 @@ class VerilogFormatter:
         return f"{ci}{stmt.task_name};"
 
     def _delay_control(self, stmt: DelayControl, ci: str) -> str:
-        result = f"{ci}#{emit_expression(stmt.delay)} "
+        result = f"{ci}#{delay_text(stmt.delay)} "
         if stmt.body:
             result += self._stmt(stmt.body, "").lstrip()
+        else:
+            result = result.rstrip() + ";"
         return result
 
     def _event_control(self, stmt: EventControl, ci: str) -> str:
@@ -616,6 +622,8 @@ class VerilogFormatter:
             result = f"{ci}@(*) "
         if stmt.body:
             result += self._stmt(stmt.body, "").lstrip()
+        else:
+            result = result.rstrip() + ";"
         return result
 
     def _wait_stmt(self, stmt: WaitStatement, ci: str) -> str:

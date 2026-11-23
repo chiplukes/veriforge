@@ -132,7 +132,7 @@ def _run_ibex_controller_probe(
     tb_name: str,
     tb_source: str,
     *,
-    max_time: int = 20,
+    max_time: int = 100,
 ) -> list[str]:
     repo_root = _repo_root()
     rtl_dir = repo_root / "examples" / "ibex" / "rtl"
@@ -4132,11 +4132,14 @@ module ibex_controller_trigger_match_probe_tb;
     #2;
     rst_ni = 1'b1;
     wait (controller_run_o == 1'b1);
+    @(negedge clk_i);
     #2;
     instr_valid_i = 1'b1;
     trigger_match_i = 1'b1;
     #8;
+    // In DECODE a trigger only enters debug once the ID instruction retires.
     instr_valid_i = 1'b0;
+    #2;
     trigger_match_i = 1'b0;
     #10;
     $finish;
@@ -4575,6 +4578,7 @@ module ibex_controller_mret_nmi_probe_tb;
     #2;
     mem_resp_intg_err_i = 1'b0;
     wait (nmi_mode_o == 1'b1);
+    @(negedge clk_i);
     #4;
     instr_valid_i = 1'b1;
     mret_insn_i = 1'b1;
@@ -4798,6 +4802,7 @@ module ibex_controller_dret_probe_tb;
     #8;
     debug_req_i = 1'b0;
     wait (debug_mode_o == 1'b1);
+    @(negedge clk_i);
     #2;
     instr_valid_i = 1'b1;
     dret_insn_i = 1'b1;
@@ -4966,7 +4971,7 @@ module ibex_controller_wfi_probe_tb;
 
   always @(posedge clk_i) begin
     cycle <= cycle + 1;
-    if (cycle == 6) begin
+    if (cycle == 9) begin
       $display("wfi_sleep busy=%0b run=%0b req=%0b flush=%0b pc_set=%0b clr=%0b ready=%0b dbg=%0b",
                ctrl_busy_o,
                controller_run_o,
@@ -5023,6 +5028,7 @@ module ibex_controller_wfi_probe_tb;
     #2;
     rst_ni = 1'b1;
     wait (controller_run_o == 1'b1);
+    @(negedge clk_i);
     #2;
     instr_valid_i = 1'b1;
     wfi_insn_i = 1'b1;
@@ -5191,7 +5197,7 @@ module ibex_controller_wfi_wakeup_probe_tb;
 
   always @(posedge clk_i) begin
     cycle <= cycle + 1;
-    if (cycle == 7) begin
+    if (cycle == 10) begin
       $display("wfi_wakeup busy=%0b run=%0b req=%0b flush=%0b pc_set=%0b clr=%0b ready=%0b dbgreq=%0b",
                ctrl_busy_o,
                controller_run_o,
@@ -5248,6 +5254,7 @@ module ibex_controller_wfi_wakeup_probe_tb;
     #2;
     rst_ni = 1'b1;
     wait (controller_run_o == 1'b1);
+    @(negedge clk_i);
     #2;
     instr_valid_i = 1'b1;
     wfi_insn_i = 1'b1;
@@ -5472,6 +5479,7 @@ module ibex_controller_wfi_irq_probe_tb;
     #2;
     rst_ni = 1'b1;
     wait (controller_run_o == 1'b1);
+    @(negedge clk_i);
     #2;
     instr_valid_i = 1'b1;
     wfi_insn_i = 1'b1;
@@ -5701,6 +5709,7 @@ module ibex_controller_wfi_nmi_probe_tb;
     #2;
     rst_ni = 1'b1;
     wait (controller_run_o == 1'b1);
+    @(negedge clk_i);
     #2;
     instr_valid_i = 1'b1;
     wfi_insn_i = 1'b1;
@@ -5929,6 +5938,7 @@ module ibex_controller_wfi_intnmi_probe_tb;
     #2;
     rst_ni = 1'b1;
     wait (controller_run_o == 1'b1);
+    @(negedge clk_i);
     #2;
     instr_valid_i = 1'b1;
     wfi_insn_i = 1'b1;
@@ -6102,7 +6112,7 @@ module ibex_controller_wfi_step_probe_tb;
 
   always @(posedge clk_i) begin
     cycle <= cycle + 1;
-    if (cycle == 7) begin
+    if (cycle == 10) begin
       $display("wfi_step busy=%0b run=%0b req=%0b flush=%0b pc_set=%0b clr=%0b ready=%0b step=%0b",
                ctrl_busy_o,
                controller_run_o,
@@ -6161,6 +6171,7 @@ module ibex_controller_wfi_step_probe_tb;
     #2;
     rst_ni = 1'b1;
     wait (controller_run_o == 1'b1);
+    @(negedge clk_i);
     #2;
     instr_valid_i = 1'b1;
     wfi_insn_i = 1'b1;
@@ -6397,6 +6408,7 @@ module ibex_controller_wfi_debugmode_probe_tb;
     #8;
     debug_req_i = 1'b0;
     wait (debug_mode_o == 1'b1);
+    @(negedge clk_i);
     #2;
     instr_valid_i = 1'b1;
     wfi_insn_i = 1'b1;
@@ -6619,6 +6631,7 @@ module ibex_controller_wfi_extirq_probe_tb;
     #2;
     rst_ni = 1'b1;
     wait (controller_run_o == 1'b1);
+    @(negedge clk_i);
     #2;
     instr_valid_i = 1'b1;
     wfi_insn_i = 1'b1;
@@ -6847,6 +6860,7 @@ module ibex_controller_wfi_swirq_probe_tb;
     #2;
     rst_ni = 1'b1;
     wait (controller_run_o == 1'b1);
+    @(negedge clk_i);
     #2;
     instr_valid_i = 1'b1;
     wfi_insn_i = 1'b1;
@@ -7075,6 +7089,7 @@ module ibex_controller_wfi_timerirq_probe_tb;
     #2;
     rst_ni = 1'b1;
     wait (controller_run_o == 1'b1);
+    @(negedge clk_i);
     #2;
     instr_valid_i = 1'b1;
     wfi_insn_i = 1'b1;

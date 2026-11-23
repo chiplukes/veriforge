@@ -38,7 +38,11 @@ from .sv_functions import (
     lower_array_slices,
     is_two_state,
     lower_event_expressions,
+    lower_disable,
+    lower_fork_join,
     lower_function_outputs,
+    lower_intra_assignment_timing,
+    lower_procedural_assign,
     lower_streaming_targets,
     lower_named_arguments,
     lower_parameter_arrays,
@@ -275,6 +279,10 @@ class Simulator:  # cm:a5c8f4
         lower_named_arguments(module)  # (first: every later pass sees positional calls)
         lower_function_outputs(module)  # (before materialize_task_locals: makes tasks)
         lower_random(module)  # (after lower_function_outputs: hoists into its tasks too)
+        lower_intra_assignment_timing(module)  # (first: its helpers are ordinary processes for the rest)
+        lower_procedural_assign(module)
+        lower_disable(module)  # (before lower_fork_join: a branch's disable stays inside its branch)
+        lower_fork_join(module)  # (after lower_random: its branches' calls are hoisted already)
         lower_array_slices(module)  # (before lower_memory_bases: declared indices)
         lower_struct_param_fields(module)
         lower_struct_array_fields(module)  # (before lower_packed_dimensions: makes element selects)

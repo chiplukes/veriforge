@@ -58,6 +58,7 @@ from ..model.statements import (
     IfStatement,
     NonblockingAssign,
     ParBlock,
+    ProceduralContinuousAssign,
     RepeatLoop,
     SeqBlock,
     SensitivityEdge,
@@ -1270,9 +1271,6 @@ def _build_delay_value(tree: Tree, source_file: str | None) -> Expression:
     return _build_delay_value_from_tree(tree, source_file, _statement_callbacks())
 
 
-def _extract_procedural_continuous_assignment(tree: Tree, source_file: str | None) -> BlockingAssign:
-    """Extract from procedural_continuous_assignments: assign/deassign/force/release.
-
-    For now, model these as blocking assignments with the keyword as part of context.
-    """
+def _extract_procedural_continuous_assignment(tree: Tree, source_file: str | None) -> ProceduralContinuousAssign:
+    """Extract from procedural_continuous_assignments: assign/deassign/force/release."""
     return _extract_procedural_continuous_assignment_from_tree(tree, source_file, _statement_callbacks())

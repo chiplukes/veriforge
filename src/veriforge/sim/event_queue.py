@@ -60,6 +60,8 @@ class CoroutineMixin:  # cm:f1d5b8
 
     - ``_initial_coroutines: dict[int, Generator]``
     - ``_always_timing_coroutines: dict[int, tuple[Generator | None, object]]``
+    - ``_coro_waits: dict[tuple[str, int], tuple[dict, dict]]`` (empty): coroutines
+      suspended on ``@(...)``/``wait``, see ``_coro_poll_waits``
     - ``_ref_executor``: reference ``StatementExecutor``
     - ``_ref_ctx``: reference ``EvalContext``
     - ``_event_queue``: from ``EventQueueMixin``
@@ -70,7 +72,82 @@ class CoroutineMixin:  # cm:f1d5b8
     - ``_coro_sync_in(names=None)``: sync engine state → reference context
     - ``_coro_sync_out(names=None)``: sync reference context → engine state
     - ``time`` (property or slot): current simulation time
+    - ``read_signal(name) -> Value``: a signal's current value
+
+    The scheduler calls ``_coro_poll_waits()`` after each time step (and after
+    start-up): it schedules the coroutines whose ``@(...)``/``wait`` signals
+    changed.
     """
+
+    # -- Event waits ------------------------------------------------------
+    # A coroutine suspended on `@(posedge clk)`/`@(n)` (or a false `wait`,
+    # whose executor loop suspends on the signals the condition reads) used
+    # to be stored and never resumed: only a `#delay` scheduled a resume.
+
+    def _coro_read(self, name: str) -> tuple[int, int] | None:
+        try:
+            value = self.read_signal(name)  # type: ignore[attr-defined]
+        except (KeyError, ValueError, AttributeError):
+            return None
+        return (value.val, value.mask)
+
+    def _coro_suspended(self, kind: str, proc_id: int, suspend: object) -> None:
+        """Schedule a suspended coroutine's resume: after its delay, or when
+        one of its events fires (``_coro_poll_waits``)."""
+        delay = getattr(suspend, "delay", None)
+        if delay is not None and delay >= 0:
+            self._schedule_event(self.time + delay, (f"{kind}_coro", proc_id))  # type: ignore[attr-defined]
+            return
+        edges: dict[str, str] = {}
+        for edge in getattr(suspend, "events", None) or ():
+            signal = getattr(edge, "signal", None)
+            name = getattr(signal, "full_name", None) or getattr(signal, "name", None)
+            if isinstance(name, str):
+                kind_ = getattr(edge, "edge", "level")
+                edges[name] = kind_ if kind_ in ("posedge", "negedge") else "level"
+        prev = {name: self._coro_read(name) for name in edges}
+        prev = {name: value for name, value in prev.items() if value is not None}
+        if prev:
+            self._coro_waits[(kind, proc_id)] = ({n: edges[n] for n in prev}, prev)  # type: ignore[attr-defined]
+
+    def _coro_poll_waits(self) -> bool:
+        """Schedule (at the current time) each waiting coroutine whose event
+        fired since it suspended; True if any did."""
+        waits = self._coro_waits  # type: ignore[attr-defined]
+        if not waits:
+            return False
+        fired = [key for key, (edges, prev) in waits.items() if self._coro_wait_fired(edges, prev)]
+        # (The rest compare against now from here on: `clk` 1 -> 0 -> 1 over
+        # two steps is a posedge in the second.)
+        for edges, prev in waits.values():
+            for name in edges:
+                cur = self._coro_read(name)
+                if cur is not None:
+                    prev[name] = cur
+        for key in fired:
+            del waits[key]
+            self._schedule_event(self.time, (f"{key[0]}_coro", key[1]))  # type: ignore[attr-defined]
+        return bool(fired)
+
+    def _coro_wait_fired(self, edges: dict[str, str], prev: dict[str, tuple[int, int]]) -> bool:
+        for name, edge in edges.items():
+            cur = self._coro_read(name)
+            old = prev[name]
+            if cur is None or cur == old:
+                continue
+            if edge == "level":
+                return True
+            # (IEEE 1364 9.7.2, on bit 0: 0->1, 0->x, x->1 are posedges; as reference.)
+            old_bit, old_x, new_bit, new_x = old[0] & 1, old[1] & 1, cur[0] & 1, cur[1] & 1
+            if edge == "posedge" and (
+                (not new_x and new_bit and (old_x or not old_bit)) or (new_x and not old_x and not old_bit)
+            ):
+                return True
+            if edge == "negedge" and (
+                (not new_x and not new_bit and (old_x or old_bit)) or (new_x and not old_x and old_bit)
+            ):
+                return True
+        return False
 
     def _coro_post_resume(self) -> None:
         """Hook called after successful coroutine resume (e.g. VCD wiring). Default no-op."""
@@ -97,11 +174,8 @@ class CoroutineMixin:  # cm:f1d5b8
             suspend = next(coro)
             self._coro_flush_nba()
             self._coro_sync_out(names)
-            if suspend.delay is not None and suspend.delay >= 0:
-                self._initial_coroutines[proc_id] = coro
-                self._schedule_event(self.time + suspend.delay, ("initial_coro", proc_id))
-            else:
-                self._initial_coroutines[proc_id] = coro
+            self._initial_coroutines[proc_id] = coro
+            self._coro_suspended("initial", proc_id, suspend)
         except StopIteration:
             self._coro_flush_nba()
             self._coro_sync_out(names)
@@ -127,8 +201,7 @@ class CoroutineMixin:  # cm:f1d5b8
             self._coro_flush_nba()
             self._coro_sync_out(names)
             self._coro_post_resume()
-            if suspend.delay is not None and suspend.delay >= 0:
-                self._schedule_event(self.time + suspend.delay, ("initial_coro", proc_id))
+            self._coro_suspended("initial", proc_id, suspend)
         except StopIteration:
             self._coro_flush_nba()
             self._coro_sync_out(names)
@@ -153,8 +226,7 @@ class CoroutineMixin:  # cm:f1d5b8
             self._coro_flush_nba()
             self._coro_sync_out(names)
             self._always_timing_coroutines[proc_id] = (coro, body)
-            if suspend.delay is not None and suspend.delay >= 0:
-                self._schedule_event(self.time + suspend.delay, ("always_coro", proc_id))
+            self._coro_suspended("always", proc_id, suspend)
         except StopIteration:
             self._coro_flush_nba()
             self._coro_sync_out(names)
@@ -190,8 +262,7 @@ class CoroutineMixin:  # cm:f1d5b8
             self._coro_flush_nba()
             self._coro_sync_out(names)
             self._always_timing_coroutines[proc_id] = (coro, body)
-            if suspend.delay is not None and suspend.delay >= 0:
-                self._schedule_event(self.time + suspend.delay, ("always_coro", proc_id))
+            self._coro_suspended("always", proc_id, suspend)
         except StopIteration:
             self._coro_flush_nba()
             self._coro_sync_out(names)

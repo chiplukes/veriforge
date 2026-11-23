@@ -1555,15 +1555,17 @@ def _has_timing(stmt) -> bool:  # noqa: PLR0911
         ForeverLoop,
         ForLoop,
         IfStatement,
+        ParBlock,
         RepeatLoop,
         SeqBlock,
+        WaitStatement,
         WhileLoop,
     )
 
     stype = type(stmt)
-    if stype in (DelayControl, EventControl):
+    if stype in (DelayControl, EventControl, WaitStatement):  # (`wait` suspends too, as vm and compiled count it)
         return True
-    if stype is SeqBlock:
+    if stype is SeqBlock or stype is ParBlock:
         return any(_has_timing(s) for s in stmt.statements)
     if stype is IfStatement:
         return _has_timing(stmt.then_body) or _has_timing(stmt.else_body)

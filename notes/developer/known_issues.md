@@ -12,18 +12,27 @@
 
 ## Open defects
 
-### Intra-assignment timing controls are ignored (`b = #5 a`, `q <= #1 d`)
+### Process control: what the lowerings don't cover
 
-**Status**: Open (2026-11-07). `BlockingAssign`/`NonblockingAssign` have no
-field for a `delay_or_event_control`, so `b = #5 a`, `q <= #1 d` and
-`q <= @(posedge c) d` assign immediately in every engine (the right side is
-evaluated at the right time, but the update is not delayed). Parsing now
-warns ("intra-assignment timing control '#1' is not supported and is
-ignored"); before, the control was dropped silently. Zero-delay RTL is
-unaffected; testbench code and RTL written with `<= #1` for waveform
-readability see updates one delay early. Supporting it means a model
-field plus a scheduled update in all four engines.
-`test_operator_assignment.py::test_intra_assignment_timing_warns`.
+**Status**: Narrow remaining limits (2026-11-22). `fork`/`join`, `disable`,
+procedural `assign`/`deassign`/`force`/`release` and intra-assignment timing
+(`b = #5 a`, `q <= #1 d`) are lowered in `sim/sv_functions.py` before
+simulation, so all four engines run them the same way (Icarus-checked,
+`test_process_control.py`, `test_intra_assignment_timing.py`). Not covered:
+
+- `disable` of a block another process is running (a fork branch's, another
+  `initial`'s; sv-tests 9.6.2 `disable_other`), `disable fork`, `wait fork`:
+  every engine rejects them (reference raises `DisableBlock`, vm/compiled
+  `NotImplementedError`).
+- A fork started again while its branches still run (`join_none` in a loop
+  at one time) runs each branch once. Forks inside tasks stay sequential.
+- `q <= #d v` keeps up to 32 updates in flight per statement; with an event
+  (`q <= @(posedge c) v`) the queued updates wait for successive events.
+- `force`/`assign` of a select or concatenation, and `force` of a net with no
+  continuous driver, still assign once.
+- An `@(...)`/`wait` in a vm/compiled timed process sees changes at the end
+  of a time step (`_coro_poll_waits`), not between delta cycles: a glitch
+  that returns within one step is missed.
 
 ### Source locations of preprocessed files are preprocessed-text lines
 

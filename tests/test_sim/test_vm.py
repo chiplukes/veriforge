@@ -3499,10 +3499,10 @@ class TestMonitorRefire:
 
 @pytest.mark.parametrize("engine", ["vm", "vm-fast"])
 class TestParBlockAndHierarchical:
-    """ParBlock sequential warning and hierarchical identifier error."""
+    """Untimed ParBlock lowering and hierarchical identifiers."""
 
-    def test_parblock_emits_warning(self, engine):
-        """ParBlock compiles as sequential and emits a warning."""
+    def test_untimed_parblock_runs_sequentially(self, engine):
+        """A fork whose branches cannot suspend is lowered to a sequential block, so the VM never warns."""
         w8 = Range(Literal(7, width=32), Literal(0, width=32))
         m = Module(
             "parmod",
@@ -3529,8 +3529,7 @@ class TestParBlockAndHierarchical:
             sim = Simulator(m, engine=engine)
             sim.run(max_time=0)
         par_warns = [x for x in w if "ParBlock" in str(x.message)]
-        assert len(par_warns) >= 1, f"Expected ParBlock warning, got: {[str(x.message) for x in w]}"
-        # Still works — sequential execution sets a=1, b=2
+        assert par_warns == [], f"Unexpected ParBlock warning: {[str(x.message) for x in par_warns]}"
         assert int(sim.read("a")) == 1
         assert int(sim.read("b")) == 2
 

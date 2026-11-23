@@ -329,6 +329,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
         "_codegen",
         "_combo_bootstrapped",
         "_compiler",
+        "_coro_waits",
         "_event_queue",
         "_event_seq",
         "_has_drive_snapshot",
@@ -373,6 +374,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
         # Initial block support (Phase 4)
         self._initial_blocks: list = []
         self._initial_coroutines: dict[int, object] = {}
+        self._coro_waits: dict[tuple[str, int], tuple[dict, dict]] = {}
         self._initial_sync_names: dict[int, set[str] | None] = {}
 
         # Always-with-timing coroutine support
@@ -1069,6 +1071,10 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
         if self._on_time_step is not None:
             self._on_time_step(self)
 
+        # (A coroutine's `@(...)`/`wait` the start-up changes fired.)
+        if not self._stopped:
+            self._coro_poll_waits()
+
         while self._event_queue and not self._stopped:
             ev = self._event_queue[0]
             if ev.time > max_time:
@@ -1114,6 +1120,9 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
             # Fire time-step callback
             if self._on_time_step is not None:
                 self._on_time_step(self)
+
+            # (Coroutines whose `@(...)`/`wait` fired: resumed at this time, next iteration.)
+            self._coro_poll_waits()
 
         if self._ref_executor is not None:
             flush_dump(self._ref_executor)
@@ -1169,6 +1178,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
         if self._on_time_step is not None:
             self._on_time_step(self)
 
+        self._coro_poll_waits()  # (resumed at this time, next step)
         return True
 
     def _execute_event(self, payload: object) -> bool:

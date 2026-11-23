@@ -68,6 +68,7 @@ from ..model.statements import (
     CaseStatement,
     DelayControl,
     DisableStatement,
+    ProceduralContinuousAssign,
     EventControl,
     EventTrigger,
     ForeverLoop,
@@ -1459,9 +1460,9 @@ def _emit_statement(  # noqa: PLR0911, PLR0912
     elif isinstance(stmt, ParBlock):
         return _emit_par_block(stmt, indent, current_indent, prefix)
     elif isinstance(stmt, BlockingAssign):
-        return f"{prefix}{emit_lhs(stmt.lhs)} = {emit_expression(stmt.rhs)};"
+        return f"{prefix}{emit_lhs(stmt.lhs)} = {emit_intra_timing(stmt)}{emit_expression(stmt.rhs)};"
     elif isinstance(stmt, NonblockingAssign):
-        return f"{prefix}{emit_lhs(stmt.lhs)} <= {emit_expression(stmt.rhs)};"
+        return f"{prefix}{emit_lhs(stmt.lhs)} <= {emit_intra_timing(stmt)}{emit_expression(stmt.rhs)};"
     elif isinstance(stmt, IfStatement):
         return _emit_if_statement(stmt, indent, current_indent, prefix)
     elif isinstance(stmt, CaseStatement):
@@ -1486,6 +1487,9 @@ def _emit_statement(  # noqa: PLR0911, PLR0912
         return _emit_wait_statement(stmt, indent, current_indent, prefix)
     elif isinstance(stmt, DisableStatement):
         return f"{prefix}disable {stmt.target};"
+    elif isinstance(stmt, ProceduralContinuousAssign):
+        rhs = "" if stmt.rhs is None else f" = {emit_expression(stmt.rhs)}"
+        return f"{prefix}{stmt.kind} {emit_expression(stmt.lhs)}{rhs};"
     elif isinstance(stmt, EventTrigger):
         return f"{prefix}-> {stmt.event};"
 
@@ -1527,7 +1531,7 @@ def _emit_par_block(stmt: ParBlock, indent: str, current_indent: str, prefix: st
     for s in stmt.statements:
         lines.append(_emit_statement(s, indent, inner_indent))
 
-    lines.append(f"{current_indent}join")
+    lines.append(f"{current_indent}{getattr(stmt, 'join', 'join')}")
     return "\n".join(lines)
 
 
@@ -1727,11 +1731,35 @@ def _emit_task_enable(stmt: TaskEnable, prefix: str) -> str:
     return f"{prefix}{stmt.task_name};"
 
 
+def delay_text(delay: Expression) -> str:
+    """A delay value after ``#``: parenthesized unless a number or a name
+    (``#(i + 1)`` was emitted as ``#i + 1``)."""
+    text = emit_expression(delay)
+    return text if isinstance(delay, (Literal, Identifier)) else f"({text})"
+
+
+def emit_intra_timing(stmt: Statement) -> str:
+    """An assignment's intra-assignment timing control, with a trailing space
+    (``#5 ``, ``@(posedge clk) ``, ``repeat (3) @(posedge clk) ``), or ""."""
+    intra = getattr(stmt, "intra", None)
+    if intra is None:
+        return ""
+    if isinstance(intra, DelayControl):
+        return f"#{delay_text(intra.delay)} "
+    event = intra.body if isinstance(intra, RepeatLoop) else intra
+    if not isinstance(event, EventControl):
+        return ""
+    text = f"@({_emit_sensitivity_list(event.events)}) " if event.events else "@* "
+    return f"repeat ({emit_expression(intra.count)}) {text}" if isinstance(intra, RepeatLoop) else text
+
+
 def _emit_delay_control(stmt: DelayControl, indent: str, current_indent: str, prefix: str) -> str:
     """Emit delay control: #5 statement;"""
-    result = f"{prefix}#{emit_expression(stmt.delay)} "
+    result = f"{prefix}#{delay_text(stmt.delay)} "
     if stmt.body:
         result += _emit_statement_inline(stmt.body, indent, current_indent)
+    else:
+        result = result.rstrip() + ";"  # (`#5;`: without it the next statement read as its body)
     return result
 
 
@@ -1744,6 +1772,8 @@ def _emit_event_control(stmt: EventControl, indent: str, current_indent: str, pr
 
     if stmt.body:
         result += _emit_statement_inline(stmt.body, indent, current_indent)
+    else:
+        result = result.rstrip() + ";"  # (`@(e);`)
     return result
 
 

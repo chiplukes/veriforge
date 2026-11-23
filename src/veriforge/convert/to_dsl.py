@@ -59,6 +59,7 @@ from ..model.statements import (
     CaseStatement,
     DelayControl,
     DisableStatement,
+    ProceduralContinuousAssign,
     EventControl,
     EventTrigger,
     ForeverLoop,
@@ -537,6 +538,8 @@ def _stmt_to_lines(stmt: Statement, depth: int = 0, mv: str = "m") -> list[str]:
         return _unsupported_stmt(pfx, "wait statement")
     if isinstance(stmt, DisableStatement):
         return _unsupported_stmt(pfx, f"disable {stmt.target}")
+    if isinstance(stmt, ProceduralContinuousAssign):
+        return _unsupported_stmt(pfx, f"procedural {stmt.kind}")
     if isinstance(stmt, EventTrigger):
         return _unsupported_stmt(pfx, f"event trigger -> {stmt.event}")
     if isinstance(stmt, TaskEnable):

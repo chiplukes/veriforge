@@ -1,0 +1,260 @@
+"""`wait`, `@(...)` in a timed process, `fork`/`join`, `disable`, procedural
+`assign`/`deassign` and `force`/`release` on every engine (fixed 2026-11-22,
+found by sv-tests' chapters 9 and 10 run as a corpus).
+
+- `wait (c);` (a null body) parsed as a call of a task `wait`; and a false
+  `wait` never resumed (reference) -- nor did an `@(...)` in an `initial`
+  block on vm, vm-fast and compiled (`CoroutineMixin` only resumed delays).
+- Every engine ran a fork's branches one after another;
+  `sv_functions.lower_fork_join` runs each as a process.
+- Only reference ran `disable`; `lower_disable` turns it into a flag.
+- Procedural `assign`/`force` ran once and `deassign`/`release` wrote x;
+  `lower_procedural_assign` gives them their continuous meaning.
+
+The expected output is Icarus 14's.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from veriforge.codegen.verilog_emitter import emit_module
+from veriforge.model.statements import ProceduralContinuousAssign, WaitStatement
+from veriforge.reduce import parse_text
+from veriforge.sim.testbench import Simulator
+
+from .engines import ENGINES
+
+
+def _run(src: str, engine: str, top: str = "tb", max_time: int = 10_000) -> list[str]:
+    design = parse_text(src)
+    sim = Simulator(design.get_module(top), engine=engine, design=design)
+    sim.run(max_time=max_time)
+    return sim.display_output
+
+
+_WAIT = """\
+module tb();
+  integer go = 0;
+  reg f = 0;
+  reg clk = 0;
+  reg [3:0] n = 0;
+  always #5 clk = ~clk;
+  initial begin
+    wait (go == 1); $display("t=%0t A go=%0d", $time, go);
+    wait (f); $display("t=%0t B f=%0d", $time, f);
+    @(posedge clk); $display("t=%0t C", $time);
+    @(posedge clk); @(posedge clk); $display("t=%0t D", $time);
+    @(n); $display("t=%0t E n=%0d", $time, n);
+    $finish;
+  end
+  initial begin #10 go = 1; #10 f = 1; #30 n = 3; end
+endmodule
+"""
+
+
+def test_wait_with_null_body_parses_as_wait():
+    body = parse_text(_WAIT).get_module("tb").initial_blocks[0].body
+    assert isinstance(body.statements[0], WaitStatement)
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_wait_and_event_controls_resume(engine):
+    assert _run(_WAIT, engine) == ["t=10 A go=1", "t=20 B f=1", "t=25 C", "t=45 D", "t=50 E n=3"]
+
+
+_FORK = """\
+module tb();
+  reg [3:0] a = 0;
+  reg [69:0] w = 0;
+  integer i;
+  initial begin
+    fork
+      #200 a = 'h1;
+      #150 a = 'h2;
+      #100 a = 'h3;
+      #50  a = 'h4;
+    join
+    $display("t=%0t join a=%0d", $time, a);
+    fork
+      begin #10 w = {6'h3f, 64'h1}; $display("t=%0t w set", $time); end
+      #30 a = 9;
+    join_any
+    $display("t=%0t join_any a=%0d w=%h", $time, a, w);
+    fork
+      #5 a = 7;
+    join_none
+    $display("t=%0t join_none a=%0d", $time, a);
+    #40 $display("t=%0t later a=%0d", $time, a);
+    for (i = 0; i < 2; i = i + 1) begin
+      fork
+        begin #3 $display("t=%0t loop i=%0d A", $time, i); end
+        begin #1 $display("t=%0t loop i=%0d B", $time, i); fork #1 $display("t=%0t nested", $time); join end
+      join
+    end
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_fork_join_variants(engine):
+    assert _run(_FORK, engine) == [
+        "t=200 join a=1",
+        "t=210 w set",
+        "t=210 join_any a=1 w=3f0000000000000001",
+        "t=210 join_none a=1",
+        "t=250 later a=9",
+        "t=251 loop i=0 B",
+        "t=252 nested",
+        "t=253 loop i=0 A",
+        "t=254 loop i=1 B",
+        "t=255 nested",
+        "t=256 loop i=1 A",
+    ]
+
+
+def test_join_kind_round_trips():
+    src = "module m; reg a; initial begin fork a = 1; #5 a = 0; join_any fork : f a = 1; join_none end endmodule"
+    text = emit_module(parse_text(src).get_module("m"))
+    assert "join_any" in text and "join_none" in text
+
+
+_DISABLE = """\
+module tb();
+  integer i, j, n, k;
+  reg [69:0] w;
+  task t(input integer x);
+    begin
+      $display("t start %0d", x);
+      if (x > 1) disable t;
+      $display("t end %0d", x);
+    end
+  endtask
+  initial begin : outer
+    n = 0;
+    begin : brk
+      for (i = 0; i < 10; i = i + 1) begin : cont
+        if (i == 2) disable cont;
+        if (i == 5) disable brk;
+        n = n + 1;
+        $display("i=%0d n=%0d", i, n);
+      end
+    end
+    $display("after brk i=%0d n=%0d", i, n);
+    j = 0;
+    begin : wl
+      forever begin
+        #1 j = j + 1;
+        if (j == 3) disable wl;
+      end
+    end
+    $display("t=%0t after forever j=%0d", $time, j);
+    w = 0;
+    begin : rp
+      repeat (5) begin
+        w = {w[68:0], 1'b1};
+        case (w[2:0]) 3'b111: disable rp; default: ; endcase
+      end
+    end
+    $display("w=%h", w);
+    t(1); t(2);
+    k = 0;
+    while (k < 4) begin : inner
+      k = k + 1;
+      if (k % 2) disable inner;
+      $display("even k=%0d", k);
+    end
+    disable outer;
+    $display("never");
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_disable_enclosing_blocks_and_tasks(engine):
+    assert _run(_DISABLE, engine) == [
+        "i=0 n=1",
+        "i=1 n=2",
+        "i=3 n=3",
+        "i=4 n=4",
+        "after brk i=5 n=4",
+        "t=3 after forever j=3",
+        "w=000000000000000007",
+        "t start 1",
+        "t end 1",
+        "t start 2",
+        "even k=2",
+        "even k=4",
+    ]
+
+
+_PCA = """\
+module tb();
+  reg clk = 0, d = 0, clr = 0, set = 0;
+  reg [69:0] q;
+  reg [69:0] src = 70'h2a_0000_0000_0000_0005;
+  wire [7:0] n = src[7:0] + 1;
+  always #5 clk = ~clk;
+  always @(clr or set)
+    if (clr) assign q = 0;
+    else if (set) assign q = src;
+    else deassign q;
+  always @(posedge clk) q <= {69'b0, d};
+  initial begin
+    #1 d = 1;
+    #10 $display("t=%0t q=%h (d)", $time, q);
+    clr = 1;
+    #1 $display("t=%0t q=%h (clr)", $time, q);
+    #10 $display("t=%0t q=%h (clr held)", $time, q);
+    clr = 0; set = 1;
+    #1 $display("t=%0t q=%h (set)", $time, q);
+    src = 70'h3f_ffff_0000_0000_0001;
+    #1 $display("t=%0t q=%h (set follows src)", $time, q);
+    force q = 70'h1234;
+    #1 $display("t=%0t q=%h (forced)", $time, q);
+    #10 $display("t=%0t q=%h (forced held)", $time, q);
+    release q;
+    #1 $display("t=%0t q=%h (released: assign again)", $time, q);
+    set = 0;
+    #1 $display("t=%0t q=%h (deassigned)", $time, q);
+    #10 $display("t=%0t q=%h (clocked again)", $time, q);
+    force n = 8'h77;
+    #1 $display("t=%0t n=%h (net forced)", $time, n);
+    src = 0;
+    #1 $display("t=%0t n=%h (net still forced)", $time, n);
+    release n;
+    #1 $display("t=%0t n=%h (net released)", $time, n);
+    $finish;
+  end
+endmodule
+"""
+
+
+def test_procedural_continuous_assignments_parse_and_emit():
+    src = "module m; wire w; reg r; initial begin force w = 1; release w; assign r = 0; deassign r; end endmodule"
+    module = parse_text(src).get_module("m")
+    kinds = [s.kind for s in module.initial_blocks[0].body.statements if isinstance(s, ProceduralContinuousAssign)]
+    assert kinds == ["force", "release", "assign", "deassign"]
+    text = emit_module(module)
+    assert "force w = 1;" in text and "release w;" in text and "deassign r;" in text
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_assign_deassign_force_release(engine):
+    assert _run(_PCA, engine) == [
+        "t=11 q=000000000000000001 (d)",
+        "t=12 q=000000000000000000 (clr)",
+        "t=22 q=000000000000000000 (clr held)",
+        "t=23 q=2a0000000000000005 (set)",
+        "t=24 q=3fffff000000000001 (set follows src)",
+        "t=25 q=000000000000001234 (forced)",
+        "t=35 q=000000000000001234 (forced held)",
+        "t=36 q=3fffff000000000001 (released: assign again)",
+        "t=37 q=3fffff000000000001 (deassigned)",
+        "t=47 q=000000000000000001 (clocked again)",
+        "t=48 n=77 (net forced)",
+        "t=49 n=77 (net still forced)",
+        "t=50 n=01 (net released)",
+    ]

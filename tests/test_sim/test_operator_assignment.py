@@ -95,9 +95,9 @@ def test_operator_assignment_model(parser):
     assert isinstance(increment.rhs, BinaryOp) and increment.rhs.op == "+"
 
 
-def test_intra_assignment_timing_warns(parser):
-    """`b = #5 a` and `q <= #1 d` have no model representation: the
-    assignment happens immediately. Say so instead of dropping it silently."""
+def test_intra_assignment_timing_is_kept(parser):
+    """`b = #5 a` and `q <= #1 d` keep their control in ``intra`` (it used to
+    be dropped with a warning; test_intra_assignment_timing.py simulates it)."""
     src = (
         "module t(input c, input d, output reg q, output reg b);\n"
         "  always @(posedge c) q <= #1 d;\n"
@@ -107,7 +107,8 @@ def test_intra_assignment_timing_warns(parser):
     )
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        tree_to_design(parser.build_tree(src))
-    messages = [str(w.message) for w in caught if "intra-assignment" in str(w.message)]
-    assert len(messages) == 2
-    assert "'#1'" in messages[0] and "'#5'" in messages[1]
+        module = tree_to_design(parser.build_tree(src)).modules[0]
+    assert not [w for w in caught if "intra-assignment" in str(w.message)]
+    delays = [blk.body.intra.delay.value if blk.body.intra else None for blk in module.always_blocks]
+    assert delays == [1, None]
+    assert module.initial_blocks[0].body.intra.delay.value == 5

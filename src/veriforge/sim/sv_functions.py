@@ -48,6 +48,7 @@ from veriforge.model.variables import INTEGER_ATOM_WIDTHS
 from veriforge.semantics import const_int, expr_signed, expr_width
 
 if TYPE_CHECKING:
+    from veriforge.model.behavioral import AlwaysBlock, InitialBlock
     from veriforge.model.design import Module
     from veriforge.model.nets import Net
     from veriforge.model.variables import Variable
@@ -55,6 +56,11 @@ if TYPE_CHECKING:
 _RANGE_QUERIES = {"$size", "$high", "$low", "$left", "$right", "$increment", "$dimensions", "$unpacked_dimensions"}
 _BIT_FUNCS = {"$countones", "$onehot", "$onehot0", "$isunknown", "$countbits"}
 _SKIP_SLOTS = {"_parse_tree", "attributes", "comments", "loc", "parent", "drivers", "loads"}
+
+
+def _processes(module: Module) -> list[InitialBlock | AlwaysBlock]:
+    """The module's initial and always blocks, in that order."""
+    return [*module.initial_blocks, *module.always_blocks]
 
 
 # cm:201aad
@@ -1543,6 +1549,588 @@ def lower_random(module: Module) -> Module:
         return holder.value
 
     _hoist_in_statements(module, hoist)
+    return module
+
+
+_INTRA_FIFO_DEPTH = 32
+
+
+# cm:4f8a2d
+def lower_intra_assignment_timing(module: Module) -> Module:  # noqa: PLR0915
+    """Lower intra-assignment timing controls (IEEE 1364 9.7.7), in place, on
+    every engine; the parser used to drop them (the assignment took effect at
+    once).
+
+    ``a = #d b;`` becomes ``tmp = b; #d a = tmp;`` (``@(...)`` and ``repeat
+    (n) @(...)`` likewise; a count of 0 or less assigns at once). ``a <= #d
+    b;`` doesn't block: it puts ``b`` (and any non-constant index of ``a``)
+    with its due time into a FIFO of ``_INTRA_FIFO_DEPTH`` entries, and a
+    helper process (``initial forever``) takes each out at its time and
+    assigns ``a <= value``. An event (``a <= @(posedge clk) b``) is waited for
+    by that helper, one entry at a time.
+    """
+    from veriforge.model.behavioral import InitialBlock  # noqa: PLC0415
+    from veriforge.model.expressions import TernaryOp  # noqa: PLC0415
+    from veriforge.model.statements import (  # noqa: PLC0415
+        DelayControl,
+        EventControl,
+        ForeverLoop,
+        IfStatement,
+        NonblockingAssign,
+        RepeatLoop,
+        SeqBlock,
+        WaitStatement,
+    )
+    from veriforge.model.variables import Variable, VariableKind  # noqa: PLC0415
+
+    from .elaborate import _build_param_env  # noqa: PLC0415
+
+    if not any(isinstance(n, (BlockingAssign, NonblockingAssign)) and n.intra is not None for n in module.walk()):
+        return module
+    env = {k: v for k, v in _build_param_env(module).items() if isinstance(v, int)}
+    decls = _declarations(module, env)
+    kinds = {v.name: v.kind for v in module.variables}
+    reals = {VariableKind.REAL, VariableKind.REALTIME, getattr(VariableKind, "SHORTREAL", VariableKind.REAL)}
+
+    def width_of(name: str) -> int:
+        d = decls.get(name)
+        return d[2] if d is not None else 1
+
+    def lhs_width(lhs: Expression) -> int:
+        base, depth = lhs, 0
+        while isinstance(base, BitSelect):
+            base, depth = base.target, depth + 1
+        if isinstance(base, Identifier):
+            d = decls.get(base.name)
+            if d is not None and d[1] and depth == d[1]:
+                return d[2]
+        return max(1, expr_width(lhs, width_of, env))
+
+    def is_real(lhs: Expression) -> bool:
+        return isinstance(lhs, Identifier) and kinds.get(lhs.name) in reals
+
+    def lit(value: int) -> Literal:
+        return Literal(value, width=32, signed=True)  # (`-3 > 0` must compare signed)
+
+    def rng(width: int) -> Range:
+        return Range(lit(width - 1), lit(0))
+
+    def declare(name: str, width: int, *, real: bool = False, depth: int = 0, init: bool = False) -> Identifier:
+        module.variables.append(
+            Variable(
+                name,
+                kind=VariableKind.REAL if real else (VariableKind.INTEGER if init else VariableKind.REG),
+                width=None if real else rng(width),
+                signed=init,
+                dimensions=[Range(lit(0), lit(depth - 1))] if depth else None,
+                initial_value=lit(0) if init else None,
+            )
+        )
+        return Identifier(name)
+
+    def positive(count: Expression) -> Expression:  # (`repeat (-3) @(...)`: assigns at once)
+        return TernaryOp(BinaryOp(">", count, lit(0)), copy.deepcopy(count), lit(0))
+
+    counter = [sum(1 for v in module.variables if v.name.startswith("__vf_intra") and v.name.endswith("_wr"))]
+    new_blocks: list[InitialBlock] = []
+
+    def rewrite(stmt: Any) -> Any:  # noqa: PLR0912
+        if not isinstance(stmt, (BlockingAssign, NonblockingAssign)) or stmt.intra is None:
+            return stmt
+        intra, stmt.intra = stmt.intra, None
+        counter[0] += 1
+        k = counter[0]
+        width, real = lhs_width(stmt.lhs), is_real(stmt.lhs)
+        event = intra.body if isinstance(intra, RepeatLoop) else intra
+        events = event.events if isinstance(event, EventControl) else []
+        if isinstance(stmt, BlockingAssign) or real:
+            tmp = declare(f"__vf_intra{k}", width, real=real)
+            hold = BlockingAssign(copy.deepcopy(tmp), stmt.rhs, loc=stmt.loc)
+            cls = BlockingAssign if isinstance(stmt, BlockingAssign) else NonblockingAssign
+            write = cls(stmt.lhs, copy.deepcopy(tmp), loc=stmt.loc)
+            if isinstance(intra, DelayControl):
+                return SeqBlock([hold, DelayControl(intra.delay, write, loc=intra.loc)], loc=stmt.loc)
+            if isinstance(intra, RepeatLoop):
+                wait = RepeatLoop(positive(intra.count), EventControl(events, None), loc=intra.loc)
+                return SeqBlock([hold, wait, write], loc=stmt.loc)
+            return SeqBlock([hold, EventControl(events, write, loc=intra.loc)], loc=stmt.loc)
+
+        # Nonblocking: a FIFO and a helper process.
+        n = _INTRA_FIFO_DEPTH
+        wr = declare(f"__vf_intra{k}_wr", 32, init=True)
+        rd = declare(f"__vf_intra{k}_rd", 32, init=True)
+        val = declare(f"__vf_intra{k}_val", width, depth=n)
+
+        def slot(ptr: Identifier) -> Expression:
+            return BinaryOp("%", copy.deepcopy(ptr), lit(n))
+
+        def at(mem: Identifier, ptr: Identifier) -> Expression:
+            return BitSelect(copy.deepcopy(mem), slot(ptr))
+
+        push: list[Any] = [BlockingAssign(at(val, wr), stmt.rhs, loc=stmt.loc)]
+        # (A non-constant index of the target is taken now, as IEEE says.)
+        target = copy.deepcopy(stmt.lhs)
+        selects = [n_ for n_ in target.walk() if isinstance(n_, (BitSelect, PartSelect))]
+        for j, node in enumerate(selects):
+            index = node.index if isinstance(node, BitSelect) else node.base
+            if const_int(index, env) is not None:
+                continue
+            idx = declare(f"__vf_intra{k}_i{j}", 32, depth=n)
+            push.append(BlockingAssign(at(idx, wr), index))
+            if isinstance(node, BitSelect):
+                node.index = at(idx, rd)
+            else:
+                node.base = at(idx, rd)
+        pop: list[Any] = [WaitStatement(BinaryOp("!=", copy.deepcopy(rd), copy.deepcopy(wr)), None)]
+        if isinstance(intra, DelayControl):
+            due = declare(f"__vf_intra{k}_due", 64, depth=n)
+            now = FunctionCall("$time", [])
+            push.append(BlockingAssign(at(due, wr), BinaryOp("+", now, intra.delay)))
+            left = BinaryOp("-", at(due, rd), FunctionCall("$time", []))
+            pop.append(IfStatement(BinaryOp(">", at(due, rd), FunctionCall("$time", [])), DelayControl(left, None)))
+        elif isinstance(intra, RepeatLoop):
+            cnt = declare(f"__vf_intra{k}_n", 32, depth=n)
+            push.append(BlockingAssign(at(cnt, wr), positive(intra.count)))
+            pop.append(RepeatLoop(at(cnt, rd), EventControl(events, None)))
+        else:
+            pop.append(EventControl(events, None))
+        push.append(BlockingAssign(copy.deepcopy(wr), BinaryOp("+", copy.deepcopy(wr), lit(1))))
+        pop.append(NonblockingAssign(target, at(val, rd), loc=stmt.loc))
+        pop.append(BlockingAssign(copy.deepcopy(rd), BinaryOp("+", copy.deepcopy(rd), lit(1))))
+        new_blocks.append(InitialBlock(ForeverLoop(SeqBlock(pop)), loc=stmt.loc))
+        return SeqBlock(push, loc=stmt.loc)
+
+    for proc in _processes(module):
+        proc.body = _map_statements(proc.body, rewrite)
+    for task in module.tasks:
+        task.body = _map_statements(task.body, rewrite)
+    module.initial_blocks.extend(new_blocks)
+    return module
+
+
+def _map_statements(stmt: Any, fn: Callable[[Any], Any]) -> Any:
+    """Rebuild a statement tree bottom-up: each statement is replaced by
+    ``fn(statement)`` after its children are."""
+    if stmt is None:
+        return None
+    name = type(stmt).__name__
+    if name in ("SeqBlock", "ParBlock"):
+        stmt.statements = [_map_statements(s, fn) for s in stmt.statements]
+    elif name == "IfStatement":
+        stmt.then_body = _map_statements(stmt.then_body, fn)
+        stmt.else_body = _map_statements(stmt.else_body, fn)
+    elif name == "CaseStatement":
+        for item in stmt.items:
+            item.body = _map_statements(item.body, fn)
+    elif name in ("ForLoop", "WhileLoop", "ForeverLoop", "RepeatLoop", "WaitStatement", "DelayControl", "EventControl"):
+        stmt.body = _map_statements(stmt.body, fn)
+    return fn(stmt)
+
+
+# cm:1e7b4f
+def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
+    """Give procedural ``assign``/``deassign`` and ``force``/``release``
+    their continuous meaning on every engine (IEEE 1364 9.3), in place.
+
+    They used to run once as a blocking assignment, and ``deassign``/
+    ``release`` wrote ``lhs = ?`` (x). For a variable ``q``: the statements
+    set ``__vf_force_q``/``__vf_assign_q`` to the active statement's number
+    (0: none); a generated ``always @*`` re-applies its expression (force
+    over assign) whenever an input changes; and every other procedural write
+    of ``q`` is skipped while either is active. ``deassign``/``release`` keep
+    the value until the next write. For a net driven by a continuous
+    assignment, ``force`` overrides it through ``__vf_forceval_n`` and
+    ``release`` restores the driver. Other targets (a select, a
+    concatenation, an undriven net) keep the old one-time assignment.
+    """
+    from veriforge.model.behavioral import AlwaysBlock, SensitivityType  # noqa: PLC0415
+    from veriforge.model.expressions import TernaryOp  # noqa: PLC0415
+    from veriforge.model.statements import (  # noqa: PLC0415
+        CaseItem,
+        CaseStatement,
+        IfStatement,
+        NonblockingAssign,
+        ProceduralContinuousAssign,
+        SeqBlock,
+    )
+    from veriforge.model.variables import Variable, VariableKind  # noqa: PLC0415
+
+    statements = [n for n in module.walk() if isinstance(n, ProceduralContinuousAssign)]
+    if not statements:
+        return module
+    variables = {v.name: v for v in module.variables}
+    nets = {n.name: n for n in module.nets if n.name not in variables}
+    driven = {a.lhs.name for a in module.continuous_assigns if isinstance(a.lhs, Identifier) and not a.lhs.hierarchy}
+    int32 = Range(Literal(31, width=32), Literal(0, width=32))
+
+    def target(stmt: ProceduralContinuousAssign) -> str | None:
+        lhs = stmt.lhs
+        if not isinstance(lhs, Identifier) or lhs.hierarchy:
+            return None
+        if lhs.name in variables or (lhs.name in nets and lhs.name in driven and stmt.kind in ("force", "release")):
+            return lhs.name
+        return None
+
+    # Per target: the numbered expressions of its assign and force statements.
+    exprs: dict[str, dict[str, list[Expression]]] = {}
+    for stmt in statements:
+        name = target(stmt)
+        if name is not None and stmt.rhs is not None:
+            exprs.setdefault(name, {"assign": [], "force": []})[stmt.kind].append(stmt.rhs)
+        elif name is not None:
+            exprs.setdefault(name, {"assign": [], "force": []})
+
+    def safe(name: str) -> str:
+        return re.sub(r"[^A-Za-z0-9_]", "_", name)
+
+    sel: dict[tuple[str, str], str] = {}
+    for name, kinds in exprs.items():
+        for kind in ("force", "assign"):
+            if kinds[kind] or kind == "force":
+                sel[name, kind] = f"__vf_{kind}_{safe(name)}"
+                module.variables.append(
+                    Variable(
+                        sel[name, kind],
+                        kind=VariableKind.INTEGER,
+                        width=int32,
+                        signed=True,
+                        initial_value=Literal(0, width=32),
+                    )
+                )
+
+    def eq(name: str, value: int, op: str = "==") -> Expression:
+        return BinaryOp(op, Identifier(name), Literal(value, width=32))
+
+    def free(name: str) -> Expression:
+        cond = eq(sel[name, "force"], 0)
+        if (name, "assign") in sel:
+            cond = BinaryOp("&&", cond, eq(sel[name, "assign"], 0))
+        return cond
+
+    numbered: dict[int, int] = {}
+    for kinds in exprs.values():
+        for kind in ("assign", "force"):
+            for k, expr in enumerate(kinds[kind], 1):
+                numbered[id(expr)] = k
+
+    def rewrite(stmt: Any) -> Any:
+        if isinstance(stmt, ProceduralContinuousAssign):
+            name = target(stmt)
+            if name is None:  # (as before: a one-time assignment)
+                if stmt.rhs is None:
+                    return SeqBlock([], loc=stmt.loc)
+                return BlockingAssign(stmt.lhs, stmt.rhs, loc=stmt.loc)
+            kind = "assign" if stmt.kind in ("assign", "deassign") else "force"
+            if stmt.rhs is None:
+                return BlockingAssign(Identifier(sel[name, kind]), Literal(0, width=32), loc=stmt.loc)
+            out: list[Any] = [BlockingAssign(Identifier(sel[name, kind]), Literal(numbered[id(stmt.rhs)], width=32))]
+            if name in variables:
+                write = BlockingAssign(Identifier(name), copy.deepcopy(stmt.rhs))
+                out.append(write if kind == "force" else IfStatement(eq(sel[name, "force"], 0), write))
+            return SeqBlock(out, loc=stmt.loc)
+        if isinstance(stmt, (BlockingAssign, NonblockingAssign)):
+            written = _written_name(stmt.lhs)
+            if written in exprs and written in variables:
+                return IfStatement(free(written), stmt)
+        return stmt
+
+    for proc in _processes(module):
+        proc.body = _map_statements(proc.body, rewrite)
+    for task in module.tasks:
+        task.body = _map_statements(task.body, rewrite)
+
+    for name, kinds in exprs.items():
+        holder = name
+        if name not in variables:  # (a forced net: its driver selects this value)
+            holder = f"__vf_forceval_{safe(name)}"
+            net = nets[name]
+            module.variables.append(
+                Variable(holder, kind=VariableKind.REG, width=copy.deepcopy(net.width), signed=net.signed)
+            )
+            for assign in module.continuous_assigns:
+                if isinstance(assign.lhs, Identifier) and assign.lhs.name == name and not assign.lhs.hierarchy:
+                    assign.rhs = TernaryOp(eq(sel[name, "force"], 0, "!="), Identifier(holder), assign.rhs)
+
+        def cases(kind: str, holder: str = holder, kinds: dict = kinds, name: str = name) -> Any:
+            items = [
+                CaseItem([Literal(k, width=32)], BlockingAssign(Identifier(holder), copy.deepcopy(e)))
+                for k, e in enumerate(kinds[kind], 1)
+            ]
+            return CaseStatement("case", Identifier(sel[name, kind]), items)
+
+        body: Any = None
+        if kinds["assign"]:
+            body = cases("assign")
+        if kinds["force"]:
+            body = IfStatement(eq(sel[name, "force"], 0, "!="), cases("force"), body)
+        if body is not None:
+            module.always_blocks.append(
+                AlwaysBlock(body, sensitivity_list=[], sensitivity_type=SensitivityType.COMBINATIONAL)
+            )
+    return module
+
+
+def _written_name(lhs: Expression) -> str | None:
+    """The variable an assignment target writes (``q``, ``q[3]``, ``q[7:4]``)."""
+    while isinstance(lhs, (BitSelect, RangeSelect, PartSelect)):
+        lhs = lhs.target
+    if not isinstance(lhs, Identifier):
+        return None
+    return None if lhs.hierarchy else lhs.name
+
+
+# cm:9d1c6a
+def lower_disable(module: Module) -> Module:  # noqa: PLR0915
+    """Lower each ``disable <name>`` of a block (or task) that encloses it in
+    the same process to a flag and guards, in place, on every engine (IEEE
+    1800 9.6.2): ``disable b`` sets ``__vf_disable<k>``; ``b`` clears it on
+    entry, and inside ``b`` every statement after one that may set it is
+    guarded by ``if (!flag)`` and every loop also stops on it (a ``for`` loop
+    becomes a ``while`` so its step doesn't run once more). Only reference
+    supported ``disable`` (vm and compiled raised); this is SV's break and
+    continue (``begin : brk for (...) ... disable brk; end``).
+
+    A ``disable`` of a block another process runs (a fork branch's, another
+    ``initial``'s) is left alone; every engine still rejects it.
+    """
+    from veriforge.model.statements import (  # noqa: PLC0415
+        CaseStatement,
+        DelayControl,
+        DisableStatement,
+        EventControl,
+        ForeverLoop,
+        ForLoop,
+        IfStatement,
+        ParBlock,
+        RepeatLoop,
+        SeqBlock,
+        Statement,
+        WaitStatement,
+        WhileLoop,
+    )
+    from veriforge.model.variables import Variable, VariableKind  # noqa: PLC0415
+
+    if not any(isinstance(n, DisableStatement) for n in module.walk()):
+        return module
+    counter = [sum(1 for v in module.variables if v.name.startswith("__vf_disable"))]
+    flags: dict[int, str] = {}  # id(block) -> flag
+
+    def flag_for(block: object) -> str:
+        if id(block) not in flags:
+            counter[0] += 1
+            name = f"__vf_disable{counter[0]}"
+            module.variables.append(Variable(name, kind=VariableKind.REG, initial_value=Literal(0, width=1)))
+            flags[id(block)] = name
+        return flags[id(block)]
+
+    def none_set(fired: set[str]) -> Expression:
+        names = sorted(fired)
+        expr: Expression = Identifier(names[0])
+        for name in names[1:]:
+            expr = BinaryOp("|", expr, Identifier(name))
+        return UnaryOp("!", expr)
+
+    def seq(stmts: list[Statement], scope: list[tuple[str, object]]) -> tuple[list[Statement], set[str]]:
+        out: list[Statement] = []
+        for index, stmt in enumerate(stmts):
+            new, fired = walk(stmt, scope)
+            if new is not None:
+                out.append(new)
+            if fired:
+                rest, rest_fired = seq(stmts[index + 1 :], scope)
+                if rest:
+                    out.append(IfStatement(none_set(fired), SeqBlock(rest)))
+                return out, fired | rest_fired
+        return out, set()
+
+    def block(stmt: Statement | None, scope: list[tuple[str, object]]) -> tuple[Statement | None, set[str]]:
+        return walk(stmt, scope) if stmt is not None else (None, set())
+
+    def walk(  # noqa: PLR0911, PLR0912
+        stmt: Statement, scope: list[tuple[str, object]]
+    ) -> tuple[Statement | None, set[str]]:
+        if isinstance(stmt, DisableStatement):
+            for name, owner in reversed(scope):
+                if name == stmt.target:
+                    flag = flag_for(owner)
+                    return BlockingAssign(Identifier(flag), Literal(1, width=1), loc=stmt.loc), {flag}
+            return stmt, set()
+        if isinstance(stmt, ParBlock):
+            # (Its branches become processes of their own: a disable inside one
+            # only reaches blocks inside that branch.)
+            stmt.statements = [walk(s, [])[0] or s for s in stmt.statements]
+            return stmt, set()
+        if isinstance(stmt, SeqBlock):
+            inner = [*scope, (stmt.name, stmt)] if stmt.name else scope
+            stmt.statements, fired = seq(stmt.statements, inner)
+            own = flags.get(id(stmt))
+            if own is not None:
+                stmt.statements.insert(0, BlockingAssign(Identifier(own), Literal(0, width=1)))
+                fired = fired - {own}
+            return stmt, fired
+        if isinstance(stmt, IfStatement):
+            stmt.then_body, a = block(stmt.then_body, scope)
+            stmt.else_body, b = block(stmt.else_body, scope)
+            return stmt, a | b
+        if isinstance(stmt, CaseStatement):
+            hit: set[str] = set()
+            for item in stmt.items:
+                item.body, f = block(item.body, scope)
+                hit |= f
+            return stmt, hit
+        if isinstance(stmt, (WaitStatement, DelayControl, EventControl)):
+            stmt.body, fired = block(stmt.body, scope)
+            return stmt, fired
+        if isinstance(stmt, ForLoop):
+            stmt.body, fired = block(stmt.body, scope)
+            if not fired:
+                return stmt, fired
+            body = [stmt.body] if stmt.body is not None else []
+            loop = WhileLoop(
+                BinaryOp("&&", none_set(fired), stmt.condition),
+                SeqBlock([*body, IfStatement(none_set(fired), stmt.update)]),
+                loc=stmt.loc,
+            )
+            return SeqBlock([stmt.init, loop]), fired
+        if isinstance(stmt, WhileLoop):
+            stmt.body, fired = block(stmt.body, scope)
+            if fired:
+                stmt.condition = BinaryOp("&&", none_set(fired), stmt.condition)
+            return stmt, fired
+        if isinstance(stmt, ForeverLoop):
+            stmt.body, fired = block(stmt.body, scope)
+            if fired:
+                return WhileLoop(none_set(fired), stmt.body, loc=stmt.loc), fired
+            return stmt, fired
+        if isinstance(stmt, RepeatLoop):
+            stmt.body, fired = block(stmt.body, scope)
+            if fired and stmt.body is not None:
+                stmt.body = IfStatement(none_set(fired), stmt.body)
+            return stmt, fired
+        return stmt, set()
+
+    for proc in _processes(module):
+        proc.body = block(proc.body, [])[0] or proc.body
+    for task in module.tasks:
+        if task.body is not None:
+            # (`disable t` inside task `t` returns from it.)
+            body = SeqBlock([task.body])
+            body.statements, _ = seq(body.statements, [(task.name, task)])
+            own = flags.get(id(task))
+            if own is not None:
+                body.statements.insert(0, BlockingAssign(Identifier(own), Literal(0, width=1)))
+            task.body = body
+    return module
+
+
+_FORK_TIMING = ("DelayControl", "EventControl", "WaitStatement", "TaskEnable", "ParBlock")
+
+
+def _fork_branch_waits(stmt: VerilogNode) -> bool:
+    """Whether a fork branch may suspend (a task call counts: its body may)."""
+    return any(type(node).__name__ in _FORK_TIMING for node in stmt.walk())
+
+
+# cm:5b9e1d
+def lower_fork_join(module: Module) -> Module:
+    """Run each ``fork ... join``/``join_any``/``join_none`` branch as a
+    process of its own, in place, on every engine (IEEE 1800 9.3.2).
+
+    Every engine ran the branches one after another (vm warned, compiled
+    raised): `fork #20 a = 1; #10 b = 1; join` took 30, not 20. Branch ``i``
+    of fork ``k`` becomes ``initial forever begin wait (go != seen_i); seen_i
+    = go; <branch>; done_i = seen_i; end`` and the fork itself ``go = go + 1;
+    wait (<every|any> done_i == go);`` (no wait for ``join_none``), with
+    module integers ``__vf_fork<k>_go``/``_seen<i>``/``_done<i>``. A
+    ``join`` whose branches cannot suspend stays sequential (one valid
+    order). Limits: a fork started again while its branches still run (a
+    ``join_none`` in a loop) runs each branch once; forks inside tasks are
+    left alone (their branches would read the task's locals).
+    """
+    from veriforge.model.behavioral import InitialBlock  # noqa: PLC0415
+    from veriforge.model.expressions import BinaryOp  # noqa: PLC0415
+    from veriforge.model.statements import (  # noqa: PLC0415
+        CaseStatement,
+        DelayControl,
+        EventControl,
+        ForeverLoop,
+        ForLoop,
+        IfStatement,
+        ParBlock,
+        RepeatLoop,
+        SeqBlock,
+        Statement,
+        WaitStatement,
+        WhileLoop,
+    )
+    from veriforge.model.variables import Variable, VariableKind  # noqa: PLC0415
+
+    if not any(isinstance(n, ParBlock) for n in module.walk()):
+        return module
+    int32 = Range(Literal(31, width=32), Literal(0, width=32))
+    counter = [sum(1 for v in module.variables if v.name.startswith("__vf_fork") and v.name.endswith("_go"))]
+    new_blocks: list[InitialBlock] = []
+
+    def integer(name: str) -> Identifier:
+        module.variables.append(
+            Variable(name, kind=VariableKind.INTEGER, width=int32, signed=True, initial_value=Literal(0, width=32))
+        )
+        return Identifier(name)
+
+    def lower_fork(stmt: ParBlock, processes: bool) -> Statement:
+        branches = list(stmt.statements)
+        if stmt.join == "join" and (not processes or not any(_fork_branch_waits(b) for b in branches)):
+            return SeqBlock(branches, local_vars=stmt.local_vars, name=stmt.name, loc=stmt.loc)
+        if not processes:
+            return stmt
+        counter[0] += 1
+        k = counter[0]
+        go = integer(f"__vf_fork{k}_go")
+        done_checks: list[Expression] = []
+        for i, branch in enumerate(branches):
+            seen = integer(f"__vf_fork{k}_seen{i}")
+            done = integer(f"__vf_fork{k}_done{i}")
+            body = SeqBlock(
+                [
+                    WaitStatement(BinaryOp("!=", Identifier(go.name), Identifier(seen.name)), None),
+                    BlockingAssign(Identifier(seen.name), Identifier(go.name)),
+                    branch,
+                    BlockingAssign(Identifier(done.name), Identifier(seen.name)),
+                ]
+            )
+            new_blocks.append(InitialBlock(ForeverLoop(body), loc=branch.loc))
+            done_checks.append(BinaryOp("==", Identifier(done.name), Identifier(go.name)))
+        parent: list[Statement] = [
+            BlockingAssign(Identifier(go.name), BinaryOp("+", Identifier(go.name), Literal(1, width=32)), loc=stmt.loc)
+        ]
+        if stmt.join != "join_none" and done_checks:
+            cond = done_checks[0]
+            for check in done_checks[1:]:
+                cond = BinaryOp("&&" if stmt.join == "join" else "||", cond, check)
+            parent.append(WaitStatement(cond, None, loc=stmt.loc))
+        return SeqBlock(parent, local_vars=stmt.local_vars, name=stmt.name, loc=stmt.loc)
+
+    def lower(stmt: Statement | None, processes: bool) -> Statement | None:  # noqa: PLR0912
+        if stmt is None:
+            return None
+        if isinstance(stmt, (SeqBlock, ParBlock)):
+            stmt.statements = [lower(s, processes) or s for s in stmt.statements]
+            return lower_fork(stmt, processes) if isinstance(stmt, ParBlock) else stmt
+        if isinstance(stmt, IfStatement):
+            stmt.then_body = lower(stmt.then_body, processes)
+            stmt.else_body = lower(stmt.else_body, processes)
+        elif isinstance(stmt, CaseStatement):
+            for item in stmt.items:
+                item.body = lower(item.body, processes)
+        elif isinstance(stmt, (ForLoop, WhileLoop, ForeverLoop, RepeatLoop, WaitStatement, DelayControl, EventControl)):
+            stmt.body = lower(stmt.body, processes)
+        return stmt
+
+    for block in _processes(module):
+        block.body = lower(block.body, True) or block.body
+    for task in module.tasks:
+        task.body = lower(task.body, False)
+    module.initial_blocks.extend(new_blocks)
     return module
 
 

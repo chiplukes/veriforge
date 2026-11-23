@@ -119,6 +119,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
         "_const_c_width",
         "_continuous_procs",
         "_coro_sync_names",
+        "_coro_waits",
         "_cy_ctx",
         "_event_queue",
         "_event_seq",
@@ -219,6 +220,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
         self._ref_executor: StatementExecutor | None = None
         self._ref_ctx: EvalContext | None = None
         self._initial_coroutines: dict[int, object] = {}
+        self._coro_waits: dict[tuple[str, int], tuple[dict, dict]] = {}
         self._always_timing_coroutines: dict[int, object] = {}
         # Coroutine sync optimization: proc_id → signal names, or None for full sync
         self._coro_sync_names: dict[int, set[str] | None] = {}
@@ -764,6 +766,9 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
         # so VCD recording captures the t=0 state.
         self._fire_time_step_callback()
 
+        # (A coroutine's `@(...)`/`wait` the start-up changes fired.)
+        self._coro_poll_waits()
+
         # Run event loop
         self._run_event_loop(max_time)
 
@@ -984,6 +989,8 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
                 stopped = True
             if stopped:
                 break
+            # (Coroutines whose `@(...)`/`wait` fired: resumed at this time, next iteration.)
+            self._coro_poll_waits()
 
         # Collect any remaining display output
         if self.interpreter:
@@ -1082,6 +1089,8 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
         if self._finish_requested:
             self._event_queue.clear()
             stopped = True
+        elif not stopped:
+            self._coro_poll_waits()  # (resumed at this time, next step)
         return not stopped
 
     def _fire_time_step_callback(self) -> None:

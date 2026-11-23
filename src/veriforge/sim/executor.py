@@ -36,6 +36,7 @@ from veriforge.model.statements import (
     NonblockingAssign,
     ParBlock,
     RepeatLoop,
+    SensitivityEdge,
     SeqBlock,
     Statement,
     SystemTaskCall,
@@ -90,6 +91,13 @@ class SuspendExecution(Exception):
         super().__init__()
         self.delay = delay
         self.events = events or []
+
+
+def _wait_events(condition: Expression) -> list[SensitivityEdge]:
+    """Level events on every signal a ``wait`` condition reads."""
+    from .scheduler import _collect_reads  # noqa: PLC0415 (scheduler imports this module)
+
+    return [SensitivityEdge("level", Identifier(name)) for name in sorted(_collect_reads(condition))]
 
 
 class DisableBlock(Exception):
@@ -626,12 +634,20 @@ class StatementExecutor:  # cm:c2f9a1
             # only "definitely all-zero" is false and only "no known 1, but
             # some x/z" is genuinely ambiguous. See the identical fix/note
             # on TernaryOp in evaluator.py.
-            cond = self.evaluator.eval(stmt.condition, ctx, _expr_self_width(stmt.condition, ctx)).reduce_or()
-            if cond.is_defined and cond.val:
-                if stmt.body:
-                    yield from self.execute_coroutine(stmt.body, ctx)
-            else:
-                yield SuspendExecution()
+            # A false condition waits for any change to a signal it reads,
+            # then checks again (it used to suspend with nothing to wake it,
+            # so the process never resumed).
+            events: list | None = None
+            while True:
+                cond = self.evaluator.eval(stmt.condition, ctx, _expr_self_width(stmt.condition, ctx)).reduce_or()
+                if cond.is_defined and cond.val:
+                    break
+                if events is None:
+                    events = _wait_events(stmt.condition)
+                # (No signals read: never true; a bare suspend is never resumed.)
+                yield SuspendExecution(events=events)
+            if stmt.body:
+                yield from self.execute_coroutine(stmt.body, ctx)
             return
 
         # -- Disable statement -------------------------------------

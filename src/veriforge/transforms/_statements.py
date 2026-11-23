@@ -14,6 +14,7 @@ from ..model.base import SourceLocation
 from ..model.behavioral import AlwaysBlock, InitialBlock, SensitivityType
 from ..model.expressions import BinaryOp, Expression, Identifier, Literal
 from ..model.statements import (
+    ProceduralContinuousAssign,
     BlockingAssign,
     CaseItem,
     CaseStatement,
@@ -377,26 +378,26 @@ def _extract_statement_from_tree(  # noqa: PLR0911, PLR0912
     return None
 
 
-def _warn_intra_assignment_timing(tree: Tree, source_file: str | None) -> None:
-    """Warn that an intra-assignment delay or event (`b = #5 a`, `q <= #1 d`) is ignored.
-
-    The statement model has no field for it, so the assignment happens
-    immediately in every engine. It used to be dropped without a word.
-    """
+def _extract_intra_assignment_timing(
+    tree: Tree, source_file: str | None, callbacks: _StatementCallbacks
+) -> Statement | None:
+    """The intra-assignment timing control of an assignment (`b = #5 a`,
+    `q <= @(posedge clk) d`, `x = repeat (3) @(posedge clk) y`), body-less;
+    it used to be dropped with a warning."""
     for child in tree.children:
         if isinstance(child, Tree) and child.data == "delay_or_event_control":
-            loc = _loc_from_tree(tree, source_file)
-            where = f"{loc.file or '<source>'}:{loc.line}" if loc is not None else "<source>"
-            control = child.children[0] if child.children else None
-            is_event = isinstance(control, Tree) and control.data == "event_control"
-            text = "@(...)" if is_event else f"#{_collect_text(child).strip()}"
-            warnings.warn(
-                f"{where}: intra-assignment timing control '{text}' is not "
-                "supported and is ignored; the assignment takes effect immediately",
-                UserWarning,
-                stacklevel=2,
-            )
-            return
+            loc = _loc_from_tree(child, source_file)
+            count: Expression | None = None
+            for part in child.children:
+                if isinstance(part, Tree) and part.data == "expression":
+                    count = callbacks.build_expression(part, source_file)
+            for part in child.children:
+                if isinstance(part, Tree) and part.data == "delay_control":
+                    return DelayControl(delay=_extract_delay_control_value(part, source_file, callbacks), loc=loc)
+                if isinstance(part, Tree) and part.data == "event_control":
+                    event = EventControl(events=_extract_event_control(part, source_file, callbacks), loc=loc)
+                    return event if count is None else RepeatLoop(count, event, loc=loc)
+    return None
 
 
 def _extract_blocking_assignment(
@@ -427,13 +428,14 @@ def _extract_blocking_assignment(
         elif isinstance(child, Token):
             has_inc, has_dec, compound_op = _update_assignment_operator_flags(child, has_inc, has_dec, compound_op)
 
-    _warn_intra_assignment_timing(tree, source_file)
+    intra = _extract_intra_assignment_timing(tree, source_file, callbacks)
     loc = _loc_from_tree(tree, source_file)
     lhs = lhs or Identifier("?")
     rhs = _apply_assignment_operator(lhs, rhs, has_inc, has_dec, compound_op)
     return BlockingAssign(
         lhs=lhs,
         rhs=rhs or Identifier("?"),
+        intra=intra,
         loc=loc,
     )
 
@@ -454,11 +456,12 @@ def _extract_nonblocking_assignment(
             elif child.data == "expression":
                 rhs = callbacks.build_expression(child, source_file)
 
-    _warn_intra_assignment_timing(tree, source_file)
+    intra = _extract_intra_assignment_timing(tree, source_file, callbacks)
     loc = _loc_from_tree(tree, source_file)
     return NonblockingAssign(
         lhs=lhs or Identifier("?"),
         rhs=rhs or Identifier("?"),
+        intra=intra,
         loc=loc,
     )
 
@@ -500,10 +503,13 @@ def _extract_par_block(
     statements: list[Statement] = []
     loc = _loc_from_tree(tree, source_file)
 
+    join = "join"
     for child in tree.children:
         if isinstance(child, Token):
             if child.type == "BLOCK_IDENTIFIER":
                 name = str(child)
+            elif child.type in ("KW_JOIN_ANY", "KW_JOIN_NONE"):
+                join = str(child)
         elif isinstance(child, Tree):
             if child.data == "block_item_declaration":
                 local_vars.extend(callbacks.extract_block_item_variables(child, source_file))
@@ -512,7 +518,7 @@ def _extract_par_block(
                 if stmt:
                     statements.append(stmt)
 
-    return ParBlock(statements=statements, local_vars=local_vars, name=name, loc=loc)
+    return ParBlock(statements=statements, local_vars=local_vars, name=name, join=join, loc=loc)
 
 
 def _extract_conditional_statement(
@@ -1039,6 +1045,13 @@ def _build_delay_value(
                 return _build_real_delay_literal(child, source_file)
             return callbacks.build_expression(child, source_file)
         if isinstance(child, Token):
+            if child.type == "DELAY_NUMBER":
+                text = str(child)
+                loc = _loc_from_tree(tree, source_file)
+                digits = text.replace("_", "")
+                if digits.isdigit():
+                    return Literal(value=int(digits), original_text=text, loc=loc)
+                return Literal(value=float(digits), original_text=text, loc=loc)
             if child.type == "REAL_NUMBER":
                 text = str(child)
                 loc = _loc_from_tree(tree, source_file)
@@ -1071,25 +1084,27 @@ def _extract_procedural_continuous_assignment(
     tree: Tree,
     source_file: str | None,
     callbacks: _StatementCallbacks,
-) -> BlockingAssign:
-    """Extract from procedural_continuous_assignments as a blocking assignment."""
+) -> ProceduralContinuousAssign:
+    """Extract assign/deassign/force/release (procedural_continuous_assignments)."""
+    kind = "assign"
     lhs: Expression | None = None
     rhs: Expression | None = None
     loc = _loc_from_tree(tree, source_file)
 
     for child in tree.children:
-        if isinstance(child, Tree):
+        if isinstance(child, Token) and child.type in ("KW_ASSIGN", "KW_DEASSIGN", "KW_FORCE", "KW_RELEASE"):
+            kind = str(child).lower()
+        elif isinstance(child, Tree):
             if child.data == "variable_assignment":
-                return _extract_variable_assignment(child, source_file, callbacks)
-            if child.data == "variable_lvalue":
+                stmt = _extract_variable_assignment(child, source_file, callbacks)
+                lhs, rhs = stmt.lhs, stmt.rhs
+            elif child.data == "variable_lvalue":
                 lhs = callbacks.build_variable_lvalue(child, source_file)
             elif child.data == "net_lvalue":
                 lhs = callbacks.build_net_lvalue(child, source_file)
-            elif child.data == "expression":
-                rhs = callbacks.build_expression(child, source_file)
             elif child.data == "net_assignment":
                 ca = callbacks.extract_net_assignment(child, source_file)
                 if ca:
-                    return BlockingAssign(lhs=ca.lhs, rhs=ca.rhs, loc=loc)
+                    lhs, rhs = ca.lhs, ca.rhs
 
-    return BlockingAssign(lhs=lhs or Identifier("?"), rhs=rhs or Identifier("?"), loc=loc)
+    return ProceduralContinuousAssign(kind, lhs or Identifier("?"), rhs, loc=loc)
