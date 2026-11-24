@@ -58,3 +58,27 @@ def test_drive_between_runs_does_not_refire_last_posedge(engine):
     sim.run(max_time=80)
     assert sim.read("n").val == 9
     assert sim.read("nx").val == 4  # posedges at 50, 60, 70, 80 only
+
+
+_INITIAL_CLK_LOW = """
+module t;
+  reg clk;
+  reg [7:0] n;
+  reg [69:0] w;
+  initial begin clk = 0; n = 0; w = 0; end
+  always @(posedge clk) begin n <= n + 1; w <= {w[68:0], 1'b1}; end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_forked_clock_rises_after_initial_clk_low(engine):
+    # (2026-11-23: reference ran the Clock's t=0 rise before `initial clk = 0`,
+    # which undid it within the step -- no posedge at t=0, so `n` lagged one
+    # edge behind vm, vm-fast and compiled. Icarus: `#0 clk = 1` is a posedge.)
+    design = tree_to_design(verilog_parser(start="source_text").build_tree(_INITIAL_CLK_LOW), source_file=None)
+    sim = Simulator(design.modules[0], engine=engine, design=design)
+    sim.fork(Clock(sim.signal("clk"), period=10))
+    sim.run(max_time=25)
+    assert sim.read("n").val == 3
+    assert sim.read("w").val == 0b111

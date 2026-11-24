@@ -35,6 +35,8 @@ from .elaborate import match_assignment_pattern_layout
 from veriforge.model.functions import unranged_return_width
 
 from veriforge.semantics import DIST_FUNCTIONS as _DIST_FUNCTIONS
+
+from .file_io import FILE_FUNCTIONS as _FILE_FUNCTIONS
 from veriforge.semantics import INTEGER_SYSTEM_FUNCTIONS
 
 from .value import Value, _verilog_pow, signed_literal_width
@@ -1502,8 +1504,10 @@ class ExpressionEvaluator:  # cm:7e8b5d
                 value = Value(int.from_bytes(data, "big") & full if data else 0, width=width)
             else:
                 mask = item.mask & full
-                if item.mask and item.width < width:  # (an unknown digit run: x fills the rest of an x-led value)
-                    mask = item.mask
+                if item.width < width and item.mask >> (item.width - 1) & 1:
+                    # (an x-led value: its leading x fills the rest, as Icarus
+                    # fills a `%h` of "zz" into a 70-bit register)
+                    mask = full & ~((1 << (item.width - 1)) - 1) | mask
                 value = Value(item.val & full & ~mask, width=width, mask=mask & full)
             self._executor._write_target(target, value, ctx, immediate=True)
 
@@ -1524,6 +1528,69 @@ class ExpressionEvaluator:  # cm:7e8b5d
                     self._write_scanned(call.arguments[1:2], scan(arg[len(prefix) :], pct + conv).items, ctx)
                 return Value(1, width=32)
         return Value(0, width=32)
+
+    def _eval_file_function(  # noqa: PLR0911
+        self, call: FunctionCall, name: str, args: list[Value], ctx: EvalContext
+    ) -> Value:
+        """``$fopen``, ``$fgetc``, ``$fscanf``, ... on the executor's
+        `file_io.FileTable` (an x descriptor is none open)."""
+        from .scanf import Item, scan  # noqa: PLC0415
+
+        assert self._executor is not None
+        files = self._executor.files
+
+        def fd(i: int) -> int:
+            v = args[i] if i < len(args) else Value(0, width=32)
+            return 0 if v.mask else v.val & 0xFFFFFFFF
+
+        def result(n: int) -> Value:
+            return Value(n & 0xFFFFFFFF, width=32)
+
+        if name == "$fopen":
+            if not args:
+                return result(0)
+            mode = _string_arg(call.arguments[1], args[1]) if len(args) > 1 else None
+            return result(files.open(_string_arg(call.arguments[0], args[0]), mode))
+        if name == "$feof":
+            return result(files.eof(fd(0)))
+        if name == "$fgetc":
+            return result(files.getc(fd(0)))
+        if name == "$ungetc":
+            c = args[0] if args else Value.x(8)
+            return result(files.ungetc(-1 if c.mask else c.val & 0xFF, fd(1)))
+        if name == "$ftell":
+            return result(files.tell(fd(0)))
+        if name in ("$fseek", "$rewind"):
+            if name == "$rewind":
+                return result(files.seek(fd(0), 0, 0))
+            if len(args) < 3 or args[1].mask or args[2].mask:  # noqa: PLR2004
+                return result(-1)
+            offset = args[1].val & 0xFFFFFFFF  # (an `integer`)
+            if offset >> 31:
+                offset -= 1 << 32
+            return result(files.seek(fd(0), offset, args[2].val))
+        if name == "$fgets":
+            if len(args) < 2:  # noqa: PLR2004
+                return result(0)
+            text = files.gets(fd(1), max(args[0].width, 1) // 8)
+            if text is None:
+                return result(0)
+            self._write_scanned(call.arguments[:1], [Item("str", text)], ctx)
+            return result(len(text))
+        if name == "$fscanf":
+            if len(args) < 2:  # noqa: PLR2004
+                return result(-1)
+            rest = files.read_rest(fd(0))
+            if rest is None:
+                return result(-1)
+            text, pos = rest
+            fmt = _string_arg(call.arguments[1], args[1])
+            scanned = scan(text, fmt)
+            files.consumed(fd(0), pos, scanned.end, at_end=scanned.end >= len(text))
+            self._write_scanned(call.arguments[2:], scanned.items, ctx)
+            return result(scanned.value)
+        # $ferror: no error is recorded (0, and the message is left alone).
+        return result(0)
 
     def _eval_function_call(self, call: FunctionCall, ctx: EvalContext) -> Value:
         """Evaluate built-in system function calls."""
@@ -1592,6 +1659,9 @@ class ExpressionEvaluator:  # cm:7e8b5d
 
         if name in ("$test$plusargs", "$value$plusargs") and args:
             return self._eval_plusargs(call, name, args, ctx)
+
+        if name in _FILE_FUNCTIONS and self._executor is not None:
+            return self._eval_file_function(call, name, args, ctx)
 
         # User-defined function call
         if self._executor is not None:
@@ -2309,6 +2379,11 @@ def _value_text(v: Value) -> str:
     width = max(v.width, 1)
     data = (v.val & ~v.mask).to_bytes((width + 7) // 8, "big")
     return data.lstrip(b"\0").decode("latin-1")
+
+
+def _string_arg(expr: Expression, value: Value) -> str:
+    """A file name, mode or format argument: a literal's text, or a register's."""
+    return expr.value if isinstance(expr, StringLiteral) else _value_text(value)
 
 
 def _is_lvalue(expr: Expression) -> bool:

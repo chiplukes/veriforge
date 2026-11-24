@@ -354,6 +354,11 @@ Backward `JUMP` instructions are guarded by a loop counter (default limit
 | `SYS_FWRITE` | n_args\|fmt<<16 | fd, args → | $fwrite |
 | `SYS_FEOF` | | fd → 0/1 | $feof |
 
+`SYS_MONITOR` and the five file opcodes are no longer emitted: a process
+calling `$monitor`/`$strobe` or any file task or function (`sim/file_io.py`)
+raises `NeedsReference` and runs on the reference executor, which has the
+postponed region and the one file table (`StatementExecutor.files`).
+
 ### Built-in Functions (3 opcodes)
 
 `FUNC_CLOG2` ($clog2), `FUNC_RANDOM` (an unlowered `$random`), `FUNC_IEEE_RANDOM` (`$__vf_random(seed)` / `$__vf_random_seed(seed)`, arg1 0 / 1: `sv_functions.lower_random` turns every procedural `$random` into these, `semantics.ieee_random`).
@@ -364,7 +369,7 @@ Backward `JUMP` instructions are guarded by a loop counter (default limit
 
 ### Format Strings
 
-`$display`/`$monitor`/`$fdisplay`/`$fwrite` support Verilog format strings
+`$display` supports Verilog format strings
 (`%d`, `%h`, `%b`, `%o`, `%s`, `%t`, `%m`, `%%`). Format strings are stored
 in a `display_formats: list[str]` table at compile time. The format string
 ID (1-indexed) is encoded in the upper 16 bits of `arg1`.

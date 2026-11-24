@@ -63,6 +63,7 @@ from .display_format import (
     format_value,
     left_justify,
 )
+from .file_io import FileTable
 from .severity import severity_display
 from . import readmem
 from .value import Value
@@ -203,6 +204,7 @@ class StatementExecutor:  # cm:c2f9a1
         "_write_buffer",
         "display_output",
         "evaluator",
+        "files",
         "loop_limit",
         "nba_queue",
         "plusargs",
@@ -241,6 +243,8 @@ class StatementExecutor:  # cm:c2f9a1
         self._monitor_on = True
         # `+name` arguments for $test$plusargs / $value$plusargs (none by default).
         self.plusargs: list[str] = []
+        # $fopen's files (sim/file_io.py).
+        self.files = FileTable()
 
     def execute(self, stmt: Statement, ctx: EvalContext) -> None:  # noqa: PLR0911, PLR0912, PLR0915
         """Execute a statement tree, mutating ctx."""
@@ -1310,8 +1314,26 @@ class StatementExecutor:  # cm:c2f9a1
             self._write_buffer += self._format_display(task, ctx)
             return
 
-        if name == "$strobe":
+        if name in ("$strobe", "$fstrobe"):
             self._strobes.append((task, ctx))
+            return
+
+        if name in ("$fdisplay", "$fwrite"):
+            if task.arguments:
+                self._file_write(task, ctx, newline=name == "$fdisplay")
+            return
+
+        if name == "$fclose":
+            if task.arguments:
+                fd = self.evaluator.eval(task.arguments[0], ctx)
+                if fd.mask == 0:
+                    self.files.close(fd.val & 0xFFFFFFFF)
+            return
+
+        if name == "$fflush":
+            fd = self.evaluator.eval(task.arguments[0], ctx) if task.arguments else None
+            if fd is None or fd.mask == 0:
+                self.files.flush(None if fd is None else fd.val & 0xFFFFFFFF)
             return
 
         if name in VALUE_SYSTEM_FUNCTIONS:
@@ -1387,8 +1409,26 @@ class StatementExecutor:  # cm:c2f9a1
                 self._write_buffer = ""
         strobes, self._strobes = self._strobes, []
         for task, ctx in strobes:
+            if task.task_name.lower() == "$fstrobe":
+                if task.arguments:
+                    self._file_write(task, ctx, newline=True)
+                continue
             self.display_output.append(self._write_buffer + self._format_display(task, ctx))
             self._write_buffer = ""
+
+    def _file_write(self, task: SystemTaskCall, ctx: EvalContext, *, newline: bool) -> None:
+        """``$fdisplay``/``$fwrite``/``$fstrobe``: the first argument is the
+        descriptor, the rest formatted as `$display` would (sim/file_io.py)."""
+        fd = self.evaluator.eval(task.arguments[0], ctx)
+        text = self._format_display(SystemTaskCall("$display", list(task.arguments[1:])), ctx)
+        if fd.mask:
+            return
+        if self.files.write(fd.val & 0xFFFFFFFF, text + "\n" if newline else text):
+            if newline:
+                self.display_output.append(self._write_buffer + text)
+                self._write_buffer = ""
+            else:
+                self._write_buffer += text
 
     def _format_display(self, task: SystemTaskCall, ctx: EvalContext) -> str:
         """Format $display arguments into a string, handling Verilog format strings."""
@@ -1742,6 +1782,16 @@ VALUE_SYSTEM_FUNCTIONS = frozenset(
         "$dist_chi_square",
         "$dist_t",
         "$dist_erlang",
+        "$fopen",
+        "$feof",
+        "$fgetc",
+        "$ungetc",
+        "$fgets",
+        "$fscanf",
+        "$ftell",
+        "$fseek",
+        "$rewind",
+        "$ferror",
     )
 )
 

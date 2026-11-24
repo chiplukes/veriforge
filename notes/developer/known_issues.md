@@ -35,6 +35,24 @@ simulation, so all four engines run them the same way (Icarus-checked,
   of a time step (`_coro_poll_waits`), not between delta cycles: a glitch
   that returns within one step is missed.
 
+### SystemVerilog `string` variables, associative arrays and `type()`
+
+**Status**: Open (2026-11-23).
+
+- A `string` variable (`string s;`, `string a [3];`) has no width (`Variable.width`
+  is None) and is stored as 1 bit on every engine, silently: `s = "x";
+  $display("%s", s)` prints a blank. (`parameter string` and string literals
+  in packed registers work.) Strings are dynamic-length in SV; supporting them
+  needs a representation (a fixed maximum width, or engine-side storage) and
+  the methods (`len`, `substr`, `toupper`, ...; sv-tests 6.16.x error).
+- An associative array (`int a [string];`, `string w [int] = '{default: ...}`)
+  elaborates as a fixed array over an invented range, silently (sv-tests
+  7.8 literals mismatched; the methods `exists`/`first`/`next`/`delete`
+  error on reference).
+- The `type()` operator and type parameters (`parameter type T`): a call to
+  `type(...)` now fails at elaboration on every engine
+  (`elaborate._validate_hierarchical_calls`); it used to read x on reference.
+
 ### System tasks and functions: what is still missing
 
 **Status**: Open (2026-11-23). A process calling a system task or function
@@ -44,9 +62,15 @@ engines agree, but these are still wrong on reference itself:
 
 - `$timeformat`/`%t` and `$printtimescale`: `timescale` and fractional
   delays aren't modelled (`#12.5` rounds to 13), so `%t` prints raw units.
-- `$cast`, `$typename`, `$bitstoshortreal`/`$shortrealtobits`, `$ftell`,
-  `$ferror`, `$dumpports`: unknown tasks are ignored and unknown functions
-  read x (sv-tests 6.24, 20.5, 20.6, 21.3, 21.7).
+- `$cast`, `$typename`, `$bitstoshortreal`/`$shortrealtobits`, `$fread`,
+  `$fmonitor`, `$dumpports`: unknown tasks are ignored and unknown functions
+  read x (sv-tests 6.24, 20.5, 20.6, 21.7). `$ferror` always reports no
+  error (0) and leaves its message argument alone.
+- File I/O (sim/file_io.py) runs only on the reference executor: a vm
+  process calling a file task or function, or a compiled always block, runs
+  there (slower, as any reference coroutine). `$ungetc` steps back over the
+  last byte read rather than pushing back the character it's given. A `%h`
+  scan of `z` digits reads x (z is x in this 4-state model).
 - No way to pass plusargs: `$test$plusargs`/`$value$plusargs` always report
   none (`StatementExecutor.plusargs` is empty).
 - When a `$monitor` and a `$strobe` print in the same step, the monitor
@@ -56,12 +80,12 @@ engines agree, but these are still wrong on reference itself:
   (`$display(seed, $dist_t(seed, 4))`) reads the old value; Icarus evaluates
   the call first. IEEE leaves the order open.
 - The VM's own `$monitor` machinery (`SYS_MONITOR`, `monitor_programs`,
-  `_fire_monitors`) is no longer reached and can be removed.
+  `_fire_monitors`) and file opcodes (`SYS_FOPEN`, `SYS_FCLOSE`,
+  `SYS_FDISPLAY`, `SYS_FWRITE`, `SYS_FEOF`, `fopen_tasks`, `file_handles`)
+  are no longer reached and can be removed (vm-fast's DEF numbering follows
+  the opcode enum, so removing an opcode renumbers the later ones).
 - A NaN result is always the canonical `7ff8...` (`reals.CANONICAL_NAN`);
   Icarus keeps the hardware's sign (`$sqrt(-1.0)` is `fff8...`).
-- The reference engine doesn't see a forked `Clock`'s first rise at t=0 as a
-  posedge (vm and compiled do, as Icarus does with `#0 clk = 1`), so a
-  clocked process lags one edge behind there.
 
 ### Source locations of preprocessed files are preprocessed-text lines
 

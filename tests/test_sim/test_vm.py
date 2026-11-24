@@ -3618,7 +3618,8 @@ class TestFileIO:
         assert content == "hello"
 
     def test_feof(self, tmp_path, engine):
-        """$feof should return 1 after reading past end of file."""
+        """$feof is 1 after a read reaches the end of the file (C's flag: a
+        freshly opened empty file isn't at end of file yet, as in Icarus)."""
         infile = tmp_path / "test_in.txt"
         infile.write_text("")  # empty file
         w = Range(Literal(31, width=32), Literal(0, width=32))
@@ -3628,6 +3629,7 @@ class TestFileIO:
             variables=[
                 Variable("fd", VariableKind.INTEGER, width=w),
                 Variable("eof_flag", VariableKind.REG, width=Range(Literal(0, width=32), Literal(0, width=32))),
+                Variable("before", VariableKind.REG, width=Range(Literal(0, width=32), Literal(0, width=32))),
             ],
         )
         m.initial_blocks.append(
@@ -3638,6 +3640,9 @@ class TestFileIO:
                             Identifier("fd"), FunctionCall("$fopen", [StringLiteral(str(infile)), StringLiteral("r")])
                         ),
                         BlockingAssign(Identifier("eof_flag"), FunctionCall("$feof", [Identifier("fd")])),
+                        BlockingAssign(Identifier("before"), Identifier("eof_flag")),
+                        BlockingAssign(Identifier("eof_flag"), FunctionCall("$fgetc", [Identifier("fd")])),
+                        BlockingAssign(Identifier("eof_flag"), FunctionCall("$feof", [Identifier("fd")])),
                         SystemTaskCall("$fclose", [Identifier("fd")]),
                     ]
                 )
@@ -3645,4 +3650,5 @@ class TestFileIO:
         )
         sim = Simulator(m, engine=engine)
         sim.run(max_time=0)
+        assert int(sim.read("before")) == 0
         assert int(sim.read("eof_flag")) == 1

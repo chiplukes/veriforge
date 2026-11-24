@@ -59,16 +59,16 @@ _REAL_MARKER = "$__vf_rdisp"  # (sim/reals.py: DISPLAY_MARKER)
 # Specifiers that consume an argument (the engines' formatters agree).
 CONSUMING = frozenset("dhxobcstefg")
 _DISPLAY_TASKS = {"$display", "$write", "$monitor", "$strobe", "$info", "$warning", "$error", "$fatal"}
-_FILE_TASKS = {"$fdisplay", "$fwrite"}
+_FILE_TASKS = {"$fdisplay", "$fwrite", "$fstrobe"}
 _RADIX_TASKS = {
     f"{base}{radix}"
-    for base in ("$display", "$write", "$strobe", "$monitor", "$fdisplay", "$fwrite")
+    for base in ("$display", "$write", "$strobe", "$monitor", "$fdisplay", "$fwrite", "$fstrobe")
     for radix in "hbo"
 }
 _RADIX_BITS = {"h": 4, "x": 4, "o": 3, "b": 1}
 _DIGITS = "0123456789abcdef"
 _SCOPE_TASKS = {
-    "$display", "$write", "$strobe", "$monitor", "$fdisplay", "$fwrite",
+    "$display", "$write", "$strobe", "$monitor", "$fdisplay", "$fwrite", "$fstrobe",
     "$info", "$warning", "$error", "$fatal",
 }  # fmt: skip
 

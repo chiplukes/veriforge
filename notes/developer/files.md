@@ -102,7 +102,8 @@ src/veriforge/
 │   ├── sv_functions.py   # SV query/bit functions ($size/$left/$countones/$countbits...), width casts, 2-state lowering
 │   ├── reals.py          # real/realtime lowering: 64-bit IEEE 754 bit patterns, $__vf_real operations incl. the real math functions (lower_reals, real_op)
 │   ├── display_format.py # $display-family formatting (Icarus conventions), %m scope names, display-arg lowering
-│   ├── scanf.py          # $sscanf / $value$plusargs input conversion (scan: %d %h %o %b %s %c %e %f %g, x/z digits)
+│   ├── file_io.py        # $fopen/$fclose/$fgetc/$fgets/$fscanf/$fseek/$feof/... file table (FileTable, C stdio semantics)
+│   ├── scanf.py          # $sscanf / $fscanf / $value$plusargs input conversion (scan: %d %h %o %b %s %c %e %f %g, x/z digits)
 │   ├── severity.py       # $info/$warning/$error/$fatal lowered to marked $display (+ $finish)
 │   ├── testbench.py      # SignalHandle, Triggers, Clock, Simulator (engine selection)
 │   ├── vcd.py            # VCD waveform output (IEEE 1364-2001)

@@ -639,6 +639,16 @@ INTEGER_SYSTEM_FUNCTIONS = frozenset(
         "$dist_chi_square",
         "$dist_t",
         "$dist_erlang",
+        "$fopen",
+        "$feof",
+        "$fgetc",
+        "$ungetc",
+        "$fgets",
+        "$fscanf",
+        "$ftell",
+        "$fseek",
+        "$rewind",
+        "$ferror",
     }
 )
 """System functions that return `integer` or `int`, a signed 32-bit type (IEEE 1800

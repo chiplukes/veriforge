@@ -775,6 +775,13 @@ class Scheduler:  # cm:9a7f2c
 
         # Pop and execute all processes at this time
         procs = self.event_queue.pop_at(self.time)
+        if self.time == 0 and len(procs) > 1:
+            # A forked Clock's first rise goes after the initial blocks, as
+            # `#0 clk = 1` would in Icarus and as vm/compiled run them (their
+            # initials run at bootstrap, before the queue). fork() queues it
+            # first, so `initial clk = 0;` used to undo it within the step:
+            # no posedge at t=0, and every clocked block lagged one edge.
+            procs.sort(key=lambda p: hasattr(p, "sig_name") and hasattr(p, "value"))
         active_dirty = self._run_active_region(procs)
 
         # Delta cycle loop: apply NBAs, re-evaluate until stable

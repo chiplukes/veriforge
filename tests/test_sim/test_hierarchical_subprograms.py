@@ -157,3 +157,15 @@ def test_unresolved_qualified_calls_fail_explicitly(parser, engine, kind):
     source = f"module leaf(); endmodule\nmodule top(output [7:0] y); leaf u(); {call} endmodule"
     with pytest.raises(ValueError, match=f"Unresolved hierarchical {kind} 'u.missing'"):
         _sim(parser, source, engine)
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_type_operator_fails_explicitly(parser, engine):
+    # (2026-11-23, sv-tests 6.23: `type(...)` parsed as a call that reference
+    # read as x -- `case (type(T))` took its default -- and vm rejected as an
+    # unknown function.)
+    source = """module top #(parameter type T = type(logic[11:0]))();
+      initial if (type(T) != type(logic[11:0])) $stop;
+    endmodule"""
+    with pytest.raises(NotImplementedError, match=r"type\(\) operator"):
+        _sim(parser, source, engine)

@@ -35,7 +35,8 @@ class Item(NamedTuple):
 
 class ScanResult(NamedTuple):
     items: list[Item]
-    value: int  # (the function's value: conversions assigned, or -1 at end of input before the first)
+    value: int  # (conversions assigned; -1 for empty input, as in Icarus: not for whitespace before the end)
+    end: int = 0  # (where in the text the scan stopped, for `$fscanf`)
 
 
 def _real_prefix(text: str, i: int, limit: int) -> int:
@@ -68,7 +69,7 @@ def scan(text: str, fmt: str) -> ScanResult:  # noqa: PLR0912, PLR0915
             continue
         if f != "%":
             if i >= n:
-                return ScanResult(items, count if count else -1)
+                return ScanResult(items, count if count or n else -1, i)
             if text[i] != f:
                 break
             i += 1
@@ -99,7 +100,7 @@ def scan(text: str, fmt: str) -> ScanResult:  # noqa: PLR0912, PLR0915
             while i < n and text[i].isspace():
                 i += 1
         if i >= n:
-            return ScanResult(items, count if count else -1)
+            return ScanResult(items, count if count or n else -1, i)
         item: Item | None = None
         if conv == "c":
             item = Item("int", ord(text[i]) & 0xFF, 0, 8)
@@ -157,4 +158,4 @@ def scan(text: str, fmt: str) -> ScanResult:  # noqa: PLR0912, PLR0915
         if not suppress:
             items.append(item)
             count += 1
-    return ScanResult(items, count)
+    return ScanResult(items, count, i)

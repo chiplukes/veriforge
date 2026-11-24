@@ -1515,6 +1515,13 @@ def _validate_hierarchical_calls(module: Module) -> None:
         if isinstance(node, FunctionCall):
             if node.is_system or node.name.startswith("$"):
                 continue
+            if node.name == "type" and "type" not in functions:
+                # (Parsed as a call; reference read it as x, so a `case
+                # (type(T))` took its default and `type(T) == type(...)` was
+                # never true -- silently. sv-tests 6.23.)
+                raise NotImplementedError(
+                    f"The type() operator (IEEE 1800-2017 6.23) is not supported (module {module.name!r})"
+                )
             name, declared, kind = node.name, functions, "function"
         elif isinstance(node, TaskEnable):
             name, declared, kind = node.task_name, tasks, "task"

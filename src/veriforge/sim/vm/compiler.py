@@ -58,6 +58,7 @@ from veriforge.model.statements import (
 from ...semantics import const_int as _const_int
 from ...semantics import INTEGER_SYSTEM_FUNCTIONS, has_impure_call, signed_memory_names
 from ..evaluator import evaluate_constant
+from ..file_io import FILE_FUNCTIONS as _FILE_FUNCTIONS
 from ..readmem import BASE_ARG
 from ...model.functions import unranged_return_width
 from ..sv_functions import is_two_state
@@ -2040,30 +2041,11 @@ class Compiler:  # cm:8c1e4a
                 program.append(instr(Op.FUNC_REAL2, op, 0))
             return
 
-        if name == "$fopen":
-            # $fopen(filename [, mode]) — filename/mode stored in fopen_tasks table
-            if call.arguments:
-                fname_expr = call.arguments[0]
-                fname = fname_expr.value if isinstance(fname_expr, StringLiteral) else str(fname_expr)
-                mode = "w"
-                if len(call.arguments) >= 2:
-                    mode_expr = call.arguments[1]
-                    mode = mode_expr.value if isinstance(mode_expr, StringLiteral) else "w"
-                task_id = len(self.fopen_tasks)
-                self.fopen_tasks.append((fname, mode))
-                program.append(instr(Op.SYS_FOPEN, task_id))
-                return
-            program.append(instr(Op.LOAD_CONST, self._add_const(Value(0, width=32))))
-            return
-
-        if name == "$feof":
-            # $feof(fd) — push fd, then SYS_FEOF
-            if call.arguments:
-                self._compile_expr(call.arguments[0], program)
-            else:
-                program.append(instr(Op.LOAD_CONST, self._add_const(Value(0, width=32))))
-            program.append(instr(Op.SYS_FEOF))
-            return
+        if name in _FILE_FUNCTIONS:
+            # (One file table, sim/file_io.py, on the reference executor: the
+            # SYS_FOPEN/SYS_FEOF opcodes numbered fds from 1 -- stdout's --
+            # and had no $fgetc, $fgets, $fscanf, ...)
+            raise NeedsReference(f"VM bytecode compiler: {name} runs on the reference executor")
 
         # User-defined function call
         func = self._function_map.get(call.name)
@@ -2681,34 +2663,11 @@ class Compiler:  # cm:8c1e4a
                         program.append(instr(Op.SYS_READMEM, task_id))
             return False
 
-        if name == "$fclose":
-            # $fclose(fd) — compile fd expression, then SYS_FCLOSE
-            if task.arguments:
-                self._compile_expr(task.arguments[0], program)
-                program.append(instr(Op.SYS_FCLOSE))
-            return False
-
-        if name in ("$fdisplay", "$fwrite"):
-            # $fdisplay(fd, [fmt,] args...) / $fwrite(fd, [fmt,] args...)
-            # First arg is file descriptor, rest like $display/$write
-            if task.arguments:
-                # Compile fd expression (kept on stack)
-                self._compile_expr(task.arguments[0], program)
-                remaining = list(task.arguments[1:])
-                fmt_id = 0
-                if remaining and isinstance(remaining[0], StringLiteral):
-                    fmt_str = remaining[0].value
-                    fmt_id = len(self.display_formats) + 1
-                    self.display_formats.append(fmt_str)
-                    remaining = remaining[1:]
-                for arg in remaining:
-                    self._compile_expr(arg, program)
-                op = Op.SYS_FDISPLAY if name == "$fdisplay" else Op.SYS_FWRITE
-                program.append(instr(op, len(remaining) | (fmt_id << 16)))
-            return False
+        if name in ("$fclose", "$fdisplay", "$fwrite", "$fstrobe"):
+            raise NeedsReference(f"VM bytecode compiler: {name} runs on the reference executor")
 
         if name == "$fflush":
-            return False
+            return False  # (sim/file_io.py flushes every write)
 
         if name in ("$dumpfile", "$dumpvars"):
             # Mark as has_timing so the initial block routes to the reference
