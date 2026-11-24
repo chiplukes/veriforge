@@ -140,7 +140,7 @@ def _format_display(args: list, fmt_id: int, display_formats: list[str], sim_tim
                     else:
                         result.append("?")
                 elif spec == "s":
-                    result.append(format_string(v, width, bool(width or zero_pad)))
+                    result.append(format_string(v, width, bool(width or zero_pad), string=signed))
                 else:
                     # Unknown spec, treat as literal
                     arg_idx -= 1

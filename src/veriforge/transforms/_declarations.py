@@ -846,6 +846,12 @@ def _extract_variable_initial_value(
     for child in tree.children:
         if isinstance(child, Tree) and child.data == "constant_expression":
             return build_constant_expression(child, source_file)
+        if isinstance(child, Tree) and child.data == "expression":
+            # (A variable's initializer is any expression, IEEE 1800-2017
+            # A.2.4: `int n = s.len();` didn't parse.)
+            from .tree_to_model import _build_expression  # noqa: PLC0415 -- (no import cycle at call time)
+
+            return _build_expression(child, source_file)
     return None
 
 

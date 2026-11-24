@@ -3310,6 +3310,11 @@ class _ExprEmitterMixin:
             return "0"
         # User-defined function
         func = self._function_map.get(call.name)
+        if func is not None and call.name in self._reference_functions:
+            raise NotImplementedError(
+                f"Compiled engine: function '{call.name}' calls a system function only the reference executor has, "
+                "outside a process (a continuous assignment?). Use engine='vm' or engine='reference' for this design."
+            )
         if func is not None:
             # Each argument must be emitted AT its own PORT's declared
             # width, not a hardcoded `32` -- the generated
@@ -3342,6 +3347,13 @@ class _ExprEmitterMixin:
             if (signed_override if signed_override is not None else func.signed) and width > ret_w:
                 code = f"_sign_ext({code}, {ret_w})"
             return code
+        from veriforge.sim.executor import VALUE_SYSTEM_FUNCTIONS  # noqa: PLC0415
+
+        if name in VALUE_SYSTEM_FUNCTIONS:
+            raise NotImplementedError(
+                f"Compiled engine: {name} runs on the reference executor, and this call is outside a process "
+                "(a continuous assignment?). Use engine='vm' or engine='reference' for this design."
+            )
         # Unsupported function ΓåÆ 0
         return "0"
 

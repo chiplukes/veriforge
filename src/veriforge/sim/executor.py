@@ -64,6 +64,7 @@ from .display_format import (
     left_justify,
 )
 from .file_io import FileTable
+from .strings import STRING_FUNCTIONS
 from .severity import severity_display
 from . import readmem
 from .value import Value
@@ -1533,7 +1534,7 @@ class StatementExecutor:  # cm:c2f9a1
                     elif spec == "c":
                         result.append(chr(int(v) & 0xFF) if v.is_defined else "?")
                     elif spec == "s":
-                        result.append(format_string(v, width, bool(width or zero_pad)))
+                        result.append(format_string(v, width, bool(width or zero_pad), string=signed))
                     else:
                         arg_idx -= 1
                         result.append("%" + spec)
@@ -1770,30 +1771,33 @@ def _case_match(case_type: str, sel: Value, item: Value) -> bool:
 _TIME_FUNCTIONS = frozenset(("$time", "$stime", "$realtime"))
 # System functions that write an argument back; the reference executor alone
 # has code for them (as a task, they run for that side effect).
-VALUE_SYSTEM_FUNCTIONS = frozenset(
-    (
-        "$sscanf",
-        "$value$plusargs",
-        "$test$plusargs",
-        "$dist_uniform",
-        "$dist_normal",
-        "$dist_exponential",
-        "$dist_poisson",
-        "$dist_chi_square",
-        "$dist_t",
-        "$dist_erlang",
-        "$fopen",
-        "$feof",
-        "$fgetc",
-        "$ungetc",
-        "$fgets",
-        "$fscanf",
-        "$ftell",
-        "$fseek",
-        "$rewind",
-        "$ferror",
+VALUE_SYSTEM_FUNCTIONS = (
+    frozenset(
+        (
+            "$sscanf",
+            "$value$plusargs",
+            "$test$plusargs",
+            "$dist_uniform",
+            "$dist_normal",
+            "$dist_exponential",
+            "$dist_poisson",
+            "$dist_chi_square",
+            "$dist_t",
+            "$dist_erlang",
+            "$fopen",
+            "$feof",
+            "$fgetc",
+            "$ungetc",
+            "$fgets",
+            "$fscanf",
+            "$ftell",
+            "$fseek",
+            "$rewind",
+            "$ferror",
+        )
     )
-)
+    | STRING_FUNCTIONS
+)  # (sim/strings.py)
 
 
 def _reads_time(expr: Expression) -> bool:

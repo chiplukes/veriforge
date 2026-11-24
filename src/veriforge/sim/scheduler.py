@@ -341,6 +341,16 @@ class Scheduler:  # cm:9a7f2c
                             self.ctx._signal_signed[p.name] = True
                 break
 
+        # Enum member constants from typedefs -- first, so a variable's
+        # initializer can name one (`st_t s = RUN;` read x). A signal of the
+        # same name, written below, replaces it.
+        from .elaborate import _build_enum_env  # noqa: PLC0415
+
+        enum_env = _build_enum_env(module)
+        for name, (val, width) in enum_env.items():
+            mask = (1 << width) - 1
+            self.ctx.write_signal(name, Value(val & mask, width=width))
+
         # Initialize signal state
         for net in module.nets:
             senv = _scoped_env(net.name, param_env)
@@ -454,15 +464,6 @@ class Scheduler:  # cm:9a7f2c
                 self.ctx.write_signal(port.name, init)
             if port.signed:
                 self.ctx._signal_signed[port.name] = True
-
-        # Register enum member constants from typedefs
-        from .elaborate import _build_enum_env  # noqa: PLC0415
-
-        enum_env = _build_enum_env(module)
-        for name, (val, width) in enum_env.items():
-            if name not in self.ctx._signals:
-                mask = (1 << width) - 1
-                self.ctx.write_signal(name, Value(val & mask, width=width))
 
         # Register struct type information for field access
         from .elaborate import _build_struct_env  # noqa: PLC0415

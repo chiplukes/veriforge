@@ -34,11 +34,13 @@ from .packed import lower_packed_dimensions
 from .scheduler import Scheduler
 from .display_format import lower_display_args
 from .reals import from_bits, lower_reals, to_bits
+from .strings import lower_strings
 from .sv_functions import (
     lower_array_slices,
     is_two_state,
     lower_event_expressions,
     lower_disable,
+    lower_dynamic_initializers,
     lower_fork_join,
     lower_function_outputs,
     lower_intra_assignment_timing,
@@ -52,6 +54,7 @@ from .sv_functions import (
     lower_struct_param_fields,
     lower_sv_functions,
     lower_two_state,
+    mark_reference_processes,
     lower_width_casts,
     materialize_task_locals,
 )
@@ -258,6 +261,8 @@ class Simulator:  # cm:a5c8f4
         # `m[k].f` with a variable index, as an element part-select in every
         # module before flattening renames the index (sv_functions).
         for each in design.modules if design is not None else [module]:
+            lower_strings(each)  # (first: makes the string methods ordinary calls)
+            lower_dynamic_initializers(each)
             resolve_sv_imports(each, design)
             declare_implicit_nets(each)  # (after resolve_sv_imports: package names are declared)
             lower_parameter_arrays(each)  # (before lower_struct_array_fields: `A[i].f` of a parameter)
@@ -313,6 +318,7 @@ class Simulator:  # cm:a5c8f4
         lower_display_args(module)  # before lower_width_casts: needs WidthCast signedness
         lower_width_casts(module)
         lower_two_state(module)
+        mark_reference_processes(module)  # (last: sees every call)
         # A 2-state input port (`input int a`) reads x/z driven into it as 0.
         self._two_state_inputs = frozenset(
             p.name for p in module.ports if p.direction != PortDirection.OUTPUT and is_two_state(p)

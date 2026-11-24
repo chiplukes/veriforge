@@ -50,6 +50,9 @@ if TYPE_CHECKING:
     from .value import Value
 
 SIGNED_FLAG = "\x1d"
+# On `%s`, the same flag: the argument is a string (sim/strings.py), printed
+# without its leading NUL bytes instead of a space for each.
+STRING_FLAG = SIGNED_FLAG
 # The argument is a double's bit pattern (a lowered real, sim/reals.py):
 # `%e`/`%f`/`%g` print it as that double; REAL_ALT_FLAG in C's alternate
 # form (`%#g`, Icarus's format for an unformatted real: `3.25000`).
@@ -142,17 +145,25 @@ def format_real(  # noqa: PLR0913
     return format(number, f"{pad}{field_width or ''}.{6 if precision is None else precision}{spec}")
 
 
-def format_string(v: Value, field_width: int, sized: bool) -> str:  # noqa: FBT001
+def format_string(v: Value, field_width: int, sized: bool, *, string: bool = False) -> str:  # noqa: FBT001
     """``%s``: every byte of the value, MSB first, a zero (or x) byte as a
     space (Icarus: `"ab"` in a 5-byte reg prints `   ab`); with a field
     width (*sized*, `%0s` too) the leading spaces go and the rest is
-    right-justified to it."""
+    right-justified to it. A *string* (`STRING_FLAG`) drops its leading
+    NUL bytes instead, and keeps its own leading spaces."""
     width = max(v.width, 1)
     chars = []
+    lead = string
     for k in range((width + 7) // 8 - 1, -1, -1):
         b = (v.val >> (8 * k)) & 0xFF
-        chars.append(" " if b == 0 or (v.mask >> (8 * k)) & 0xFF else chr(b))
+        m = (v.mask >> (8 * k)) & 0xFF
+        if lead and b == 0 and not m:
+            continue
+        lead = False
+        chars.append(" " if b == 0 or m else chr(b))
     text = "".join(chars)
+    if string:
+        return text.rjust(field_width)
     return text.lstrip(" ").rjust(field_width) if sized else text
 
 
@@ -245,7 +256,10 @@ def _replace_scope_spec(fmt: str, scope: str) -> str:
 def lower_display_args(module: Module) -> Module:
     """Canonicalize every display-family call in *module*, in place (see
     the module docstring)."""
+    from .strings import StringNames  # noqa: PLC0415
+
     substitute_scope_names(module)
+    strings = StringNames(module)
     module_signed = _signed_names(module)
     func_signed = {f.name: bool(f.signed) for f in module.functions}
     memories = signed_memory_names(module)  # (`%d` of a signed memory's word is signed)
@@ -255,18 +269,31 @@ def lower_display_args(module: Module) -> Module:
     for sub in subs:
         local_signed = module_signed | _signed_names(sub)
         for node in iter_nodes(sub, set()):
-            if isinstance(node, SystemTaskCall) and id(node) not in done:
+            if isinstance(node, (SystemTaskCall, FunctionCall)) and id(node) not in done:
                 done.add(id(node))
-                _lower_task(node, local_signed, func_signed, memories)
+                _lower_task(node, local_signed, func_signed, memories, strings.is_string)
     for node in iter_nodes(module, set()):
-        if isinstance(node, SystemTaskCall) and id(node) not in done:
-            _lower_task(node, module_signed, func_signed, memories)
+        if isinstance(node, (SystemTaskCall, FunctionCall)) and id(node) not in done:
+            _lower_task(node, module_signed, func_signed, memories, strings.is_string)
     return module
 
 
 def _lower_task(
-    task: SystemTaskCall, signed_names: set[str], func_signed: dict[str, bool], memories: frozenset[str] = frozenset()
+    task: SystemTaskCall | FunctionCall,
+    signed_names: set[str],
+    func_signed: dict[str, bool],
+    memories: frozenset[str] = frozenset(),
+    is_string=None,
 ) -> None:
+    if isinstance(task, FunctionCall):
+        if task.name.lower() == "$sformatf" and task.arguments:
+            fmt, data = _canonical(
+                list(task.arguments),
+                (lambda n: n in signed_names, lambda f: func_signed.get(f, False), memories),
+                is_string=is_string,
+            )
+            task.arguments = [fmt, *data]
+        return
     name = task.task_name.lower()
     default_spec = "d"
     if name in _RADIX_TASKS:
@@ -286,7 +313,10 @@ def _lower_task(
     if len(args) <= keep:
         return
     fmt, data = _canonical(
-        args[keep:], (lambda n: n in signed_names, lambda f: func_signed.get(f, False), memories), default_spec
+        args[keep:],
+        (lambda n: n in signed_names, lambda f: func_signed.get(f, False), memories),
+        default_spec,
+        is_string=is_string,
     )
     task.arguments = [*args[:keep], fmt, *data]
 
@@ -308,7 +338,13 @@ def _signed_names(scope: Module | FunctionDecl | TaskDecl) -> set[str]:
     return names
 
 
-def _canonical(args: list[Expression], signed_of, default_spec: str = "d") -> tuple[StringLiteral, list[Expression]]:
+def _canonical(
+    args: list[Expression], signed_of, default_spec: str = "d", *, is_string=None
+) -> tuple[StringLiteral, list[Expression]]:
+    """*is_string*: whether an argument is a string expression (sim/strings.py):
+    a `%s` of one gets the `STRING_FLAG`, and one not consumed by a format
+    prints as a `%s` (Icarus: `$display(s)` prints the string)."""
+    string_of = is_string or (lambda _e: False)
     out: list[str] = []
     data: list[Expression] = []
     i = 0
@@ -325,6 +361,9 @@ def _canonical(args: list[Expression], signed_of, default_spec: str = "d") -> tu
                     out.append(f"%0{default_spec}")
                 continue
             data.append(arg)
+            if string_of(arg):
+                out.append(f"%{STRING_FLAG}s")
+                continue
             flag = SIGNED_FLAG if default_spec == "d" and _signed(arg, signed_of) else ""
             out.append(f"%{flag}{default_spec}")
             continue
@@ -370,6 +409,8 @@ def _canonical(args: list[Expression], signed_of, default_spec: str = "d") -> tu
                 data.append(consumed)
                 if spec in "defg" and SIGNED_FLAG not in piece and _signed(consumed, signed_of):
                     piece = f"%{SIGNED_FLAG}{piece[1:]}"
+                elif spec == "s" and STRING_FLAG not in piece and string_of(consumed):
+                    piece = f"%{STRING_FLAG}{piece[1:]}"
             out.append(piece)
             j = k + 1
     return StringLiteral(value="".join(out)), data

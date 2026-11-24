@@ -31,12 +31,19 @@ from veriforge.model.expressions import (
     UnaryOp,
 )
 
+from veriforge.model.statements import SystemTaskCall
+
 from .elaborate import match_assignment_pattern_layout
 from veriforge.model.functions import unranged_return_width
 
 from veriforge.semantics import DIST_FUNCTIONS as _DIST_FUNCTIONS
 
 from .file_io import FILE_FUNCTIONS as _FILE_FUNCTIONS
+from .strings import STRING_FUNCTION_WIDTHS as _STRING_FUNCTION_WIDTHS
+from .strings import STRING_FUNCTIONS as _STRING_FUNCTIONS
+from .strings import STRING_WIDTH as _STRING_WIDTH
+from .strings import eval_string_function as _eval_string_function
+from .strings import string_value as _string_value
 from veriforge.semantics import INTEGER_SYSTEM_FUNCTIONS
 
 from .value import Value, _verilog_pow, signed_literal_width
@@ -1663,6 +1670,14 @@ class ExpressionEvaluator:  # cm:7e8b5d
         if name in _FILE_FUNCTIONS and self._executor is not None:
             return self._eval_file_function(call, name, args, ctx)
 
+        if name in _STRING_FUNCTIONS:  # (sim/strings.py)
+            if name == "$sformatf":
+                if self._executor is None:
+                    return Value.x(_STRING_WIDTH)
+                return _string_value(self._executor._format_display(SystemTaskCall("$display", call.arguments), ctx))
+            first_signed = bool(call.arguments) and _expr_signed(call.arguments[0], ctx)
+            return _eval_string_function(name, args, first_signed=first_signed)
+
         # User-defined function call
         if self._executor is not None:
             func = self._executor.lookup_function(call.name)
@@ -1988,6 +2003,8 @@ def _expr_self_width(expr: Expression, ctx: EvalContext) -> int:
             from .reals import real_call_width
 
             return real_call_width(expr)
+        if name in _STRING_FUNCTIONS:
+            return _STRING_FUNCTION_WIDTHS[name]
         # A user-defined function call's self-determined width is its
         # OWN declared return width, not a hardcoded fallback -- the
         # fallback below is only for genuinely unresolvable calls (e.g.

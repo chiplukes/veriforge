@@ -57,7 +57,7 @@ from veriforge.model.statements import (
     WhileLoop,
 )
 from veriforge.sim.evaluator import evaluate_constant
-from veriforge.sim.sv_functions import is_two_state
+from veriforge.sim.sv_functions import is_two_state, reference_subprograms
 from veriforge.sim.compiled._codegen_utils import delta_engine_mode  # noqa: F401 -- re-exported for compiled_scheduler
 from veriforge.sim.compiled._codegen_utils import (
     _WORD_BITS,
@@ -248,6 +248,7 @@ class CythonCodegen(
         "_py_mask_cache",
         "_py_pending",
         "_py_val_cache",
+        "_reference_functions",
         "_scratch_peak",
         "_scratch_slot_count",
         "_seq_processes",
@@ -299,6 +300,7 @@ class CythonCodegen(
         self._mem_marker_sigs: list[int] = []
         self._n_mems: int = 0
         self._function_map: dict[str, object] = {}
+        self._reference_functions: set[str] = set()
         self._task_map: dict[str, object] = {}
         self._param_init: dict[int, int] = {}
         self._param_env: dict[str, int] = {}
@@ -1780,6 +1782,7 @@ class CythonCodegen(
         self._register_signals(module)
         # Build function/task maps
         self._function_map = {f.name: f for f in module.functions}
+        self._reference_functions = reference_subprograms(module)  # (not compiled: sv_functions)
         self._task_map = {t.name: t for t in module.tasks}
         self._register_func_task_signals(module)
         self._validate_wide_transport_only(module)
@@ -1834,6 +1837,7 @@ class CythonCodegen(
 
         self._register_signals(module)
         self._function_map = {f.name: f for f in module.functions}
+        self._reference_functions = reference_subprograms(module)  # (not compiled: sv_functions)
         self._task_map = {t.name: t for t in module.tasks}
         self._register_func_task_signals(module)
         self._validate_wide_transport_only(module)
@@ -1960,6 +1964,7 @@ class CythonCodegen(
 
         self._register_signals(module)
         self._function_map = {f.name: f for f in module.functions}
+        self._reference_functions = reference_subprograms(module)  # (not compiled: sv_functions)
         self._task_map = {t.name: t for t in module.tasks}
         self._register_func_task_signals(module)
         self._validate_wide_transport_only(module)

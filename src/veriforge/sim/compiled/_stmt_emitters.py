@@ -3458,7 +3458,9 @@ class _StmtEmittersMixin:
                     lines.extend(self._emit_format_arg(args[arg_idx], spec, width, zero_pad, sgn, indent, precision))
                     arg_idx += 1
                 elif spec == "s" and arg_idx < len(args):
-                    lines.extend(self._emit_string_output(args[arg_idx], indent, width, bool(width or zero_pad)))
+                    lines.extend(
+                        self._emit_string_output(args[arg_idx], indent, width, bool(width or zero_pad), string=signed)
+                    )
                     arg_idx += 1
                 elif spec == "t":
                     # %t: the next argument (normally $time) as a time, 20
@@ -3543,9 +3545,18 @@ class _StmtEmittersMixin:
             f"{pad}{fn}(c, <const unsigned long long *>_sc{slot}_v, <const unsigned long long *>_sc{slot}_m, {tail}",
         ]
 
-    def _emit_string_output(self, arg: Expression, indent: int, width: int = 0, sized: bool = False) -> list[str]:  # noqa: FBT001, FBT002
+    def _emit_string_output(  # noqa: PLR0913
+        self,
+        arg: Expression,
+        indent: int,
+        width: int = 0,
+        sized: bool = False,  # noqa: FBT001, FBT002
+        *,
+        string: bool = False,
+    ) -> list[str]:
         """Emit code to output an expression as a string (%s, *width*:
-        its field width; see sim/display_format.py's format_string).
+        its field width; *string*: a string expression, the STRING_FLAG;
+        see sim/display_format.py's format_string).
 
         Handles StringLiteral directly (char-by-char) and TernaryOp
         with StringLiteral branches via if/else; any other expression
@@ -3559,7 +3570,9 @@ class _StmtEmittersMixin:
             from veriforge.sim.value import Value  # noqa: PLC0415
 
             raw = arg.value.encode("latin-1", "replace")
-            text = format_string(Value(int.from_bytes(raw, "big"), width=max(8 * len(raw), 8)), width, sized)
+            text = format_string(
+                Value(int.from_bytes(raw, "big"), width=max(8 * len(raw), 8)), width, sized, string=string
+            )
             if not raw:
                 text = " ".rjust(width) if sized else ""
             for ch in text:
@@ -3572,14 +3585,14 @@ class _StmtEmittersMixin:
             cond_w = self._expr_width(arg.condition)
             cond_code = self._emit_expr(arg.condition, cond_w)
             lines.append(f"{pad}if {cond_code}:")
-            true_lines = self._emit_string_output(arg.true_expr, indent + 1, width, sized)
+            true_lines = self._emit_string_output(arg.true_expr, indent + 1, width, sized, string=string)
             lines.extend(true_lines or [f"{'    ' * (indent + 1)}pass"])
             lines.append(f"{pad}else:")
-            false_lines = self._emit_string_output(arg.false_expr, indent + 1, width, sized)
+            false_lines = self._emit_string_output(arg.false_expr, indent + 1, width, sized, string=string)
             lines.extend(false_lines or [f"{'    ' * (indent + 1)}pass"])
             return lines
 
-        return self._emit_format_arg(arg, "s", width, False, int(sized), indent)
+        return self._emit_format_arg(arg, "s", width, False, int(sized) | (2 if string else 0), indent)
 
     # ΓöÇΓöÇ Sensitivity collection from statements ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
 

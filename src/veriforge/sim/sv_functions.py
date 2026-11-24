@@ -1217,6 +1217,102 @@ def _cast_function(name: str, n: int, signed: bool) -> FunctionDecl:  # noqa: FB
     )
 
 
+# (Folded by every engine's own initializer evaluation, or harmless to move.)
+_CONSTANT_CALLS = frozenset(("$signed", "$unsigned", "$clog2", "$bits", "$__2state"))
+
+
+# cm:93f1d6
+def lower_dynamic_initializers(module: Module) -> Module:
+    """In place: a module variable whose initializer reads a signal or calls
+    a function (``integer j = i + 1;``, ``int n = s.len();``) gets it as an
+    assignment in a new first initial block instead, in declaration order.
+
+    The reference scheduler evaluated initializers in order against the
+    signals; vm/vm-fast and compiled only fold constants, so `j` read x there
+    (Icarus: 6). (A memory's initializer is left alone.)"""
+    from veriforge.model.behavioral import InitialBlock  # noqa: PLC0415
+    from veriforge.model.statements import SeqBlock, Statement  # noqa: PLC0415
+
+    decls: list[Port | Net | Variable] = [*module.ports, *module.nets, *module.variables]
+    signals = {d.name for d in decls}
+
+    def dynamic(expr: Expression) -> bool:
+        for node in iter_nodes(expr, set()):
+            if isinstance(node, Identifier) and not node.hierarchy and node.name in signals:
+                return True
+            if isinstance(node, FunctionCall) and node.name.lower() not in _CONSTANT_CALLS:
+                return True
+        return False
+
+    moved: list[Statement] = []
+    for var in module.variables:
+        if var.initial_value is not None and not var.dimensions and dynamic(var.initial_value):
+            moved.append(BlockingAssign(Identifier(var.name), var.initial_value, loc=var.loc))
+            var.initial_value = None
+    if moved:
+        module.initial_blocks.insert(0, InitialBlock(SeqBlock(statements=moved)))
+    return module
+
+
+REFERENCE_MARKER = "$__vf_reference"
+
+
+def reference_subprograms(module: Module) -> set[str]:
+    """The user functions and tasks of *module* that call, directly or
+    through another, a system function only the reference executor has
+    (`executor.VALUE_SYSTEM_FUNCTIONS`: `$sscanf`, file I/O, the string
+    functions, ...)."""
+    from veriforge.model.statements import TaskEnable  # noqa: PLC0415
+
+    from .executor import VALUE_SYSTEM_FUNCTIONS  # noqa: PLC0415
+
+    calls: dict[str, set[str]] = {}
+    marked: set[str] = set()
+    subs: list[FunctionDecl | TaskDecl] = [*module.functions, *module.tasks]
+    for sub in subs:
+        callees: set[str] = set()
+        for node in iter_nodes(sub.body, set()) if sub.body is not None else ():
+            if isinstance(node, FunctionCall):
+                if node.name.lower() in VALUE_SYSTEM_FUNCTIONS:
+                    marked.add(sub.name)
+                callees.add(node.name)
+            elif isinstance(node, TaskEnable):
+                callees.add(node.task_name)
+        calls[sub.name] = callees
+    changed = True
+    while changed:
+        changed = False
+        for name, callees in calls.items():
+            if name not in marked and callees & marked:
+                marked.add(name)
+                changed = True
+    return marked
+
+
+# cm:4b0e9c
+def mark_reference_processes(module: Module) -> Module:
+    """In place: start each process that calls a `reference_subprograms`
+    function or task with the no-op system task ``$__vf_reference``, so
+    vm/vm-fast and compiled run it on the reference executor (they do for
+    any system task they have no code for). Without it they compiled the
+    subprogram natively: compiled read the reference-only call as 0, or
+    raised for a wide one (a `string` function, sim/strings.py)."""
+    from veriforge.model.statements import SeqBlock, SystemTaskCall, TaskEnable  # noqa: PLC0415
+
+    marked = reference_subprograms(module)
+    if not marked:
+        return module
+    for block in _processes(module):
+        if block.body is None:
+            continue
+        if any(
+            (isinstance(n, FunctionCall) and n.name in marked) or (isinstance(n, TaskEnable) and n.task_name in marked)
+            for n in iter_nodes(block.body, set())
+        ):
+            block.body = SeqBlock(statements=[SystemTaskCall(REFERENCE_MARKER, []), block.body])
+    return module
+
+
 def materialize_task_locals(module: Module) -> Module:
     """Hoist every task's local variables to module variables named
     ``__task_<task>__<var>``, renaming the references in its body, in place.
@@ -1245,7 +1341,7 @@ def materialize_task_locals(module: Module) -> Module:
 
 # SystemVerilog 2-state types (IEEE 1800 6.11): start at 0, and x/z bits
 # become 0 when assigned.
-_TWO_STATE_KINDS = frozenset({"bit", "byte", "shortint", "int", "longint"})
+_TWO_STATE_KINDS = frozenset({"bit", "byte", "shortint", "int", "longint", "string"})  # (sim/strings.py)
 TWO_STATE_CALL = "$__2state"
 
 

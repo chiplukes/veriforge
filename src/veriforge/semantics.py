@@ -503,6 +503,10 @@ def expr_width(
         if name == "$__vf_real" and expr.arguments:  # (sim/reals.py)
             op = expr.arguments[0]
             return 1 if isinstance(op, Literal) and op.value in (7, 8, 9) else 64
+        if name == "$sformatf" or name.startswith("$__vf_str_"):  # (sim/strings.py)
+            from .sim.strings import STRING_FUNCTION_WIDTHS  # noqa: PLC0415
+
+            return STRING_FUNCTION_WIDTHS.get(name, 32)
         if function_width_of is not None and not expr.name.startswith("$"):
             declared = function_width_of(expr.name)
             if declared is not None:
@@ -649,6 +653,14 @@ INTEGER_SYSTEM_FUNCTIONS = frozenset(
         "$fseek",
         "$rewind",
         "$ferror",
+        # (sim/strings.py: the `int`-returning string methods)
+        "$__vf_str_len",
+        "$__vf_str_compare",
+        "$__vf_str_icompare",
+        "$__vf_str_atoi",
+        "$__vf_str_atohex",
+        "$__vf_str_atooct",
+        "$__vf_str_atobin",
     }
 )
 """System functions that return `integer` or `int`, a signed 32-bit type (IEEE 1800

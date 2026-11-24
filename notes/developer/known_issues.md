@@ -37,20 +37,28 @@ simulation, so all four engines run them the same way (Icarus-checked,
 
 ### SystemVerilog `string` variables, associative arrays and `type()`
 
-**Status**: Open (2026-11-23).
+**Status**: Partly fixed (2026-11-23).
 
-- A `string` variable (`string s;`, `string a [3];`) has no width (`Variable.width`
-  is None) and is stored as 1 bit on every engine, silently: `s = "x";
-  $display("%s", s)` prints a blank. (`parameter string` and string literals
-  in packed registers work.) Strings are dynamic-length in SV; supporting them
-  needs a representation (a fixed maximum width, or engine-side storage) and
-  the methods (`len`, `substr`, `toupper`, ...; sv-tests 6.16.x error).
-- An associative array (`int a [string];`, `string w [int] = '{default: ...}`)
-  elaborates as a fixed array over an invented range, silently (sv-tests
-  7.8 literals mismatched; the methods `exists`/`first`/`next`/`delete`
-  error on reference).
+- A `string` is a 2-state vector of `STRING_BYTES` (1024) characters,
+  right-aligned without NUL bytes (`sim/strings.py`, every engine). A longer
+  string keeps its last 1024 characters, silently. The methods, string
+  concatenation and replication, text comparison (`<`...), `s[i]`,
+  `$sformatf`/`$sformat`/`$swrite` are internal functions only the reference
+  executor implements, so a vm process or compiled always block using one
+  runs there (slower). `atoreal`/`realtoa` raise NotImplementedError;
+  `byte`-typed `getc` reads unsigned. A `string`-typed continuous
+  assignment through a string function raises on compiled.
+- String literals used as values don't decode escapes (`s = "a\0b"` holds 4
+  characters, a backslash among them; Icarus: `ab`). Only format strings are
+  decoded, at format time. This applies to every packed register too.
+- Associative arrays (`int a [string];`, `string w [int];`, a typedef key)
+  now fail at elaboration on every engine (`strings.reject_associative_arrays`);
+  they used to elaborate as a fixed array over an invented range. `[*]` keys
+  don't parse.
+- A task or function port's unpacked dimensions are dropped by the parser
+  (`task t(input int b [4])` declares a scalar `b`).
 - The `type()` operator and type parameters (`parameter type T`): a call to
-  `type(...)` now fails at elaboration on every engine
+  `type(...)` fails at elaboration on every engine
   (`elaborate._validate_hierarchical_calls`); it used to read x on reference.
 
 ### System tasks and functions: what is still missing

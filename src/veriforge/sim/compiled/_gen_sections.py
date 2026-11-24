@@ -1520,6 +1520,8 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
 
         for func in self._function_map.values():
             func: FunctionDecl
+            if func.name in self._reference_functions:
+                continue  # (only reference processes call it: sv_functions.mark_reference_processes)
             prefix = f"__func_{func.name}"
             safe_name = _safe_callable_ident(func.name)
             ret_name = f"{prefix}.{func.name}"
