@@ -1451,10 +1451,14 @@ def lower_function_outputs(module: Module) -> Module:
     from veriforge.model.variables import Variable, VariableKind  # noqa: PLC0415
 
     task_names = {t.name for t in module.tasks}
+    # (Also a function called as a statement, such as any void function:
+    # the engines run only tasks there, and skipped the call silently.)
+    called = {n.task_name for n in iter_nodes(module, set()) if isinstance(n, TaskEnable)}
     outs = {
         f.name: f
         for f in module.functions
-        if f.name not in task_names and any(p.direction in (PortDirection.OUTPUT, PortDirection.INOUT) for p in f.ports)
+        if f.name not in task_names
+        and (f.name in called or any(p.direction in (PortDirection.OUTPUT, PortDirection.INOUT) for p in f.ports))
     }
     if not outs:
         return module

@@ -388,26 +388,7 @@ def _extract_function_statement(
     inner = callbacks.unwrap_statement(tree)
     if inner is None:
         return None
-    if inner.data == "return_statement":
-        ret_expr = _extract_return_expression(inner, source_file, callbacks)
-        loc = _loc_from_tree(inner, source_file)
-        return BlockingAssign(
-            lhs=Identifier(function_name, loc=loc),
-            rhs=ret_expr or Identifier("?", loc=loc),
-            loc=loc,
-        )
     return callbacks.extract_statement(inner, source_file)
-
-
-def _extract_return_expression(
-    tree: Tree,
-    source_file: str | None,
-    callbacks: _FunctionTaskCallbacks,
-) -> Expression | None:
-    for child in tree.children:
-        if isinstance(child, Tree) and child.data == "expression":
-            return callbacks.build_expression(child, source_file)
-    return None
 
 
 def _extract_tf_ports(
@@ -445,6 +426,9 @@ def _extract_tf_direction_ports(
                 spec.signed = False
             elif child.type in _ATOM_TYPE_TOKENS:
                 spec.data_type = _ATOM_TYPE_TOKENS[child.type]
+            elif child.type in {"KW_LOGIC", "KW_BIT"}:
+                # (Dropped: an `output bit` port read x, not 0, until written.)
+                spec.data_type = str(child).lower().replace("kw_", "")
             elif child.type == "IDENTIFIER" and spec.data_type is None:
                 # A typedef'd port (`input idx_t x;`): the type used to be
                 # dropped, leaving a 1-bit port.
@@ -452,6 +436,9 @@ def _extract_tf_direction_ports(
         elif isinstance(child, Tree):
             if child.data == "range":
                 spec.width = callbacks.build_range(child, source_file)
+            elif child.data == "scoped_identifier":  # (`input p::t x`: dropped too)
+                ident = callbacks.build_scoped_identifier(child, source_file)
+                spec.data_type = "::".join([*ident.hierarchy, ident.name]) if ident.hierarchy else ident.name
             elif child.data == "list_of_port_identifiers":
                 spec.names.extend(callbacks.extract_identifiers(child))
             elif child.data == "task_port_type":

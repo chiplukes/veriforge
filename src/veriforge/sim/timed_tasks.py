@@ -1,0 +1,155 @@
+"""Calls of tasks that wait (``#d``, ``@e``, ``wait``, or a call of such a
+task), inlined into their callers before any engine sees the module
+(`inline_timed_tasks`).
+
+``t(a, b);`` of ``task t(input x, output y); ... endtask`` becomes
+
+    begin __task_t__x = a; <t's body>; b = __task_t__y; end
+
+with the task's ports and locals as module variables ``__task_<t>__<name>``
+(static task storage, as `materialize_task_locals` does for locals). The
+caller's process then holds the waits itself, so every engine runs it as
+any process with timing controls.
+
+Before this, none ran such a task: the reference executor ran the body
+outside the process's coroutine, so the first wait ended the process
+silently, and vm, vm-fast and compiled raised ``SuspendExecution``.
+
+A task that waits and calls itself (directly or not) cannot be inlined and
+is rejected. Concurrent calls of one such task from two processes share its
+storage, as for a static task; an ``automatic`` one would need its own.
+"""
+
+from __future__ import annotations
+
+import copy
+from typing import TYPE_CHECKING
+
+from veriforge.model.expressions import Identifier
+from veriforge.model.ports import PortDirection
+from veriforge.model.statements import (
+    BlockingAssign,
+    DelayControl,
+    EventControl,
+    SeqBlock,
+    Statement,
+    TaskEnable,
+    WaitStatement,
+)
+from veriforge.model.variables import Variable, VariableKind
+
+if TYPE_CHECKING:
+    from veriforge.model.design import Module
+    from veriforge.model.functions import TaskDecl
+    from veriforge.model.ports import Port
+
+_MAX_DEPTH = 64
+_KINDS = {k.value: k for k in VariableKind}
+
+
+def _storage(task: TaskDecl, name: str) -> str:
+    return f"__task_{task.name}__{name}"
+
+
+def _port_variable(task: TaskDecl, port: Port) -> Variable:
+    kind = _KINDS.get(port.data_type or "", VariableKind.REG)
+    type_name = port.data_type if port.data_type and port.data_type not in _KINDS else None
+    return Variable(
+        _storage(task, port.name),
+        kind,
+        width=port.width,
+        signed=bool(port.signed),
+        dimensions=list(port.dimensions or []),
+        packed_dim_count=getattr(port, "packed_dim_count", 0),
+        type_name=type_name,
+        loc=port.loc,
+    )
+
+
+def _timed_tasks(module: Module) -> dict[str, TaskDecl]:
+    from .sv_functions import iter_nodes  # noqa: PLC0415
+
+    tasks = {t.name: t for t in module.tasks}
+    timed: set[str] = set()
+    calls: dict[str, set[str]] = {}
+    for task in module.tasks:
+        nodes = list(iter_nodes(task.body, set())) if task.body is not None else []
+        if any(isinstance(n, (DelayControl, EventControl, WaitStatement)) for n in nodes):
+            timed.add(task.name)
+        calls[task.name] = {n.task_name for n in nodes if isinstance(n, TaskEnable) and n.task_name in tasks}
+    changed = True
+    while changed:  # (a task calling one that waits waits too)
+        changed = False
+        for name, callees in calls.items():
+            if name not in timed and callees & timed:
+                timed.add(name)
+                changed = True
+    return {name: tasks[name] for name in timed}
+
+
+def _make_static(module: Module, task: TaskDecl) -> None:
+    """Give *task*'s ports and locals module storage, renaming them in its body."""
+    from .sv_functions import iter_nodes  # noqa: PLC0415
+
+    renames: dict[str, str] = {}
+    for port in task.ports:
+        renames[port.name] = _storage(task, port.name)
+        module.variables.append(_port_variable(task, port))
+    for var in task.locals:
+        hoisted = copy.copy(var)
+        hoisted.name = _storage(task, var.name)
+        hoisted.initial_value = None  # (per-call initializers are body statements)
+        renames[var.name] = hoisted.name
+        module.variables.append(hoisted)
+    task.locals = []
+    if task.body is not None:
+        for node in iter_nodes(task.body, set()):
+            if isinstance(node, Identifier) and not node.hierarchy and node.name in renames:
+                node.name = renames[node.name]
+
+
+def _inline_call(call: TaskEnable, task: TaskDecl) -> Statement:
+    before: list[Statement] = []
+    after: list[Statement] = []
+    for i, port in enumerate(task.ports):
+        storage = Identifier(_storage(task, port.name))
+        arg = call.arguments[i] if i < len(call.arguments) else port.default_value
+        if arg is None:
+            continue
+        if port.direction in (PortDirection.INPUT, PortDirection.INOUT):
+            before.append(BlockingAssign(storage, copy.deepcopy(arg), loc=call.loc))
+        if port.direction in (PortDirection.OUTPUT, PortDirection.INOUT):
+            after.append(BlockingAssign(copy.deepcopy(arg), Identifier(storage.name), loc=call.loc))
+    body = [copy.deepcopy(task.body)] if task.body is not None else []
+    return SeqBlock(statements=[*before, *body, *after], loc=call.loc)
+
+
+# cm:9c47a2
+def inline_timed_tasks(module: Module) -> Module:
+    """Inline every call of a task that waits, in place (see the module
+    docstring)."""
+    from .sv_functions import _replace_statements, iter_nodes  # noqa: PLC0415
+
+    timed = _timed_tasks(module)
+    if not timed:
+        return module
+    for task in timed.values():
+        _make_static(module, task)
+    roots = [*module.initial_blocks, *module.always_blocks, *(t for t in module.tasks if t.name not in timed)]
+    for _ in range(_MAX_DEPTH):
+        replacements: dict[int, object] = {}
+        for root in roots:
+            for node in iter_nodes(root, set()):
+                if isinstance(node, TaskEnable) and node.task_name in timed:
+                    replacements[id(node)] = _inline_call(node, timed[node.task_name])
+        if not replacements:
+            return module
+        for root in roots:
+            body = getattr(root, "body", None)
+            if body is not None and id(body) in replacements:
+                root.body = replacements[id(body)]  # type: ignore[attr-defined]
+            _replace_statements(root, replacements, set())
+    raise NotImplementedError(
+        f"A task with timing controls that calls itself is not supported (module {module.name!r}: "
+        f"{', '.join(sorted(timed))})"
+    )

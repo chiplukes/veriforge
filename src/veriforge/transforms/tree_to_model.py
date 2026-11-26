@@ -322,6 +322,7 @@ def tree_to_design(  # noqa: PLR0912  # cm:6d5a2c
         Design containing the parsed modules.
     """
     ensure_deep_recursion()
+    _drop_expression_attributes(tree)
     design = _build_design_from_tree(tree, source_file, source_text, _design_builder_callbacks())
 
     # Attach comments to model nodes if provided
@@ -329,6 +330,30 @@ def tree_to_design(  # noqa: PLR0912  # cm:6d5a2c
         attach_comments(design, comments)
 
     return design
+
+
+_ATTRIBUTED_EXPRESSIONS = frozenset(
+    {
+        "binary_expression",
+        "conditional_expression",
+        "constant_expression",
+        "genvar_expression",
+        "function_call",
+        "constant_function_call",
+    }
+)
+
+
+def _drop_expression_attributes(tree: Tree) -> None:
+    """Remove attribute instances on operators and operands (`- (* a *) x`,
+    `f (* a *) (x)`), in place: they mean nothing here, and the expression
+    builders, which count children, read `- (* a *) x` as `-` and
+    `a + (* a *) b` as `a` (ivtest br_gh11)."""
+    for sub in tree.iter_subtrees():
+        if sub.data in _ATTRIBUTED_EXPRESSIONS and any(
+            isinstance(c, Tree) and c.data == "attribute_instance" for c in sub.children
+        ):
+            sub.children = [c for c in sub.children if not (isinstance(c, Tree) and c.data == "attribute_instance")]
 
 
 def _build_module(tree: Tree, source_file: str | None, source_text: str | None = None) -> Module:  # noqa: PLR0912, PLR0915

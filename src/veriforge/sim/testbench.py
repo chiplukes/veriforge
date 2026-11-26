@@ -35,6 +35,8 @@ from .scheduler import Scheduler
 from .display_format import lower_display_args
 from .reals import from_bits, lower_reals, to_bits
 from .enum_methods import lower_enum_methods
+from .jumps import lower_immediate_assertions, lower_jumps
+from .timed_tasks import inline_timed_tasks
 from .loops import lower_loops
 from .strings import lower_strings
 from .sv_functions import (
@@ -266,6 +268,8 @@ class Simulator:  # cm:a5c8f4
             resolve_sv_imports(each, design)  # (first: imported enum typedefs, for lower_enum_methods)
             lower_enum_methods(each)  # (before lower_strings: `v.name()` is a string)
             lower_loops(each)  # (foreach, do-while)
+            lower_jumps(each)  # (return, break, continue; after lower_loops)
+            lower_immediate_assertions(each)
             lower_strings(each)  # (makes the string methods ordinary calls)
             lower_dynamic_initializers(each)
             declare_implicit_nets(each)  # (after resolve_sv_imports: package names are declared)
@@ -287,6 +291,7 @@ class Simulator:  # cm:a5c8f4
         _resolve_typedef_widths(module)
         lower_named_arguments(module)  # (first: every later pass sees positional calls)
         lower_function_outputs(module)  # (before materialize_task_locals: makes tasks)
+        inline_timed_tasks(module)  # (after lower_function_outputs: its tasks too; before the timing passes)
         lower_random(module)  # (after lower_function_outputs: hoists into its tasks too)
         lower_intra_assignment_timing(module)  # (first: its helpers are ordinary processes for the rest)
         lower_procedural_assign(module)

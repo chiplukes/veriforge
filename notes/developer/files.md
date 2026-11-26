@@ -104,6 +104,8 @@ src/veriforge/
 │   ├── display_format.py # $display-family formatting (Icarus conventions), %m scope names, display-arg lowering
 │   ├── file_io.py        # $fopen/$fclose/$fgetc/$fgets/$fscanf/$fseek/$feof/... file table (FileTable, C stdio semantics)
 │   ├── loops.py          # foreach / do-while as for / while loops (lower_loops)
+│   ├── jumps.py          # return / break / continue as flags and guards (lower_jumps)
+│   ├── timed_tasks.py    # calls of tasks that wait, inlined into their processes (inline_timed_tasks)
 │   ├── enum_methods.py   # SV enum methods (first/last/num/next/prev/name) as plain expressions (lower_enum_methods)
 │   ├── strings.py        # SV string variables as 1024-byte vectors: methods, concat, compare, $sformatf (lower_strings)
 │   ├── scanf.py          # $sscanf / $fscanf / $value$plusargs input conversion (scan: %d %h %o %b %s %c %e %f %g, x/z digits)

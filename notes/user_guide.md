@@ -1573,7 +1573,10 @@ print(emit_expression(some_expr))
 ### Format with configurable style
 
 The formatter works on **model objects** (not raw text strings) and applies
-configurable brace placement, indentation, and port alignment:
+configurable brace placement, indentation, and port alignment. Only the
+layout differs from `emit_design`: declarations, packages and interfaces
+are written as the emitter writes them, so re-parsing the formatted text
+gives the same model.
 
 ```python
 from veriforge.codegen import FormatStyle, VerilogFormatter, fmt_module, fmt_design

@@ -58,13 +58,31 @@ from ..model.variables import Variable
 from ..model.variables import INTEGER_ATOM_WIDTHS
 from .format_style import FormatStyle
 from .verilog_emitter import (
+    _emit_generate_block_item,
+    _ends_with_open_if,
+    _emit_import,
+    _emit_localparam,
+    _emit_net,
+    _emit_parameter_port,
+    _emit_port,
+    _emit_statement,
+    _emit_tf_locals,
+    _emit_typedef,
+    _emit_variable,
+    _inline_anonymous_types,
+    _packages_in_dependency_order,
     delay_text,
     emit_expression,
+    emit_interface,
     emit_intra_timing,
+    emit_lhs,
+    emit_name,
+    emit_package,
     foreach_header,
+    function_header,
+    generate_for_header,
     port_connection_texts,
     select_scope,
-    split_dimensions,
 )
 
 
@@ -107,12 +125,15 @@ class VerilogFormatter:
 
     def format_design(self, design: Design, *, emit_comments: bool = True, dialect: str | None = None) -> str:
         self._comments = emit_comments
-        parts: list[str] = []
-        for i, mod in enumerate(design.modules):
-            if i > 0:
-                parts.append("")
-            parts.append(self.format_module(mod, emit_comments=emit_comments, dialect=dialect))
-        return "\n".join(parts) + "\n"
+        # Packages and interfaces as `emit_design` writes them (they used to
+        # be left out), packages first.
+        packages = [(pkg.name, emit_package(pkg, indent=self._ind)) for pkg in design.packages]
+        texts = [
+            *_packages_in_dependency_order(packages),
+            *(self.format_module(mod, emit_comments=emit_comments, dialect=dialect) for mod in design.modules),
+            *(emit_interface(iface, indent=self._ind) for iface in design.interfaces),
+        ]
+        return "\n\n".join(texts) + "\n"
 
     def format_module(self, module: Module, *, emit_comments: bool = True, dialect: str | None = None) -> str:
         with select_scope(module, dialect):  # (selects of selects: verilog_emitter._legal_select)
@@ -128,10 +149,10 @@ class VerilogFormatter:
             lines.extend(self._leading_comments(module))
 
         # Module header ---
-        header = f"module {module.name}"
+        header = f"module {emit_name(module.name)}"
 
         # Parameter port list
-        param_ports = [p for p in module.parameters if not p.is_local]
+        param_ports = [p for p in module.parameters if not p.is_local or p.in_port_list]
         if param_ports:
             header += " #("
             param_strs = [self._parameter_port(p) for p in param_ports]
@@ -179,7 +200,7 @@ class VerilogFormatter:
 
         # Localparams
         for p in module.parameters:
-            if p.is_local:
+            if p.is_local and not p.in_port_list:
                 if self._comments:
                     body.extend(self._leading_comments(p, ind))
                 item = self._localparam(p, ind)
@@ -188,6 +209,12 @@ class VerilogFormatter:
                     if t:
                         item += f"  {t}"
                 body.append(item)
+
+        # Imports and typedefs (they used to be left out, and a typedef-typed
+        # variable printed as `logic`)
+        body.extend(_emit_import(imp, ind) for imp in module.imports)
+        inline_types = _inline_anonymous_types(module, ind)
+        body.extend(_emit_typedef(td, ind) for td in module.typedefs if td.name not in inline_types)
 
         # Nets
         for n in module.nets:
@@ -209,7 +236,7 @@ class VerilogFormatter:
             if self._comments:
                 body.extend(self._leading_comments(v, ind))
             body.extend(self._attributes(v, ind))
-            item = self._variable(v, ind)
+            item = _emit_variable(v, ind, type_text=inline_types.get(v.type_name or ""))
             if self._comments:
                 t = self._trailing_comment(v)
                 if t:
@@ -347,7 +374,7 @@ class VerilogFormatter:
 
         if isinstance(body, SeqBlock):
             name_sfx = f" : {body.name}" if body.name else ""
-            stmts = [self._stmt(s, inner) for s in body.statements]
+            stmts = self._block_lines(body, inner)
 
             if style == "knr":
                 parts = [f"{control_line} begin{name_sfx}"]
@@ -367,6 +394,14 @@ class VerilogFormatter:
 
         return f"{control_line}\n{self._stmt(body, inner)}"
 
+    def _block_lines(self, block: SeqBlock, inner: str) -> list[str]:
+        """A ``begin``/``end`` block's declarations and statements at *inner*
+        (the declarations used to be left out)."""
+        return [
+            *(_emit_variable(v, inner) for v in block.local_vars),
+            *(self._stmt(s, inner) for s in block.statements),
+        ]
+
     def _end_indent(self, ci: str) -> str:
         """Return the indentation used for ``end`` at control indent *ci*."""
         if self.style.begin_end_style == "allman":
@@ -382,9 +417,9 @@ class VerilogFormatter:
         if isinstance(stmt, ParBlock):
             return self._par_block(stmt, ci)
         if isinstance(stmt, BlockingAssign):
-            return f"{ci}{emit_expression(stmt.lhs)} = {emit_intra_timing(stmt)}{emit_expression(stmt.rhs)};"
+            return f"{ci}{emit_lhs(stmt.lhs)} = {emit_intra_timing(stmt)}{emit_expression(stmt.rhs)};"
         if isinstance(stmt, NonblockingAssign):
-            return f"{ci}{emit_expression(stmt.lhs)} <= {emit_intra_timing(stmt)}{emit_expression(stmt.rhs)};"
+            return f"{ci}{emit_lhs(stmt.lhs)} <= {emit_intra_timing(stmt)}{emit_expression(stmt.rhs)};"
         if isinstance(stmt, IfStatement):
             return self._if_stmt(stmt, ci)
         if isinstance(stmt, CaseStatement):
@@ -418,7 +453,9 @@ class VerilogFormatter:
             return f"{ci}{stmt.kind} {emit_expression(stmt.lhs)}{rhs};"
         if isinstance(stmt, EventTrigger):
             return f"{ci}-> {stmt.event};"
-        return f"{ci}/* unknown statement */;"
+        # (Anything else as the emitter writes it: `return`, `break`, ... used
+        # to be `/* unknown statement */`.)
+        return _emit_statement(stmt, self._ind, ci)
 
     # -- Blocks -------------------------------------------------------------
 
@@ -427,6 +464,7 @@ class VerilogFormatter:
         inner = ci + self._ind
         name_sfx = f" : {block.name}" if block.name else ""
         lines = [f"{ci}begin{name_sfx}"]
+        lines.extend(_emit_variable(v, inner) for v in block.local_vars)  # (they used to be left out)
         for s in block.statements:
             lines.append(self._stmt(s, inner))
         lines.append(f"{ci}end")
@@ -436,9 +474,10 @@ class VerilogFormatter:
         inner = ci + self._ind
         name_sfx = f" : {block.name}" if block.name else ""
         lines = [f"{ci}fork{name_sfx}"]
+        lines.extend(_emit_variable(v, inner) for v in block.local_vars)
         for s in block.statements:
             lines.append(self._stmt(s, inner))
-        lines.append(f"{ci}join")
+        lines.append(f"{ci}{block.join}")  # (`join_any`/`join_none` used to be `join`)
         return "\n".join(lines)
 
     # -- Control structures -------------------------------------------------
@@ -452,13 +491,18 @@ class VerilogFormatter:
         control = f"{ci}if ({emit_expression(stmt.condition)})"
 
         # ---- Then branch ----
-        then_is_block = isinstance(stmt.then_body, SeqBlock)
+        then_body = stmt.then_body
+        if stmt.else_body and _ends_with_open_if(then_body):
+            # (`if (a) if (b) x; else y;` with the else the outer if's: in a
+            # block, or the else would bind to the inner if, as the emitter does.)
+            then_body = SeqBlock(statements=[then_body])  # type: ignore[list-item]
+        then_is_block = isinstance(then_body, SeqBlock)
 
         if then_is_block:
-            assert isinstance(stmt.then_body, SeqBlock)
-            block = stmt.then_body
+            assert isinstance(then_body, SeqBlock)
+            block = then_body
             name_sfx = f" : {block.name}" if block.name else ""
-            stmts = [self._stmt(s, inner) for s in block.statements]
+            stmts = self._block_lines(block, inner)
 
             if style == "knr":
                 lines.append(f"{control} begin{name_sfx}")
@@ -472,8 +516,8 @@ class VerilogFormatter:
             # end appended below (may merge with else)
         else:
             lines.append(control)
-            if stmt.then_body:
-                lines.append(self._stmt(stmt.then_body, inner))
+            # (A null then-branch, `if (c) ; else ...`, used to print nothing.)
+            lines.append(self._stmt(then_body, inner) if then_body else f"{inner};")
 
         # ---- Else branch ----
         if stmt.else_body:
@@ -508,8 +552,7 @@ class VerilogFormatter:
         elif isinstance(else_body, SeqBlock):
             name_sfx = f" : {else_body.name}" if else_body.name else ""
             lines.append(f"{end_ci}end else begin{name_sfx}")
-            for s in else_body.statements:
-                lines.append(self._stmt(s, inner))
+            lines.extend(self._block_lines(else_body, inner))
             lines.append(f"{ci}end")
         else:
             lines.append(f"{end_ci}end else")
@@ -551,7 +594,7 @@ class VerilogFormatter:
             block = item.body
             name_sfx = f" : {block.name}" if block.name else ""
             style = self.style.begin_end_style
-            stmts = [self._stmt(s, inner) for s in block.statements]
+            stmts = self._block_lines(block, inner)
 
             if style == "knr":
                 parts = [f"{label} begin{name_sfx}"]
@@ -575,13 +618,13 @@ class VerilogFormatter:
     # -- Loops --------------------------------------------------------------
 
     def _for_loop(self, stmt: ForLoop, ci: str) -> str:
-        init = f"{emit_expression(stmt.init.lhs)} = {emit_expression(stmt.init.rhs)}"
+        init = f"{emit_lhs(stmt.init.lhs)} = {emit_expression(stmt.init.rhs)}"
         if stmt.declares_var:
             # `for (int i = ...)`: the loop's own variable. It used to be dropped,
             # so the loop used an outer `i` (or an undeclared one).
             init = f"{'int' if stmt.signed_var else 'int unsigned'} {init}"
         cond = emit_expression(stmt.condition)
-        update = f"{emit_expression(stmt.update.lhs)} = {emit_expression(stmt.update.rhs)}"
+        update = f"{emit_lhs(stmt.update.lhs)} = {emit_expression(stmt.update.rhs)}"
         return self._controlled_body(f"{ci}for ({init}; {cond}; {update})", stmt.body, ci)
 
     def _while_loop(self, stmt: WhileLoop, ci: str) -> str:
@@ -659,24 +702,11 @@ class VerilogFormatter:
 
     def _function_decl(self, fn: FunctionDecl, ci: str) -> str:
         inner = ci + self._ind
-        parts = [f"{ci}function"]
-        if fn.is_automatic:
-            parts.append("automatic")
-        if fn.return_kind:
-            parts.append(fn.return_kind)
-            if fn.return_kind in INTEGER_ATOM_WIDTHS and not fn.signed:
-                parts.append("unsigned")
-        elif fn.return_range:
-            parts.append(self._range(fn.return_range))
-        parts.append(fn.name)
-
-        lines: list[str] = []
-        if fn.ports:
-            port_strs = [self._port_str(p) for p in fn.ports]
-            lines.append(f"{' '.join(parts)} ({', '.join(port_strs)});")
-        else:
-            lines.append(" ".join(parts) + ";")
-
+        # (The emitter's header: a `void`/typedef return type used to be dropped.)
+        header = f"{ci}{function_header(fn)}"
+        port_strs = [self._port_str(p) for p in fn.ports]
+        lines = [f"{header} ({', '.join(port_strs)});"]
+        lines.extend(_emit_tf_locals(fn.locals, inner))  # (they used to be left out)
         if fn.body:
             lines.append(self._stmt(fn.body, inner))
         lines.append(f"{ci}endfunction")
@@ -695,6 +725,7 @@ class VerilogFormatter:
             lines.append(f"{' '.join(parts)} ({', '.join(port_strs)});")
         else:
             lines.append(" ".join(parts) + ";")
+        lines.extend(_emit_tf_locals(tk.locals, inner))
 
         if tk.body:
             lines.append(self._stmt(tk.body, inner))
@@ -715,10 +746,9 @@ class VerilogFormatter:
         return f"{ci}/* unknown generate construct */;"
 
     def _generate_for(self, gen: GenerateFor, ci: str) -> str:
-        init = f"{gen.genvar} = {emit_expression(gen.init_value)}"
-        cond = emit_expression(gen.condition)
-        update = f"{gen.genvar} = {emit_expression(gen.update)}" if gen.update is not None else gen.genvar
-        control = f"{ci}for ({init}; {cond}; {update})"
+        # (The emitter's header: `i++` used to come out as `i`, `i += 2` as
+        # `i = 2`, and `genvar` in the header was dropped.)
+        control = f"{ci}for ({generate_for_header(gen)})"
         lines = [control]
         lines.append(self._generate_block(gen.body, ci))
         return "\n".join(lines)
@@ -784,7 +814,7 @@ class VerilogFormatter:
             return self._initial_block(item, ci)
         if isinstance(item, (GenerateFor, GenerateIf, GenerateCase, GenvarDecl)):
             return self._generate_construct(item, ci)
-        return f"{ci}/* unknown generate item */;"
+        return _emit_generate_block_item(item, self._ind, ci)  # (functions, tasks, typedefs)
 
     # -- Specify block ------------------------------------------------------
 
@@ -837,13 +867,13 @@ class VerilogFormatter:
         return f"{ci}defparam {dp.path} = {self._expr(dp.value)};"
 
     def _instance(self, inst: Instance, ci: str) -> str:
-        parts = [f"{ci}{inst.module_name}"]
+        parts = [f"{ci}{emit_name(inst.module_name)}"]
 
         if inst.has_parameter_override:
             param_str = self._parameter_bindings(inst.parameter_bindings)
             parts.append(f" #({param_str})")
 
-        parts.append(f" {inst.instance_name}")
+        parts.append(f" {emit_name(inst.instance_name)}")
         if inst.instance_array:
             parts.append(f" {self._range(inst.instance_array)}")
 
@@ -860,7 +890,7 @@ class VerilogFormatter:
     def _instance_wrapped(self, inst: Instance, ci: str) -> str:
         """Emit an instance with port connections on separate lines."""
         inner = ci + self._ind
-        parts = [f"{ci}{inst.module_name}"]
+        parts = [f"{ci}{emit_name(inst.module_name)}"]
 
         if inst.has_parameter_override:
             pb_strs = self._parameter_binding_list(inst.parameter_bindings)
@@ -875,7 +905,7 @@ class VerilogFormatter:
             else:
                 parts.append(" #()")
 
-        parts.append(f" {inst.instance_name}")
+        parts.append(f" {emit_name(inst.instance_name)}")
         if inst.instance_array:
             parts.append(f" {self._range(inst.instance_array)}")
 
@@ -890,105 +920,32 @@ class VerilogFormatter:
 
     # -- Simple declaration helpers (thin wrappers) -------------------------
 
+    # (The declarations as the emitter writes them: the formatter's own
+    # copies printed a typedef- or string-typed variable as `logic`, an `int
+    # unsigned` as `int`, and dropped a parameter's unpacked dimensions.)
+
     @staticmethod
     def _port_str(port: Port) -> str:
-        parts = [port.direction.value]
-        if port.net_type:
-            parts.append(port.net_type)
-        if port.data_type:
-            parts.append(port.data_type)
-        if port.data_type in INTEGER_ATOM_WIDTHS:
-            # `byte`/`int`/...: fixed width, signed unless `unsigned`.
-            if not port.signed:
-                parts.append("unsigned")
-        elif port.data_type == "time":
-            if port.signed:
-                parts.append("signed")  # (`time`: 64 bits, unsigned by default; no range)
-        else:
-            if port.signed:
-                parts.append("signed")
-            if port.width:
-                parts.append("".join(VerilogFormatter._range(d) for d in [*split_dimensions(port)[0], port.width]))
-        parts.append(port.name)
-        for dim in split_dimensions(port)[1]:
-            parts.append(VerilogFormatter._range(dim))
-        if port.default_value:
-            parts.append("=")
-            parts.append(emit_expression(port.default_value))
-        return " ".join(parts)
+        return _emit_port(port)
 
     @staticmethod
     def _range(r: Range) -> str:
         return f"[{emit_expression(r.msb)}:{emit_expression(r.lsb)}]"
 
     def _localparam(self, param: Parameter, ci: str) -> str:
-        parts = [f"{ci}localparam"]
-        if param.param_type:
-            parts.append(param.param_type)
-        if param.signed:
-            parts.append("signed")
-        if param.width:
-            parts.append(self._range(param.width))
-        parts.append(param.name)
-        if param.default_value:
-            parts.append("=")
-            parts.append(emit_expression(param.default_value))
-        return " ".join(parts) + ";"
+        return _emit_localparam(param, ci)
 
     def _parameter_port(self, param: Parameter) -> str:
-        parts = ["parameter"]
-        if param.param_type:
-            parts.append(param.param_type)
-        if param.signed:
-            parts.append("signed")
-        if param.width:
-            parts.append(self._range(param.width))
-        parts.append(param.name)
-        if param.default_value:
-            parts.append("=")
-            parts.append(emit_expression(param.default_value))
-        return " ".join(parts)
+        return _emit_parameter_port(param)
 
     def _net(self, net: Net, ci: str) -> str:
-        parts = [f"{ci}{net.kind.value}"]
-        if net.signed:
-            parts.append("signed")
-        if net.width:
-            parts.append("".join(self._range(d) for d in [*split_dimensions(net)[0], net.width]))
-        parts.append(net.name)
-        for dim in split_dimensions(net)[1]:
-            parts.append(self._range(dim))
-        if net.initial_value and not net.dimensions:
-            # Array/memory nets can't take an inline initializer in Verilog
-            # -- only scalar/vector nets can. Any runtime default for an
-            # array is established elsewhere (e.g. synchronous reset
-            # logic); silently drop it here rather than emit illegal
-            # `wire ... [0:N-1] = 0;`.
-            parts.append("=")
-            parts.append(emit_expression(net.initial_value))
-        return " ".join(parts) + ";"
+        return _emit_net(net, ci)
 
     def _variable(self, var: Variable, ci: str) -> str:
-        parts = [f"{ci}{var.kind.value}"]
-        if var.signed:
-            parts.append("signed")
-        if var.width:
-            parts.append("".join(self._range(d) for d in [*split_dimensions(var)[0], var.width]))
-        parts.append(var.name)
-        for dim in split_dimensions(var)[1]:
-            parts.append(self._range(dim))
-        if var.initial_value and not var.dimensions:
-            # Array/memory regs can't take an inline initializer in
-            # Verilog -- only scalar/vector regs can. Any runtime default
-            # for an array is established elsewhere (e.g. synchronous
-            # reset logic); silently drop it here rather than emit
-            # illegal `reg ... [0:N-1] = 0;`.
-            parts.append("=")
-            parts.append(emit_expression(var.initial_value))
-        return " ".join(parts) + ";"
+        return _emit_variable(var, ci)
 
     def _continuous_assign(self, ca: ContinuousAssign, ci: str) -> str:
-        return f"{ci}assign {emit_expression(ca.lhs)} = {emit_expression(ca.rhs)};"
+        return f"{ci}assign {emit_lhs(ca.lhs)} = {emit_expression(ca.rhs)};"
 
     # -- Sensitivity / expression helpers -----------------------------------
 
@@ -1048,7 +1005,7 @@ class VerilogFormatter:
         for b in bindings:
             if b.name is not None:
                 val = emit_expression(b.value) if b.value is not None else ""
-                strs.append(f".{b.name}({val})")
+                strs.append(f".{emit_name(b.name)}({val})")
             else:
                 strs.append(emit_expression(b.value) if b.value is not None else "")
         return ", ".join(strs)
@@ -1059,7 +1016,7 @@ class VerilogFormatter:
         for b in bindings:
             if b.name is not None:
                 val = emit_expression(b.value) if b.value is not None else ""
-                strs.append(f".{b.name}({val})")
+                strs.append(f".{emit_name(b.name)}({val})")
             else:
                 strs.append(emit_expression(b.value) if b.value is not None else "")
         return strs

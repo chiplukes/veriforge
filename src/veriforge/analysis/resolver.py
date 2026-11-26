@@ -46,6 +46,7 @@ from ..model.statements import (
     WhileLoop,
     DoWhileLoop,
     ForeachLoop,
+    ReturnStatement,
 )
 from ..model.variables import Variable
 
@@ -389,6 +390,10 @@ def _analyze_statement(  # noqa: PLR0912
 
     elif isinstance(stmt, ForeverLoop):
         _analyze_statement(stmt.body, block, symbols)
+
+    elif isinstance(stmt, ReturnStatement):
+        if stmt.value is not None:
+            _add_loads_from_expression(stmt.value, block, symbols)
 
     elif isinstance(stmt, RepeatLoop):
         _add_loads_from_expression(stmt.count, block, symbols)

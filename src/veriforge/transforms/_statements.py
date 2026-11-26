@@ -37,6 +37,9 @@ from ..model.statements import (
     WhileLoop,
     DoWhileLoop,
     ForeachLoop,
+    ReturnStatement,
+    BreakStatement,
+    ContinueStatement,
 )
 from ..model.variables import Variable
 from ._tree_utils import _collect_real_number_text, _collect_text, _loc_from_tree
@@ -376,6 +379,15 @@ def _extract_statement_from_tree(  # noqa: PLR0911, PLR0912
         return _extract_procedural_timing_control_statement(tree, source_file, callbacks)
     if tree.data == "procedural_continuous_assignments":
         return _extract_procedural_continuous_assignment(tree, source_file, callbacks)
+    if tree.data == "return_statement":
+        # (Anywhere but a function's top level, it used to be dropped: `if (c)
+        # return 1;` lost the return, and the next statement became the if's body.)
+        value = next((callbacks.build_expression(c, source_file) for c in tree.children if isinstance(c, Tree)), None)
+        return ReturnStatement(value, loc=_loc_from_tree(tree, source_file))
+    if tree.data == "break_statement":
+        return BreakStatement(loc=_loc_from_tree(tree, source_file))
+    if tree.data == "continue_statement":
+        return ContinueStatement(loc=_loc_from_tree(tree, source_file))
 
     return None
 

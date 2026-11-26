@@ -85,7 +85,7 @@ def test_return_is_not_a_declaration():
     )
     (func,) = module.functions
     assert func.locals == []
-    assert func.body is not None and type(func.body).__name__ == "BlockingAssign"
+    assert func.body is not None and type(func.body).__name__ == "ReturnStatement"  # (was `f = x;`, sim/jumps.py)
 
 
 _TYPEDEF_RETURNS = """\

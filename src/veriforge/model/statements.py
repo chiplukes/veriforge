@@ -579,6 +579,63 @@ class DisableStatement(Statement):
         return d
 
 
+class ReturnStatement(Statement):
+    """return [value]; -- leaves the enclosing function or task (IEEE
+    1800-2017 13.4.1). *value* is the function's result (None: a void
+    function or a task)."""
+
+    __slots__ = ("value",)
+
+    def __init__(self, value: Expression | None = None, *, loc: SourceLocation | None = None):
+        super().__init__(loc=loc)
+        self.value = value
+
+    def __repr__(self) -> str:
+        return f"ReturnStatement({self.value!r})"
+
+    def _child_nodes(self) -> list[VerilogNode]:
+        return [self.value] if self.value is not None else []
+
+    def to_dict(self) -> dict:
+        d = super().to_dict()
+        d["type"] = "ReturnStatement"
+        if self.value is not None:
+            d["value"] = self.value.to_dict()
+        return d
+
+
+class BreakStatement(Statement):
+    """break; -- leaves the innermost loop (IEEE 1800-2017 12.8)."""
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "BreakStatement()"
+
+    def to_dict(self) -> dict:
+        d = super().to_dict()
+        d["type"] = "BreakStatement"
+        return d
+
+
+class ContinueStatement(Statement):
+    """continue; -- starts the innermost loop's next iteration (IEEE
+    1800-2017 12.8; a ``for`` loop's step still runs)."""
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "ContinueStatement()"
+
+    def to_dict(self) -> dict:
+        d = super().to_dict()
+        d["type"] = "ContinueStatement"
+        return d
+
+
+JUMP_STATEMENTS = (ReturnStatement, BreakStatement, ContinueStatement)
+
+
 class ProceduralContinuousAssign(Statement):
     """assign/force lhs = rhs; deassign/release lhs; (IEEE 1364 9.3)
 

@@ -26,7 +26,7 @@ from veriforge.model.generate import (
     GenvarDecl,
 )
 from veriforge.model.ports import PortDirection
-from veriforge.model.statements import BlockingAssign, IfStatement, SeqBlock
+from veriforge.model.statements import BlockingAssign, IfStatement, ReturnStatement, SeqBlock
 from veriforge.transforms.tree_to_model import tree_to_design
 
 
@@ -219,8 +219,10 @@ endmodule"""
         assert isinstance(fn.body.statements[0], BlockingAssign)
         assert fn.body.statements[0].lhs.name == "tmp"
         assert isinstance(fn.body.statements[1], IfStatement)
-        assert isinstance(fn.body.statements[2], BlockingAssign)
-        assert fn.body.statements[2].lhs.name == "pick"
+        # (`return e;` is a ReturnStatement; it used to be `pick = e;`, which
+        # doesn't leave the function. sim/jumps.py lowers it.)
+        assert isinstance(fn.body.statements[2], ReturnStatement)
+        assert fn.body.statements[2].value.name == "tmp"
 
 
 # ---- Task declaration extraction ----

@@ -75,7 +75,7 @@ on an enum-typed variable or port are lowered to plain expressions
   executor (as every string function).
 - A port of a 2-state enum type is not made 2-state (a variable is).
 
-### Struct members with several packed dimensions; the formatter and typedefs
+### Struct members with several packed dimensions; anonymous types, signed members, hierarchical force
 
 **Status**: Open (2026-11-25).
 
@@ -83,14 +83,10 @@ on an enum-typed variable or port are lowered to plain expressions
   (`logic [1:0][3:0] n;`) keeps only its last range (`_parse_enum_base_type`):
   it is 4 bits wide, so the layout and `s.n[1]` are wrong on every engine.
   Struct fields have no packed sub-dimensions in the model.
-- `format_design` (verilog_formatter) prints no typedefs, and a
-  typedef-typed variable as `logic` (`e_t c;` becomes `logic c;`): the
-  formatted text loses the types. `emit_design` keeps them.
 - An anonymous `enum`/`struct`/`union` variable is supported only as a
   module item (not a block, function or package local), and `.*` only in a
   module instance (`TypedefDecl.anonymous`, `expand_wildcard_connections`).
-- `break`/`continue` don't parse; `final` blocks and `i++`/`(a = b)` inside
-  expressions don't either.
+- `final` blocks and `i++`/`(a = b)` inside expressions don't parse.
 - A signed struct member (`int n;`, `byte b;`, `logic signed [3:0] s;`)
   reads unsigned on every engine (`v.n = -3` prints 4294967293; Icarus
   -3): the layouts (`StructLayout.fields`) hold offset and width only, and
@@ -99,6 +95,28 @@ on an enum-typed variable or port are lowered to plain expressions
   clocked `q <= d` in the child) doesn't stop the clocked write on any
   engine, and compiled differs from reference with random inputs (sv-tests
   10.6.2, which parses since `.*` does).
+
+### Functions and tasks: remaining limits
+
+**Status**: Open (2026-11-25). `return`/`break`/`continue` (`sim/jumps.py`),
+tasks that wait (`sim/timed_tasks.py`), void functions as statements, and
+functions in generate blocks or imported from packages work on every engine
+(`test_jumps_and_subprograms.py`). What remains:
+
+- A recursive function (`fact(n - 1)`) raises `RecursionError` on vm and
+  vm-fast (reference and compiled are right).
+- A package-qualified call, `pk::f(x)`, doesn't parse (`import pk::*;`
+  then `f(x)` works).
+- An `output logic` task port the task doesn't write reads 0 after the call
+  on every engine (Icarus: x, or a static task's previous value): each
+  engine starts an output port at 0.
+- A task that waits is inlined into each caller with module storage
+  (`__task_<t>__<name>`): two processes inside one such task at the same
+  time share its ports and locals, also for an `automatic` task. One that
+  calls itself is rejected.
+- `return`/`break`/`continue` inside a `fork` is rejected.
+- An untyped parameter with a negative value (`localparam W = -A + 1;`)
+  prints unsigned with `%0d` (4294967294; Icarus -2).
 
 ### System tasks and functions: what is still missing
 

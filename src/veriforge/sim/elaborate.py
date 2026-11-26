@@ -28,7 +28,7 @@ from ..model.assignments import ContinuousAssign
 from ..model.base import VerilogNode
 from ..model.behavioral import AlwaysBlock, InitialBlock
 from ..model.design import Design, Module
-from ..model.functions import FunctionDecl
+from ..model.functions import FunctionDecl, TaskDecl
 from ..model.expressions import (
     AssignmentPattern,
     BitSelect,
@@ -53,7 +53,19 @@ from ..model.instances import DefParam, Instance, expand_wildcard_connections
 from ..model.nets import Net, NetKind
 from ..model.parameters import Parameter
 from ..model.ports import Port, PortDirection
-from ..model.statements import BlockingAssign, ForLoop, IfStatement, ParBlock, SeqBlock, TaskEnable
+from ..model.statements import (
+    BlockingAssign,
+    BreakStatement,
+    ContinueStatement,
+    ForLoop,
+    IfStatement,
+    ParBlock,
+    RepeatLoop,
+    ReturnStatement,
+    SeqBlock,
+    TaskEnable,
+    WhileLoop,
+)
 from ..model.sv_types import TypedefDecl
 from ..model.variables import INTEGER_ATOM_WIDTHS, SIGNED_KINDS, Variable, VariableKind
 from ..semantics import const_div, const_mod, const_pow, const_shl
@@ -1541,6 +1553,10 @@ def _validate_hierarchical_calls(module: Module) -> None:
                 continue
         if name not in declared and ("." in name or "[" in name):
             raise ValueError(f"Unresolved hierarchical {kind} {name!r} in module {module.name!r}")
+        if name not in declared and name not in (functions if isinstance(node, TaskEnable) else tasks):
+            # (Every engine used to skip such a task call, and read such a
+            # function call as x -- silently.)
+            raise ValueError(f"Call of undeclared {kind} {name!r} in module {module.name!r}")
 
 
 def _merge_typedefs(flat: Module, sub: Module) -> None:
@@ -1997,6 +2013,10 @@ def _eval_const_expr(expr: Expression, env: dict[str, int | str]) -> int | str:
                 return (target_val >> lsb_val) & ((1 << width_val) - 1)
         raise ValueError("Cannot evaluate PartSelect as constant expression")
     if isinstance(expr, FunctionCall) and (expr.is_system or expr.name.startswith("$")):
+        if expr.name == "$__2state" and len(expr.arguments) == 1:
+            # (`$__2state`: an assignment to an `int` local, `lower_two_state`;
+            # a constant function with one read as x.)
+            return _eval_const_expr(expr.arguments[0], env)
         if expr.name == "$clog2" and len(expr.arguments) == 1:
             val = _eval_const_expr(expr.arguments[0], env)
             if isinstance(val, int) and val > 0:
@@ -2054,12 +2074,27 @@ def _user_func_return_width(func_name: str, env: dict[str, int | str]) -> int | 
     return None
 
 
-def _exec_const_stmt(stmt: object, env: dict[str, int | str], func_name: str) -> None:
+class _ConstJump(Exception):  # noqa: N818
+    """A ``return``/``break``/``continue`` in a constant function body."""
+
+    def __init__(self, stmt: object) -> None:
+        super().__init__(type(stmt).__name__)
+        self.stmt = stmt
+
+
+def _exec_const_stmt(stmt: object, env: dict[str, int | str], func_name: str) -> None:  # noqa: PLR0912
     """Execute a statement in a constant expression context (function body evaluation).
 
     Supports: ``SeqBlock``, ``BlockingAssign`` (simple or part-select LHS),
-    ``IfStatement``, and ``ForLoop``.  Updates *env* in-place.
+    ``IfStatement``, ``ForLoop`` and ``return``/``break``/``continue``
+    (raised as `_ConstJump`).  Updates *env* in-place.
     """
+    if isinstance(stmt, ReturnStatement):
+        if stmt.value is not None:
+            env[func_name] = _eval_const_expr(stmt.value, env)
+        raise _ConstJump(stmt)
+    if isinstance(stmt, (BreakStatement, ContinueStatement)):
+        raise _ConstJump(stmt)
     if isinstance(stmt, SeqBlock):
         for s in stmt.statements:
             _exec_const_stmt(s, env, func_name)
@@ -2090,14 +2125,26 @@ def _exec_const_stmt(stmt: object, env: dict[str, int | str], func_name: str) ->
                 _exec_const_stmt(stmt.else_body, env, func_name)
         return
 
-    if isinstance(stmt, ForLoop):
-        _exec_const_stmt(stmt.init, env, func_name)
-        for _ in range(100_000):  # safety limit against infinite loops
-            if not _eval_const_expr(stmt.condition, env):
+    if isinstance(stmt, (ForLoop, WhileLoop, RepeatLoop)):
+        if isinstance(stmt, ForLoop):
+            _exec_const_stmt(stmt.init, env, func_name)
+        count = _eval_const_expr(stmt.count, env) if isinstance(stmt, RepeatLoop) else None
+        for i in range(100_000):  # safety limit against infinite loops
+            if isinstance(stmt, RepeatLoop):
+                if not isinstance(count, int) or i >= count:
+                    break
+            elif not _eval_const_expr(stmt.condition, env):
                 break
             if stmt.body is not None:
-                _exec_const_stmt(stmt.body, env, func_name)
-            _exec_const_stmt(stmt.update, env, func_name)
+                try:
+                    _exec_const_stmt(stmt.body, env, func_name)
+                except _ConstJump as jump:
+                    if isinstance(jump.stmt, BreakStatement):
+                        break
+                    if not isinstance(jump.stmt, ContinueStatement):
+                        raise
+            if isinstance(stmt, ForLoop):
+                _exec_const_stmt(stmt.update, env, func_name)
         return
 
     raise ValueError(f"Cannot evaluate {type(stmt).__name__} in constant function body '{func_name}'")
@@ -2114,7 +2161,11 @@ def _eval_user_function_body(
     ``if`` conditionals, and part-select LHS writes to the function return variable.
     The caller must have pre-initialised ``local_env[func_name] = 0``.
     """
-    _exec_const_stmt(stmt, local_env, func_name)
+    try:
+        _exec_const_stmt(stmt, local_env, func_name)
+    except _ConstJump as jump:
+        if not isinstance(jump.stmt, ReturnStatement):
+            raise ValueError(f"break/continue outside a loop in function '{func_name}'") from None
     result = local_env.get(func_name)
     if result is None:
         raise ValueError(f"Cannot evaluate function '{func_name}': no return assignment found in body")
@@ -2693,11 +2744,19 @@ def resolve_sv_imports(module: Module, design: Design | None) -> None:  # noqa: 
     pkg_map = {p.name: p for p in packages}
     existing_params = {p.name for p in module.parameters}
     existing_typedefs = {td.name for td in getattr(module, "typedefs", [])}
+    existing_subprograms = {sub.name for sub in [*module.functions, *module.tasks]}
 
     for imp in imports:
         pkg = pkg_map.get(imp.package_name)
         if pkg is None:
             continue
+        # Its functions and tasks, as copies (the module's passes rewrite
+        # them in place). They used to stay in the package: a call of one
+        # read x, silently.
+        for sub in [*getattr(pkg, "functions", []), *getattr(pkg, "tasks", [])]:
+            if (imp.is_wildcard or sub.name == imp.item_name) and sub.name not in existing_subprograms:
+                (module.functions if isinstance(sub, FunctionDecl) else module.tasks).append(copy.deepcopy(sub))
+                existing_subprograms.add(sub.name)
         if imp.is_wildcard:
             for p in pkg.parameters:
                 if p.name not in existing_params:
@@ -3195,6 +3254,7 @@ def _promote_block_items(  # noqa: PLR0912, PLR0913
                 local_signals.add(item.name)
             elif isinstance(item, Instance):
                 local_instances.add(item.instance_name)
+        _scope_block_subprograms(items, scope)
 
     for item in items:
         if not isinstance(item, (GenerateFor, GenerateIf, GenerateCase, GenvarDecl)):
@@ -3217,6 +3277,14 @@ def _promote_block_items(  # noqa: PLR0912, PLR0913
         elif isinstance(item, TypedefDecl):
             if not any(td.name == item.name for td in getattr(module, "typedefs", [])):
                 module.typedefs.append(item)
+        elif isinstance(item, (FunctionDecl, TaskDecl)):
+            # (They used to be dropped, so a call of one read x -- silently.)
+            if ancestor_locals and item.body is not None:
+                _rename_identifiers(item.body, ancestor_locals)
+            if scope and local_signals and item.body is not None:
+                shadow = {p.name for p in item.ports} | {v.name for v in item.locals}
+                _prefix_identifiers(item.body, scope, local_signals - shadow)
+            (module.functions if isinstance(item, FunctionDecl) else module.tasks).append(item)
         elif isinstance(item, ContinuousAssign):
             if ancestor_locals:
                 _rename_identifiers(item, ancestor_locals)
@@ -3263,6 +3331,31 @@ def _promote_block_items(  # noqa: PLR0912, PLR0913
                 parent_scope=scope,
                 ancestor_locals=nested_ancestors if nested_ancestors else None,
             )
+
+
+def _scope_block_subprograms(items: list, scope: str) -> None:
+    """Name the functions and tasks a generate block declares ``<scope>.<name>``
+    (as a call from outside the block names them), renaming the calls of
+    them in the block's items and a function's result variable."""
+    names = {item.name for item in items if isinstance(item, (FunctionDecl, TaskDecl))}
+    if not names:
+        return
+    for item in items:
+        for node in item.walk():
+            if isinstance(node, FunctionCall) and not node.is_system and node.name in names:
+                node.name = f"{scope}.{node.name}"
+            elif isinstance(node, TaskEnable) and node.task_name in names:
+                node.task_name = f"{scope}.{node.task_name}"
+            elif (
+                isinstance(item, FunctionDecl)
+                and isinstance(node, Identifier)
+                and not node.hierarchy
+                and node.name == item.name
+            ):
+                node.name = f"{scope}.{node.name}"
+    for item in items:
+        if isinstance(item, (FunctionDecl, TaskDecl)):
+            item.name = f"{scope}.{item.name}"
 
 
 def _genvar_literal(value: int) -> Literal:

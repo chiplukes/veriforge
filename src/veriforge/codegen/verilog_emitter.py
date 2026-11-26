@@ -86,6 +86,9 @@ from ..model.statements import (
     WhileLoop,
     DoWhileLoop,
     ForeachLoop,
+    ReturnStatement,
+    BreakStatement,
+    ContinueStatement,
 )
 from ..model.variables import INTEGER_ATOM_WIDTHS, SIGNED_KINDS, Variable, VariableKind
 
@@ -274,7 +277,7 @@ def _emit_module(module: Module, *, indent: str, emit_comments: bool) -> str:  #
         lines.extend(_emit_leading_comments(module))
 
     # Module header
-    header = f"module {module.name}"
+    header = f"module {emit_name(module.name)}"
 
     # Parameter port list
     param_ports = [p for p in module.parameters if not p.is_local or p.in_port_list]
@@ -645,7 +648,7 @@ def _emit_parameter_body(param: Parameter, indent: str) -> str:
         parts.append("signed")
     if param.width:
         parts.append(_emit_range(param.width))
-    parts.append(param.name + _emit_unpacked_dims(param.dimensions))
+    parts.append(emit_name(param.name) + _emit_unpacked_dims(param.dimensions))
     if param.default_value:
         parts.append("=")
         parts.append(emit_expression(param.default_value))
@@ -661,7 +664,7 @@ def _emit_parameter_port(param: Parameter) -> str:
         parts.append("signed")
     if param.width:
         parts.append(_emit_range(param.width))
-    parts.append(param.name + _emit_unpacked_dims(param.dimensions))
+    parts.append(emit_name(param.name) + _emit_unpacked_dims(param.dimensions))
     if param.default_value:
         parts.append("=")
         parts.append(emit_expression(param.default_value))
@@ -677,7 +680,7 @@ def _emit_localparam(param: Parameter, indent: str) -> str:
         parts.append("signed")
     if param.width:
         parts.append(_emit_range(param.width))
-    parts.append(param.name + _emit_unpacked_dims(param.dimensions))
+    parts.append(emit_name(param.name) + _emit_unpacked_dims(param.dimensions))
     if param.default_value:
         parts.append("=")
         parts.append(emit_expression(param.default_value))
@@ -766,7 +769,7 @@ def _emit_port(port: Port) -> str:
             parts.append("signed")
         if port.width:
             parts.append("".join(_emit_range(d) for d in [*split_dimensions(port)[0], port.width]))
-    parts.append(port.name)
+    parts.append(emit_name(port.name))
     for dim in split_dimensions(port)[1]:  # (port dimensions used to be dropped)
         parts.append(_emit_range(dim))
     if port.default_value:
@@ -809,7 +812,7 @@ def _emit_net(net: Net, indent: str, assign_rhs: Expression | None = None) -> st
     packed, unpacked = split_dimensions(net)
     if net.width:
         parts.append("".join(_emit_range(d) for d in [*packed, net.width]))
-    parts.append(net.name)
+    parts.append(emit_name(net.name))
     for dim in unpacked:
         parts.append(_emit_range(dim))
     if assign_rhs is not None:
@@ -861,7 +864,7 @@ def _emit_variable(var: Variable, indent: str, *, type_text: str | None = None) 
             parts.append("unsigned")
         if var.width:
             parts.append("".join(_emit_range(d) for d in [*split_dimensions(var)[0], var.width]))
-    parts.append(var.name)
+    parts.append(emit_name(var.name))
     for dim in split_dimensions(var)[1]:
         parts.append(_emit_range(dim))
     if var.initial_value and not var.dimensions:
@@ -913,7 +916,7 @@ def _emit_instance(inst: Instance, indent: str) -> str:
         counter #(.WIDTH(8)) u1 (.clk(clk));
         counter #(8) u1 (clk, rst);
     """
-    parts = [f"{indent}{inst.module_name}"]
+    parts = [f"{indent}{emit_name(inst.module_name)}"]
 
     positional = _style().positional_connections and _positional_order(inst) is not None
     child = inst.resolved_module
@@ -941,7 +944,7 @@ def _emit_instance(inst: Instance, indent: str) -> str:
         parts.append(")")
 
     # Instance name and optional array range
-    parts.append(f" {inst.instance_name}")
+    parts.append(f" {emit_name(inst.instance_name)}")
     if inst.instance_array:
         parts.append(f" {_emit_range(inst.instance_array)}")
 
@@ -975,7 +978,7 @@ def _emit_parameter_bindings(bindings: list[ParameterBinding]) -> str:
     for b in bindings:
         if b.name is not None:
             val = emit_expression(b.value) if b.value is not None else ""
-            strs.append(f".{b.name}({val})")
+            strs.append(f".{emit_name(b.name)}({val})")
         else:
             strs.append(emit_expression(b.value) if b.value is not None else "")
     return ", ".join(strs)
@@ -991,7 +994,7 @@ def port_connection_texts(connections: list[PortConnection]) -> list[str]:
                 strs.append(".*")
         elif c.is_named:
             expr = emit_expression(c.expression) if c.expression is not None else ""
-            strs.append(f".{c.port_name}({expr})")
+            strs.append(f".{emit_name(c.port_name or '')}({expr})")
         else:
             strs.append(emit_expression(c.expression) if c.expression is not None else "")
     return strs
@@ -1257,6 +1260,12 @@ def _low_bits_of_vector(expr: Expression, n: int) -> Expression | None:
     return RangeSelect(expr, lit(right - n + 1), lit(right))
 
 
+def emit_name(name: str) -> str:
+    """*name* as written in source: an escaped identifier (``\\a+b``) with the
+    white space that ends it (``reg \\-clock;`` read ``-clock;`` as the name)."""
+    return f"{name} " if name.startswith("\\") else name
+
+
 def emit_expression(expr: Expression) -> str:  # noqa: PLR0911, PLR0912
     """Emit an Expression as Verilog text."""
     if isinstance(expr, Literal):
@@ -1266,8 +1275,8 @@ def emit_expression(expr: Expression) -> str:  # noqa: PLR0911, PLR0912
             # (`pkg::name` was written back as `pkg.name`: the formatter and
             # the reducer produced text that doesn't parse -- ibex_pkg.)
             sep = "::" if getattr(expr, "package_scoped", False) else "."
-            return sep.join(expr.hierarchy) + sep + expr.name
-        return expr.name
+            return sep.join(emit_name(part) for part in expr.hierarchy) + sep + emit_name(expr.name)
+        return emit_name(expr.name)
     if isinstance(expr, UnaryOp):
         operand_str = emit_expression(expr.operand)
         # BinaryOp/TernaryOp operands need parens: ~(a & b) not ~a & b.
@@ -1538,8 +1547,17 @@ def _emit_statement(  # noqa: PLR0911, PLR0912
         return f"{prefix}{stmt.kind} {emit_expression(stmt.lhs)}{rhs};"
     elif isinstance(stmt, EventTrigger):
         return f"{prefix}-> {stmt.event};"
+    elif isinstance(stmt, (ReturnStatement, BreakStatement, ContinueStatement)):
+        return f"{prefix}{jump_text(stmt)}"
 
     return f"{prefix}/* unknown statement */;"
+
+
+def jump_text(stmt: ReturnStatement | BreakStatement | ContinueStatement) -> str:
+    """``return e;`` / ``return;`` / ``break;`` / ``continue;``."""
+    if isinstance(stmt, ReturnStatement):
+        return "return;" if stmt.value is None else f"return {emit_expression(stmt.value)};"
+    return "break;" if isinstance(stmt, BreakStatement) else "continue;"
 
 
 def _emit_seq_block(stmt: SeqBlock, indent: str, current_indent: str, prefix: str) -> str:
@@ -1601,6 +1619,8 @@ def _emit_if_statement(stmt: IfStatement, indent: str, current_indent: str, pref
     inner_indent = current_indent + indent
 
     lines.append(f"{prefix}if ({emit_expression(stmt.condition)})")
+    if stmt.then_body is None:
+        lines.append(f"{inner_indent};")  # (`if (c) ; else ...`: the `;` used to be dropped)
     if stmt.then_body:
         if isinstance(stmt.then_body, SeqBlock):
             lines.append(_emit_statement(stmt.then_body, indent, current_indent))
@@ -1798,7 +1818,9 @@ def delay_text(delay: Expression) -> str:
     """A delay value after ``#``: parenthesized unless a number or a name
     (``#(i + 1)`` was emitted as ``#i + 1``)."""
     text = emit_expression(delay)
-    return text if isinstance(delay, (Literal, Identifier)) else f"({text})"
+    # (A sized or based number is no delay value either: `#32'hf0000000`.)
+    plain = isinstance(delay, Identifier) or (isinstance(delay, Literal) and "'" not in text)
+    return text if plain else f"({text})"
 
 
 def emit_intra_timing(stmt: Statement) -> str:
@@ -1866,20 +1888,7 @@ def _emit_function_decl(fn: FunctionDecl, indent: str, current_indent: str) -> s
         endfunction
     """
     inner_indent = current_indent + indent
-    parts = [f"{current_indent}function"]
-    if fn.is_automatic:
-        parts.append("automatic")
-    if fn.return_type:
-        parts.append(fn.return_type)  # (its resolved width is not emitted as well)
-    elif fn.return_kind:
-        parts.append(fn.return_kind)
-        if fn.return_kind in INTEGER_ATOM_WIDTHS and not fn.signed:
-            parts.append("unsigned")
-    elif fn.signed:
-        parts.append("signed")  # used to be dropped: a signed function round-tripped unsigned
-    if not fn.return_kind and not fn.return_type and fn.return_range:
-        parts.append(_emit_range(fn.return_range))
-    parts.append(fn.name)
+    parts = [f"{current_indent}{function_header(fn)}"]
     lines: list[str] = []
 
     if fn.ports and _style().old_style_ports:
@@ -1902,6 +1911,26 @@ def _emit_function_decl(fn: FunctionDecl, indent: str, current_indent: str) -> s
         lines.append(_emit_statement(fn.body, indent, inner_indent))
     lines.append(f"{current_indent}endfunction")
     return "\n".join(lines)
+
+
+def function_header(fn: FunctionDecl) -> str:
+    """``function automatic logic [7:0] f``: a function declaration up to its
+    port list."""
+    parts = ["function"]
+    if fn.is_automatic:
+        parts.append("automatic")
+    if fn.return_type:
+        parts.append(fn.return_type)  # (its resolved width is not emitted as well)
+    elif fn.return_kind:
+        parts.append(fn.return_kind)
+        if fn.return_kind in INTEGER_ATOM_WIDTHS and not fn.signed:
+            parts.append("unsigned")
+    elif fn.signed:
+        parts.append("signed")  # used to be dropped: a signed function round-tripped unsigned
+    if not fn.return_kind and not fn.return_type and fn.return_range:
+        parts.append(_emit_range(fn.return_range))
+    parts.append(fn.name)
+    return " ".join(parts)
 
 
 def _emit_task_decl(tk: TaskDecl, indent: str, current_indent: str) -> str:
@@ -2016,6 +2045,14 @@ def _emit_generate_for(gen: GenerateFor, indent: str, current_indent: str, *, lo
         for (i = 0; i < N; i = i + 1) begin : gen_block
         for (genvar i = 0; i < N; i++) begin : gen_block
     """
+    lines = [f"{current_indent}for ({generate_for_header(gen, local=local)})"]
+    lines.append(_emit_generate_block(gen.body, indent, current_indent))
+    return "\n".join(lines)
+
+
+def generate_for_header(gen: GenerateFor, *, local: bool | None = None) -> str:
+    """``genvar i = 0; i < N; i++``: a generate-for loop's header (*local*:
+    declare the genvar there; default `gen.genvar_local`)."""
     genvar_prefix = "genvar " if (gen.genvar_local if local is None else local) else ""
     init = f"{genvar_prefix}{gen.genvar} = {emit_expression(gen.init_value)}"
     cond = emit_expression(gen.condition)
@@ -2032,10 +2069,7 @@ def _emit_generate_for(gen: GenerateFor, indent: str, current_indent: str, *, lo
         update = f"{gen.genvar} {op} {emit_expression(gen.update)}"
     else:
         update = f"{gen.genvar} = {gen.genvar} + 1"  # safety fallback
-
-    lines = [f"{current_indent}for ({init}; {cond}; {update})"]
-    lines.append(_emit_generate_block(gen.body, indent, current_indent))
-    return "\n".join(lines)
+    return f"{init}; {cond}; {update}"
 
 
 def _emit_generate_if(gen: GenerateIf, indent: str, current_indent: str) -> str:
