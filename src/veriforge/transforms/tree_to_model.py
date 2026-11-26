@@ -490,8 +490,8 @@ def _extract_enum_member(tree: Tree, source_file: str | None) -> EnumMember | No
     return _extract_enum_member_from_tree(tree, source_file, _build_constant_expression)
 
 
-def _parse_enum_base_type(tree: Tree, source_file: str | None) -> tuple[str | None, Range | None, bool]:
-    """Parse an enum_base_type node and return (base_type, width, signed)."""
+def _parse_enum_base_type(tree: Tree, source_file: str | None) -> tuple[str | None, Range | None, bool, list[Range]]:
+    """Parse an enum_base_type node: (base_type, width, signed, outer packed ranges)."""
     return _parse_enum_base_type_from_tree(tree, source_file, _build_constant_expression)
 
 

@@ -639,15 +639,24 @@ def _emit_import(imp: ImportDecl, indent: str) -> str:
     return f"{indent}import {imp.package_name}::{imp.item_name};"
 
 
+def _parameter_type_parts(param: Parameter) -> list[str]:
+    """``int unsigned``, ``logic signed [7:0]``, ...: a parameter's type (an
+    integer atom type is signed unless ``unsigned``, as for ports)."""
+    parts = [param.param_type] if param.param_type else []
+    if param.param_type in INTEGER_ATOM_WIDTHS:
+        if not param.signed:
+            parts.append("unsigned")
+    elif param.signed:
+        parts.append("signed")
+    if param.width and param.param_type not in INTEGER_ATOM_WIDTHS:
+        parts.append(_emit_range(param.width))
+    return parts
+
+
 def _emit_parameter_body(param: Parameter, indent: str) -> str:
     """Emit a parameter declaration in a body (not port list)."""
     parts = [f"{indent}parameter"]
-    if param.param_type:
-        parts.append(param.param_type)
-    if param.signed:
-        parts.append("signed")
-    if param.width:
-        parts.append(_emit_range(param.width))
+    parts.extend(_parameter_type_parts(param))
     parts.append(emit_name(param.name) + _emit_unpacked_dims(param.dimensions))
     if param.default_value:
         parts.append("=")
@@ -658,12 +667,7 @@ def _emit_parameter_body(param: Parameter, indent: str) -> str:
 def _emit_parameter_port(param: Parameter) -> str:
     """Emit a parameter in a parameter port list."""
     parts = ["localparam" if param.is_local else "parameter"]
-    if param.param_type:
-        parts.append(param.param_type)
-    if param.signed:
-        parts.append("signed")
-    if param.width:
-        parts.append(_emit_range(param.width))
+    parts.extend(_parameter_type_parts(param))
     parts.append(emit_name(param.name) + _emit_unpacked_dims(param.dimensions))
     if param.default_value:
         parts.append("=")
@@ -674,12 +678,7 @@ def _emit_parameter_port(param: Parameter) -> str:
 def _emit_localparam(param: Parameter, indent: str) -> str:
     """Emit a localparam declaration as a body statement."""
     parts = [f"{indent}localparam"]
-    if param.param_type:
-        parts.append(param.param_type)
-    if param.signed:
-        parts.append("signed")
-    if param.width:
-        parts.append(_emit_range(param.width))
+    parts.extend(_parameter_type_parts(param))
     parts.append(emit_name(param.name) + _emit_unpacked_dims(param.dimensions))
     if param.default_value:
         parts.append("=")
@@ -712,10 +711,15 @@ def _emit_struct_or_union_type(st: StructType | UnionType, keyword: str, indent:
     field_lines: list[str] = []
     for f in st.fields:
         field_parts = [f.data_type]
-        if f.signed:
-            field_parts.append("signed")
-        if f.width:
-            field_parts.append(_emit_range(f.width))
+        if f.data_type in INTEGER_ATOM_WIDTHS:
+            if not f.signed:
+                field_parts.append("unsigned")  # (`int` alone is signed)
+        else:
+            if f.signed:
+                field_parts.append("signed")
+            ranges = [*getattr(f, "dimensions", []), *([f.width] if f.width else [])]
+            if ranges:
+                field_parts.append("".join(_emit_range(r) for r in ranges))
         field_parts.append(f.name)
         field_lines.append(f"{inner_indent}{' '.join(field_parts)};")
 
@@ -730,10 +734,14 @@ def _emit_enum_type(et: EnumType) -> str:
     # Base type and optional width
     if et.base_type:
         bt = et.base_type
-        if et.signed:
-            bt += " signed"
-        if et.width:
-            bt += " " + _emit_range(et.width)
+        if et.base_type in INTEGER_ATOM_WIDTHS:
+            if not et.signed:
+                bt += " unsigned"  # (`int` alone is signed)
+        else:
+            if et.signed:
+                bt += " signed"
+            if et.width:
+                bt += " " + _emit_range(et.width)
         parts.append(bt)
     elif et.signed:
         parts.append("signed")

@@ -46,6 +46,7 @@ from veriforge.model.statements import (
 )
 from veriforge.sim.display_format import REAL_ALT_FLAG, REAL_FLAG, SIGNED_FLAG
 from veriforge.sim.severity import severity_display
+from veriforge.sim.sv_functions import output_start
 from veriforge.sim.compiled._codegen_utils import (
     _WORD_BITS,
     _PROCESS_LOOP_LIMIT,
@@ -190,8 +191,9 @@ class _StmtEmittersMixin:
                 lines.append(f"{pad}c.val[{sid}] = 0")  # no argument
                 lines.append(f"{pad}c.mask[{sid}] = 0")
             elif port.direction == PortDirection.OUTPUT:
-                lines.append(f"{pad}c.val[{sid}] = 0")
-                lines.append(f"{pad}c.mask[{sid}] = 0")
+                # (x for a 4-state port, 0 for a 2-state one, as each call
+                # starts; it was 0, and wrote the narrow storage of a wide port.)
+                lines.extend(self._emit_lhs_write(Identifier(local_name), output_start(port, w), indent, is_nba=False))
                 if i < len(args):
                     output_bindings.append((local_name, args[i]))
 

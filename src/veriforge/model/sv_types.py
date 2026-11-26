@@ -106,7 +106,7 @@ class EnumType(VerilogNode):
 class StructField(VerilogNode):
     """A single field within a struct or union: ``logic [7:0] data;``."""
 
-    __slots__ = ("data_type", "name", "signed", "width")
+    __slots__ = ("data_type", "dimensions", "name", "signed", "width")
 
     def __init__(
         self,
@@ -115,6 +115,7 @@ class StructField(VerilogNode):
         *,
         width: Range | None = None,
         signed: bool = False,
+        dimensions: list[Range] | None = None,
         loc: SourceLocation | None = None,
     ):
         super().__init__(loc=loc)
@@ -122,11 +123,15 @@ class StructField(VerilogNode):
         self.data_type: str = data_type  # "logic", "bit", "reg", "int", etc.
         self.width: Range | None = width
         self.signed: bool = signed
+        # The packed ranges before *width*, outermost first: `logic [1:0][3:0]
+        # n` is dimensions [1:0], width [3:0] (they used to be dropped).
+        self.dimensions: list[Range] = dimensions or []
 
     def _child_nodes(self) -> list[VerilogNode]:
-        if self.width is not None:
-            return [self.width.msb, self.width.lsb]  # (see EnumType._child_nodes)
-        return []
+        nodes: list[VerilogNode] = []
+        for r in [*self.dimensions, *([self.width] if self.width is not None else [])]:
+            nodes.extend([r.msb, r.lsb])  # (see EnumType._child_nodes)
+        return nodes
 
     def __repr__(self) -> str:
         parts = [f"StructField({self.name!r}, {self.data_type!r}"]
@@ -143,6 +148,8 @@ class StructField(VerilogNode):
         d["data_type"] = self.data_type
         if self.width is not None:
             d["width"] = self.width.to_dict()
+        if self.dimensions:
+            d["dimensions"] = [r.to_dict() for r in self.dimensions]
         if self.signed:
             d["signed"] = True
         return d

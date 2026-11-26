@@ -20,6 +20,7 @@ from veriforge.model.ports import PortDirection
 
 from .elaborate import (
     _validate_hierarchical_calls,
+    resolve_parameter_signedness,
     check_input_port_init,
     check_signed_declarations,
     expand_array_concat_operands,
@@ -35,6 +36,7 @@ from .scheduler import Scheduler
 from .display_format import lower_display_args
 from .reals import from_bits, lower_reals, to_bits
 from .enum_methods import lower_enum_methods
+from .struct_members import lower_struct_member_types
 from .jumps import lower_immediate_assertions, lower_jumps
 from .timed_tasks import inline_timed_tasks
 from .loops import lower_loops
@@ -264,9 +266,13 @@ class Simulator:  # cm:a5c8f4
                 resolve_sv_imports(other, design)
         # `m[k].f` with a variable index, as an element part-select in every
         # module before flattening renames the index (sv_functions).
+        for pkg in design.packages if design is not None else []:
+            resolve_parameter_signedness(pkg)  # type: ignore[arg-type]  # (their parameters are imported as they are)
         for each in design.modules if design is not None else [module]:
             resolve_sv_imports(each, design)  # (first: imported enum typedefs, for lower_enum_methods)
+            resolve_parameter_signedness(each)  # (after resolve_sv_imports: a value may name a package's)
             lower_enum_methods(each)  # (before lower_strings: `v.name()` is a string)
+            lower_struct_member_types(each)  # (before lower_struct_array_fields: `a[i].n` still names n)
             lower_loops(each)  # (foreach, do-while)
             lower_jumps(each)  # (return, break, continue; after lower_loops)
             lower_immediate_assertions(each)

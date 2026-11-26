@@ -780,6 +780,7 @@ def _extract_struct_field(
     data_type: str | None = None
     width: Range | None = None
     signed = False
+    dims: list[Range] = []
 
     for child in tree.children:
         if isinstance(child, Token):
@@ -788,10 +789,10 @@ def _extract_struct_field(
             elif child.type == "IDENTIFIER" and data_type is None:
                 data_type = str(child)
         elif isinstance(child, Tree) and child.data == "enum_base_type":
-            data_type, width, signed = _parse_enum_base_type(child, source_file, build_constant_expression)
+            data_type, width, signed, dims = _parse_enum_base_type(child, source_file, build_constant_expression)
 
     if name and data_type:
-        return StructField(name=name, data_type=data_type, width=width, signed=signed)
+        return StructField(name=name, data_type=data_type, width=width, signed=signed, dimensions=dims)
     return None
 
 
@@ -813,7 +814,7 @@ def _extract_enum_type(
                 if member:
                     members.append(member)
             elif child.data == "enum_base_type":
-                base_type, width, signed = _parse_enum_base_type(child, source_file, build_constant_expression)
+                base_type, width, signed, _dims = _parse_enum_base_type(child, source_file, build_constant_expression)
 
     return EnumType(members=members, base_type=base_type, width=width, signed=signed)
 
@@ -1006,11 +1007,14 @@ def _extract_parameter_type(
     param_type: str | None = None
     width: Range | None = None
     signed = False
+    unsigned = False
 
     for child in tree.children:
         if isinstance(child, Token):
             if child.type == "KW_SIGNED":
                 signed = True
+            elif child.type == "KW_UNSIGNED":
+                unsigned = True
             elif child.type in _PARAMETER_TYPE_TOKEN_KINDS or child.type == "IDENTIFIER":
                 # (IDENTIFIER: a typedef name, `parameter m_t On = ...`)
                 param_type = str(child)
@@ -1021,6 +1025,10 @@ def _extract_parameter_type(
                 parts = [str(token) for token in child.children if isinstance(token, Token)]
                 param_type = "::".join(parts)
 
+    if param_type in INTEGER_ATOM_WIDTHS and not unsigned:
+        # (`int`, `integer`, `byte`, ... are signed unless `unsigned`: a
+        # negative `localparam int I = -5` compared and printed unsigned.)
+        signed = True
     return param_type, width, signed
 
 
@@ -1028,22 +1036,31 @@ def _parse_enum_base_type(
     tree: Tree,
     source_file: str | None,
     build_constant_expression: BuildConstantExpressionFn,
-) -> tuple[str | None, Range | None, bool]:
-    """Parse an enum_base_type node and return (base_type, width, signed)."""
+) -> tuple[str | None, Range | None, bool, list[Range]]:
+    """Parse an enum_base_type node: (base_type, width, signed, the packed
+    ranges before width). An integer atom type (`int`, `byte`, ...) is signed
+    unless `unsigned`: `int unsigned` used to be base type "unsigned"."""
     base_type: str | None = None
-    width: Range | None = None
+    ranges: list[Range] = []
     signed = False
+    unsigned = False
 
     for child in tree.children:
         if isinstance(child, Token):
             if child.type == "KW_SIGNED":
                 signed = True
+            elif child.type == "KW_UNSIGNED":
+                unsigned = True
             elif child.type.startswith("KW_"):
                 base_type = str(child)
         elif isinstance(child, Tree) and child.data == "range":
-            width = _build_range(child, source_file, build_constant_expression)
+            rng = _build_range(child, source_file, build_constant_expression)
+            if rng is not None:
+                ranges.append(rng)
 
-    return base_type, width, signed
+    if base_type in INTEGER_ATOM_WIDTHS and not unsigned:
+        signed = True
+    return base_type, (ranges[-1] if ranges else None), signed, ranges[:-1]
 
 
 def _extract_base_type_string(tree: Tree, source_file: str | None = None, build_constant_expression=None) -> str:

@@ -1345,6 +1345,13 @@ _TWO_STATE_KINDS = frozenset({"bit", "byte", "shortint", "int", "longint", "stri
 TWO_STATE_CALL = "$__2state"
 
 
+def output_start(port: Port, width: int) -> Literal:
+    """A task output port's value as a call starts: x, or 0 for a 2-state type."""
+    if is_two_state(port):
+        return Literal(0, width=width)
+    return Literal("x", width=width, base="b", is_x=True)
+
+
 def is_two_state(decl: object) -> bool:
     """Whether a variable/port declaration has a 2-state type."""
     kind = getattr(getattr(decl, "kind", None), "value", None)

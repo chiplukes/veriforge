@@ -155,8 +155,7 @@ def test_unpacked_structs(engine):
 
 
 def test_integer_atom_member_widths():
-    # (Icarus 14 agrees on the bits; it prints `-3 -2` for the members,
-    # which read unsigned here -- known_issues.md.)
+    # (Icarus 14. The members read unsigned until sim/struct_members.py.)
     src = """\
 module top;
   typedef struct packed { int n; byte b; logic [3:0] l; } t;
@@ -165,4 +164,4 @@ module top;
 endmodule
 """
     for engine in ENGINES:
-        assert _run(src, engine) == ["4294967293 254 12 44 fffffffdfec"], engine
+        assert _run(src, engine) == ["-3 -2 12 44 fffffffdfec"], engine

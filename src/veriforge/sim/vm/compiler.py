@@ -2253,9 +2253,9 @@ class Compiler:  # cm:8c1e4a
                     program.append(instr(Op.LOAD_CONST, zero_cid))
                     program.append(instr(Op.STORE_SIG, port_sids[i], w))
             elif port.direction == PortDirection.OUTPUT:
-                # Initialize output to 0
-                zero_cid = self._add_const(Value(0, width=w))
-                program.append(instr(Op.LOAD_CONST, zero_cid))
+                # x for a 4-state port, 0 for a 2-state one (it was 0)
+                start = Value(0, width=w) if is_two_state(port) else Value.x(w)
+                program.append(instr(Op.LOAD_CONST, self._add_const(start)))
                 program.append(instr(Op.STORE_SIG, port_sids[i], w))
                 if i < len(stmt.arguments):
                     output_bindings.append((port_sids[i], stmt.arguments[i]))

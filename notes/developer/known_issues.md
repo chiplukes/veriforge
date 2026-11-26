@@ -75,22 +75,22 @@ on an enum-typed variable or port are lowered to plain expressions
   executor (as every string function).
 - A port of a 2-state enum type is not made 2-state (a variable is).
 
-### Struct members with several packed dimensions; anonymous types, signed members, hierarchical force
+### Struct members: what remains; anonymous types, hierarchical force
 
 **Status**: Open (2026-11-25).
 
-- A struct or union member with more than one packed dimension
-  (`logic [1:0][3:0] n;`) keeps only its last range (`_parse_enum_base_type`):
-  it is 4 bits wide, so the layout and `s.n[1]` are wrong on every engine.
-  Struct fields have no packed sub-dimensions in the model.
+- A range or part select of the outer dimensions of a struct member with
+  several packed ranges (`v.p[1:0]` of `logic [3:0][7:0] p`) is rejected;
+  an index (`v.p[i]`, `v.p[i][j]`) works (`sim/struct_members.py`).
+- A task output port starts each call at x (0 for a 2-state type), as an
+  `automatic` task's does: a static task that leaves it unwritten doesn't
+  keep the previous call's value.
+- An explicitly `signed` parameter without a range (`parameter signed P =
+  1`) overridden with an unsigned value reads unsigned.
 - An anonymous `enum`/`struct`/`union` variable is supported only as a
   module item (not a block, function or package local), and `.*` only in a
   module instance (`TypedefDecl.anonymous`, `expand_wildcard_connections`).
 - `final` blocks and `i++`/`(a = b)` inside expressions don't parse.
-- A signed struct member (`int n;`, `byte b;`, `logic signed [3:0] s;`)
-  reads unsigned on every engine (`v.n = -3` prints 4294967293; Icarus
-  -3): the layouts (`StructLayout.fields`) hold offset and width only, and
-  each engine reads them itself.
 - `force` of a hierarchical variable (`force u_flop.q = 0;`, the flop's
   clocked `q <= d` in the child) doesn't stop the clocked write on any
   engine, and compiled differs from reference with random inputs (sv-tests
@@ -107,16 +107,11 @@ functions in generate blocks or imported from packages work on every engine
   vm-fast (reference and compiled are right).
 - A package-qualified call, `pk::f(x)`, doesn't parse (`import pk::*;`
   then `f(x)` works).
-- An `output logic` task port the task doesn't write reads 0 after the call
-  on every engine (Icarus: x, or a static task's previous value): each
-  engine starts an output port at 0.
 - A task that waits is inlined into each caller with module storage
   (`__task_<t>__<name>`): two processes inside one such task at the same
   time share its ports and locals, also for an `automatic` task. One that
   calls itself is rejected.
 - `return`/`break`/`continue` inside a `fork` is rejected.
-- An untyped parameter with a negative value (`localparam W = -A + 1;`)
-  prints unsigned with `%0d` (4294967294; Icarus -2).
 
 ### System tasks and functions: what is still missing
 
@@ -487,6 +482,12 @@ not `...1x`). With every part 4-state it keeps x. Per IEEE, each part keeps
 its own type and veriforge keeps x in `l32`. The fuzzer leaves such targets
 out of the Icarus comparison (`_mixed_state_concat_outputs`; fuzz seed 1085
 of the feedforward strategy) and compares them across engines only.
+
+### Icarus: an untyped parameter's width is not its value's
+
+`localparam T = 8'd3 - 8'd5;` prints 510 in Icarus 14 (`$bits(T)` 9); IEEE
+1364-2005 12.2 and Verilator give 254 (8 bits), as every veriforge engine
+does.
 
 ### Icarus: `integer unsigned` prints as signed
 

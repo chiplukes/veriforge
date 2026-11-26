@@ -1653,6 +1653,8 @@ class StatementExecutor:  # cm:c2f9a1
         from veriforge.model.functions import TaskDecl
         from veriforge.model.ports import PortDirection
 
+        from .sv_functions import is_two_state  # noqa: PLC0415
+
         def _port_width(port):
             from veriforge.model.expressions import Literal as _Lit
 
@@ -1691,7 +1693,9 @@ class StatementExecutor:  # cm:c2f9a1
                         val = self.evaluator.eval(stmt.arguments[i], ctx)
                         ctx._signals[port.name] = val
                     else:
-                        ctx._signals[port.name] = Value(0, width=_port_width(port))
+                        # (x for a 4-state port, 0 for a 2-state one; it was 0.)
+                        width = self._eval_port_width(port, ctx) or _port_width(port)
+                        ctx._signals[port.name] = Value(0, width=width) if is_two_state(port) else Value.x(width)
                     output_bindings.append((port.name, stmt.arguments[i]))
             else:
                 ctx._signals[port.name] = Value(0, width=_port_width(port))

@@ -1,0 +1,233 @@
+"""Struct and union members' own types, lowered before any engine sees the
+module (`lower_struct_member_types`). The engines read a member as the bits
+`StructLayout` gives it (offset and width), unsigned and one-dimensional;
+here:
+
+- a read of a signed member (`int n;`, `byte b;`, `logic signed [3:0] s;`,
+  a member of a `struct packed signed` type) is ``$signed(v.n)``: it read
+  unsigned (`v.n = -3` printed 4294967293, `v.n < 0` was false). Targets
+  of assignments, selects, task arguments and event controls stay as they
+  are.
+- a select of a member with several packed ranges (`logic [1:0][3:0] p;`)
+  is a select of its bits: ``v.p[1]`` is ``v.p[4 +: 4]``, ``v.p[1][2]`` is
+  ``v.p[6]`` (any range direction; the index may be a variable). The member
+  used to keep only its last range, so it was 4 bits wide and ``v.p[1]``
+  was bit 1. (Its width: `elaborate._resolved_field_width`.) A range or
+  part select of such a member's outer dimensions is rejected.
+- a variable or port of a `struct packed signed` type is signed.
+
+A member is found through the struct path of a dotted name (``v.n``,
+``v.inner.n``, ``arr[k].n``); a struct field of an instance (``u1.v.n``)
+is not, as the child module's own pass handles it before flattening.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import TYPE_CHECKING, Any
+
+from veriforge.model.assignments import ContinuousAssign
+from veriforge.model.expressions import (
+    BinaryOp,
+    BitSelect,
+    Concatenation,
+    Expression,
+    FunctionCall,
+    Identifier,
+    Literal,
+    PartSelect,
+    RangeSelect,
+)
+from veriforge.model.instances import Instance
+from veriforge.model.ports import PortDirection
+from veriforge.model.statements import (
+    BlockingAssign,
+    EventControl,
+    NonblockingAssign,
+    ProceduralContinuousAssign,
+    SensitivityEdge,
+    TaskEnable,
+)
+from veriforge.model.variables import Variable
+
+if TYPE_CHECKING:
+    from veriforge.model.design import Module
+    from veriforge.model.sv_types import StructField
+
+_SELECTS = (BitSelect, RangeSelect, PartSelect)
+
+
+def _bare(type_name: object) -> str | None:
+    return type_name.rsplit("::", 1)[-1] if isinstance(type_name, str) else None
+
+
+class _Types:
+    def __init__(self, module: Module) -> None:
+        from .sv_functions import iter_nodes  # noqa: PLC0415
+
+        self.structs: dict[str, Any] = {}
+        for td in getattr(module, "typedefs", None) or []:
+            st = getattr(td, "struct_type", None) or getattr(td, "union_type", None)
+            if st is not None:
+                self.structs[td.name] = st
+        self.var_types: dict[str, str] = {}
+        if not self.structs:
+            return
+        for node in iter_nodes(module, set()):
+            type_name = node.type_name if isinstance(node, Variable) else getattr(node, "data_type", None)
+            bare = _bare(type_name)
+            name = getattr(node, "name", None)
+            if bare in self.structs and isinstance(name, str):
+                self.var_types[name] = bare
+
+    def member(self, ident: Identifier) -> StructField | None:
+        """The member *ident* names (``v.n``, ``v.inner.n``, ``arr[k].n``)."""
+        if not ident.hierarchy:
+            return None
+        parts = [*ident.hierarchy, ident.name]
+        type_name = self.var_types.get(re.sub(r"\[.*\]$", "", parts[0]))
+        field = None
+        for part in parts[1:]:
+            st = self.structs.get(_bare(type_name) or "")
+            if st is None:
+                return None
+            field = next((f for f in st.fields if f.name == part), None)
+            if field is None:
+                return None
+            type_name = field.data_type
+        return field
+
+    def signed(self, field: StructField) -> bool:
+        st = self.structs.get(_bare(field.data_type) or "")
+        if st is not None:
+            return bool(getattr(st, "packed", False) and getattr(st, "signed", False))
+        return bool(field.signed)
+
+
+def _chain(select: BitSelect) -> tuple[Expression, list[Expression]]:
+    """``a[i][j]``: (a, [i, j])."""
+    indices: list[Expression] = []
+    node: Expression = select
+    while isinstance(node, BitSelect):
+        indices.insert(0, node.index)
+        node = node.target
+    return node, indices
+
+
+def _lit(value: int) -> Literal:
+    return Literal(value, width=32, signed=True)
+
+
+def _flatten_select(select: BitSelect, field: StructField, env: dict) -> Expression | None:
+    from .elaborate import _eval_const_expr  # noqa: PLC0415
+
+    target, indices = _chain(select)
+    ranges = [*field.dimensions, *([field.width] if field.width is not None else [])]
+    if len(indices) > len(ranges):
+        return None
+    bounds: list[tuple[int, int]] = []
+    for r in ranges:
+        try:
+            msb, lsb = int(_eval_const_expr(r.msb, env)), int(_eval_const_expr(r.lsb, env))
+        except (ValueError, TypeError) as exc:
+            raise NotImplementedError(f"A struct member's packed range is not constant ({field.name})") from exc
+        bounds.append((msb, lsb))
+    widths = [abs(msb - lsb) + 1 for msb, lsb in bounds]
+    offset: Expression | None = None
+    for k, index in enumerate(indices):
+        msb, lsb = bounds[k]
+        position = BinaryOp("-", index, _lit(lsb)) if msb >= lsb else BinaryOp("-", _lit(lsb), index)
+        stride = 1
+        for w in widths[k + 1 :]:
+            stride *= w
+        term: Expression = BinaryOp("*", position, _lit(stride)) if stride != 1 else position
+        offset = term if offset is None else BinaryOp("+", offset, term)
+    assert offset is not None
+    if len(indices) == len(ranges):
+        return BitSelect(target, offset, loc=select.loc)
+    width = 1
+    for w in widths[len(indices) :]:
+        width *= w
+    return PartSelect(target, offset, _lit(width), "+:", loc=select.loc)
+
+
+def _lvalue_roots(expr: object, out: set[int]) -> None:
+    out.add(id(expr))
+    if isinstance(expr, _SELECTS):
+        _lvalue_roots(expr.target, out)
+    elif isinstance(expr, Concatenation):
+        for part in expr.parts:
+            _lvalue_roots(part, out)
+
+
+# cm:7a1c5e
+def lower_struct_member_types(module: Module) -> Module:
+    """Lower signed struct members and members with several packed ranges, in
+    place (see the module docstring)."""
+    from .elaborate import _build_param_env  # noqa: PLC0415
+    from .sv_functions import _replace_statements, _rewrite, iter_nodes  # noqa: PLC0415
+
+    types = _Types(module)
+    if not types.var_types:
+        return module
+    decls: list[Any] = [*module.variables, *module.ports]
+    for decl in decls:
+        type_name = decl.type_name if isinstance(decl, Variable) else decl.data_type
+        st = types.structs.get(_bare(type_name) or "")
+        if st is not None and getattr(st, "packed", False) and getattr(st, "signed", False):
+            decl.signed = True  # (`struct packed signed`: `w < 0` was false)
+
+    nodes = list(iter_nodes(module, set()))
+    env = _build_param_env(module)
+    select_targets = {id(n.target) for n in nodes if isinstance(n, BitSelect)}
+    replacements: dict[int, object] = {}
+    for node in nodes:
+        if isinstance(node, BitSelect) and id(node) not in select_targets:
+            target, _ = _chain(node)
+            field = types.member(target) if isinstance(target, Identifier) else None
+            if field is not None and field.dimensions:
+                new = _flatten_select(node, field, env)
+                if new is not None:
+                    replacements[id(node)] = new
+        elif isinstance(node, (RangeSelect, PartSelect)) and isinstance(node.target, Identifier):
+            field = types.member(node.target)
+            if field is not None and field.dimensions:
+                raise NotImplementedError(
+                    f"A range select of a struct member with several packed dimensions is not supported "
+                    f"({'.'.join([*(node.target.hierarchy or []), node.target.name])}, module {module.name!r})"
+                )
+    if replacements:
+        _replace_statements(module, replacements, set())
+        nodes = list(iter_nodes(module, set()))
+
+    # Signed members: every read, not a target.
+    keep: set[int] = set()
+    functions_with_outputs = {
+        f.name
+        for f in module.functions
+        if any(p.direction in (PortDirection.OUTPUT, PortDirection.INOUT) for p in f.ports)
+    }
+    for node in nodes:
+        if isinstance(node, (BlockingAssign, NonblockingAssign, ContinuousAssign, ProceduralContinuousAssign)):
+            _lvalue_roots(node.lhs, keep)
+        elif isinstance(node, _SELECTS):
+            keep.add(id(node.target))
+        elif isinstance(node, TaskEnable) or (isinstance(node, FunctionCall) and node.name in functions_with_outputs):
+            keep.update(id(a) for a in node.arguments)
+        elif isinstance(node, EventControl):
+            keep.update(id(e.signal) for e in node.events)
+        elif isinstance(node, SensitivityEdge):
+            keep.add(id(node.signal))
+        elif isinstance(node, Instance):
+            keep.update(id(c.expression) for c in node.port_connections if c.expression is not None)
+
+    def signed_read(expr: Expression) -> Expression | None:
+        if not isinstance(expr, Identifier) or id(expr) in keep:
+            return None
+        field = types.member(expr)
+        if field is None or not types.signed(field):
+            return None
+        return FunctionCall("$signed", [expr], is_system=True, loc=expr.loc)
+
+    _rewrite(module, signed_read, set())
+    return module

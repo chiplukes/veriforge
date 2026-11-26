@@ -20,7 +20,7 @@ import logging
 import re
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import Iterable
+from collections.abc import Callable, Iterable
 
 from lark.exceptions import UnexpectedInput
 
@@ -1070,6 +1070,8 @@ def _resolved_param_literal_width(param: Parameter, env: dict[str, int | str]) -
         if isinstance(msb_val, int) and isinstance(lsb_val, int):
             return abs(msb_val - lsb_val) + 1
         return None
+    if param.param_type in INTEGER_ATOM_WIDTHS:
+        return INTEGER_ATOM_WIDTHS[param.param_type]  # (`localparam byte B = -1` was 32 bits)
     if isinstance(param.param_type, str):
         # A typedef'd parameter (`parameter p::cfg_t Cfg = '0`) is its type's
         # width, not its value's (`$bits(Cfg)` was 32, the `'0`'s).
@@ -1079,6 +1081,34 @@ def _resolved_param_literal_width(param: Parameter, env: dict[str, int | str]) -
     if param.default_value is None:
         return None
     return _constant_expression_width(param.default_value, env, param.name.rpartition(".")[0])
+
+
+def is_untyped_parameter(param: Parameter) -> bool:
+    """A parameter with no type, range or ``signed``: it takes its value's
+    type, signedness included (IEEE 1364-2005 12.2)."""
+    return param.param_type is None and param.width is None and not param.signed
+
+
+def value_signed(expr: Expression | None, signed_names: Callable[[str], bool]) -> bool:
+    """Whether a parameter value expression is signed (`semantics.expr_signed`;
+    *signed_names*: the signedness of the parameters it names)."""
+    from ..semantics import expr_signed  # noqa: PLC0415
+
+    return expr is not None and expr_signed(expr, signed_names)
+
+
+# cm:4b8e20
+def resolve_parameter_signedness(module: Module) -> Module:
+    """Mark each untyped parameter whose value is signed (`-A + 1`, `-4`,
+    `-8'sd3`) signed, in place, in declaration order. It was unsigned on every
+    engine: `localparam W = -A + 1; W < 0` was false and `%0d` printed
+    4294967294."""
+    signed = {p.name: p.signed for p in module.parameters}
+    for param in module.parameters:
+        if is_untyped_parameter(param) and value_signed(param.default_value, lambda n: signed.get(n, False)):
+            param.signed = True
+        signed[param.name] = param.signed
+    return module
 
 
 # cm:3e8a91
@@ -1256,8 +1286,17 @@ def _apply_param_overrides(
     # may have identically-named parameters with different values.
     sub_env = _build_param_env(sub)
 
+    flat_signed = {p.name: p.signed for p in flat.parameters}
     for param in sub.parameters:
         value = override_map.get(param.name, param.default_value)
+        signed = param.signed
+        if param.name in override_map and param.param_type is None and param.width is None:
+            # (An untyped parameter takes the overriding value's signedness:
+            # `#(.P(-1))` -- the override becomes an unsigned literal below.
+            # Not `is_untyped_parameter`: `resolve_parameter_signedness` may
+            # have marked it signed from its default. An explicitly `signed`
+            # one without a range overridden unsigned would read unsigned.)
+            signed = value_signed(value, lambda n: flat_signed.get(n, False))
         # Try to resolve expression to a concrete Literal so that it
         # survives further hierarchical prefixing without losing context.
         if value is not None and not isinstance(value, Literal):
@@ -1283,7 +1322,7 @@ def _apply_param_overrides(
             f"{prefix}.{param.name}",
             param_type=param.param_type,
             width=copy.deepcopy(param.width) if param.width is not None else None,
-            signed=param.signed,
+            signed=signed,
             default_value=copy.deepcopy(value) if value else None,
             is_local=param.is_local,
         )
@@ -2312,11 +2351,16 @@ def _struct_total_width(st, type_widths: dict[str, int]) -> int:
 
 
 def _resolved_field_width(field, type_widths: dict[str, int]) -> int:
-    """Compute the width of a struct field, resolving typedef'd types."""
+    """Compute the width of a struct field, resolving typedef'd types (with
+    its outer packed ranges, `logic [1:0][3:0] n`: 8 bits -- it was 4)."""
     if field.width is not None:
         try:
-            if isinstance(field.width.msb, Literal) and isinstance(field.width.lsb, Literal):
-                return int(field.width.msb.value) - int(field.width.lsb.value) + 1
+            ranges = [*getattr(field, "dimensions", []), field.width]
+            if all(isinstance(r.msb, Literal) and isinstance(r.lsb, Literal) for r in ranges):
+                width = 1
+                for r in ranges:  # (`abs`: an ascending `[0:3]` was -2 bits)
+                    width *= abs(int(r.msb.value) - int(r.lsb.value)) + 1
+                return width
         except (TypeError, ValueError):
             pass
     data_type = getattr(field, "data_type", None)
@@ -2969,9 +3013,17 @@ def _resolve_typedef_widths(module: Module) -> None:
         for fld in st.fields:
             if fld.width is not None:
                 try:
-                    msb = _eval_const_expr(fld.width.msb, env)
-                    lsb = _eval_const_expr(fld.width.lsb, env)
-                    fw = int(msb) - int(lsb) + 1
+                    # (Every packed range, evaluated and written back as
+                    # literals for the layouts: `logic [W-1:0] f` was 1 bit
+                    # there, and `[1:0][3:0]` / an ascending `[0:3]` wrong.)
+                    ranges = [
+                        Range(Literal(int(_eval_const_expr(r.msb, env))), Literal(int(_eval_const_expr(r.lsb, env))))
+                        for r in [*getattr(fld, "dimensions", []), fld.width]
+                    ]
+                    fw = 1
+                    for r in ranges:
+                        fw *= abs(int(r.msb.value) - int(r.lsb.value)) + 1
+                    *fld.dimensions, fld.width = ranges
                     total = max(total, fw) if is_union else total + fw
                     continue
                 except (ValueError, TypeError):
@@ -3238,7 +3290,7 @@ def _promote_block_items(  # noqa: PLR0912, PLR0913
                 continue
             env[item.name] = value
             width = parameter_signal_width(item, env, value)
-            signed = item.signed or item.param_type in ("int", "integer") or (item.width is None and value < 0)
+            signed = item.signed or (is_untyped_parameter(item) and value_signed(item.default_value, lambda n: False))
             lit = Literal(value & ((1 << width) - 1), width=width, signed=signed, original_text=str(value))
             for other in items:
                 if other is not item:
