@@ -3278,7 +3278,9 @@ class _StmtEmittersMixin:
             lines.append(f"{inner_pad}    raise RuntimeError('While loop exceeded {_PROCESS_LOOP_LIMIT} iterations')")
         else:
             lines.append(f"{inner_pad}    c.error_code = ERR_WHILE_LOOP_LIMIT")
-            lines.append(f"{inner_pad}    return")
+            # (A user function returns `long long`: a bare `return` didn't
+            # compile, so no compiled design could have a while loop in one.)
+            lines.append(f"{inner_pad}    return{' 0' if context == 'function' else ''}")
         return lines
 
     def _emit_forever(self, stmt: ForeverLoop, indent: int, *, context: str = "process") -> list[str]:
@@ -3308,7 +3310,9 @@ class _StmtEmittersMixin:
             lines.append(f"{inner_pad}    raise RuntimeError('Forever loop exceeded {_PROCESS_LOOP_LIMIT} iterations')")
         else:
             lines.append(f"{inner_pad}    c.error_code = ERR_FOREVER_LOOP_LIMIT")
-            lines.append(f"{inner_pad}    return")
+            # (A user function returns `long long`: a bare `return` didn't
+            # compile, so no compiled design could have a while loop in one.)
+            lines.append(f"{inner_pad}    return{' 0' if context == 'function' else ''}")
         return lines
 
     def _next_temp_index(self) -> int:

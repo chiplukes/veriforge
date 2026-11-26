@@ -34,6 +34,8 @@ from .packed import lower_packed_dimensions
 from .scheduler import Scheduler
 from .display_format import lower_display_args
 from .reals import from_bits, lower_reals, to_bits
+from .enum_methods import lower_enum_methods
+from .loops import lower_loops
 from .strings import lower_strings
 from .sv_functions import (
     lower_array_slices,
@@ -261,9 +263,11 @@ class Simulator:  # cm:a5c8f4
         # `m[k].f` with a variable index, as an element part-select in every
         # module before flattening renames the index (sv_functions).
         for each in design.modules if design is not None else [module]:
-            lower_strings(each)  # (first: makes the string methods ordinary calls)
+            resolve_sv_imports(each, design)  # (first: imported enum typedefs, for lower_enum_methods)
+            lower_enum_methods(each)  # (before lower_strings: `v.name()` is a string)
+            lower_loops(each)  # (foreach, do-while)
+            lower_strings(each)  # (makes the string methods ordinary calls)
             lower_dynamic_initializers(each)
-            resolve_sv_imports(each, design)
             declare_implicit_nets(each)  # (after resolve_sv_imports: package names are declared)
             lower_parameter_arrays(each)  # (before lower_struct_array_fields: `A[i].f` of a parameter)
             lower_struct_array_fields(each)

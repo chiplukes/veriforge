@@ -54,6 +54,8 @@ from veriforge.model.statements import (
     RepeatLoop,
     SeqBlock,
     WhileLoop,
+    DoWhileLoop,
+    ForeachLoop,
 )
 
 
@@ -117,7 +119,7 @@ def _walk_statements(stmt, visitor):
             _walk_statements(item.body, visitor)
     elif isinstance(stmt, ForLoop):
         _walk_statements(stmt.body, visitor)
-    elif isinstance(stmt, (WhileLoop, RepeatLoop, ForeverLoop)):
+    elif isinstance(stmt, (WhileLoop, RepeatLoop, ForeverLoop, DoWhileLoop, ForeachLoop)):
         _walk_statements(stmt.body, visitor)
 
 

@@ -23,7 +23,7 @@ from ..model.expressions import (
     Identifier,
     RangeSelect,
 )
-from ..model.instances import Instance
+from ..model.instances import Instance, expand_wildcard_connections
 from ..model.nets import Net
 from ..model.ports import PortDirection
 from ..model.statements import (
@@ -44,6 +44,8 @@ from ..model.statements import (
     TaskEnable,
     WaitStatement,
     WhileLoop,
+    DoWhileLoop,
+    ForeachLoop,
 )
 from ..model.variables import Variable
 
@@ -142,6 +144,10 @@ def link_instances(design: Design) -> None:
             target = module_map.get(inst.module_name)
             if target is not None:
                 inst.resolved_module = target
+        for inst in module.find(Instance):  # (generate blocks too)
+            target = module_map.get(inst.module_name)
+            if target is not None:
+                expand_wildcard_connections(inst, target)  # (`.*`: needs the child's ports)
 
 
 # ---------------------------------------------------------------------------
@@ -371,6 +377,14 @@ def _analyze_statement(  # noqa: PLR0912
 
     elif isinstance(stmt, WhileLoop):
         _add_loads_from_expression(stmt.condition, block, symbols)
+        _analyze_statement(stmt.body, block, symbols)
+
+    elif isinstance(stmt, DoWhileLoop):
+        _add_loads_from_expression(stmt.condition, block, symbols)
+        _analyze_statement(stmt.body, block, symbols)
+
+    elif isinstance(stmt, ForeachLoop):
+        _add_loads_from_expression(stmt.array, block, symbols)
         _analyze_statement(stmt.body, block, symbols)
 
     elif isinstance(stmt, ForeverLoop):

@@ -256,6 +256,9 @@ class UnionType(VerilogNode):
         return d
 
 
+ANONYMOUS_TYPE_PREFIX = "__anon_type_"
+
+
 class TypedefDecl(VerilogNode):
     """A typedef declaration: ``typedef <type> <name>;``
 
@@ -264,7 +267,7 @@ class TypedefDecl(VerilogNode):
     (type alias).
     """
 
-    __slots__ = ("enum_type", "name", "struct_type", "type_ref", "union_type", "width")
+    __slots__ = ("anonymous", "enum_type", "name", "struct_type", "type_ref", "union_type", "width")
 
     def __init__(  # noqa: PLR0913
         self,
@@ -275,10 +278,14 @@ class TypedefDecl(VerilogNode):
         union_type: UnionType | None = None,
         type_ref: str | None = None,
         width: Range | None = None,
+        anonymous: bool = False,
         loc: SourceLocation | None = None,
     ):
         super().__init__(loc=loc)
         self.name = name
+        # The type of `enum {A, B} v;` (no typedef in the source): *name* is
+        # invented (`ANONYMOUS_TYPE_PREFIX` + the first variable's name).
+        self.anonymous = anonymous
         self.enum_type: EnumType | None = enum_type
         self.struct_type: StructType | None = struct_type
         self.union_type: UnionType | None = union_type

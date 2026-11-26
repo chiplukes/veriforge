@@ -49,13 +49,13 @@ from ..model.expressions import (
     WidthCast,
 )
 from ..model.generate import GenerateCase, GenerateFor, GenerateIf, GenvarDecl
-from ..model.instances import DefParam, Instance
+from ..model.instances import DefParam, Instance, expand_wildcard_connections
 from ..model.nets import Net, NetKind
 from ..model.parameters import Parameter
 from ..model.ports import Port, PortDirection
 from ..model.statements import BlockingAssign, ForLoop, IfStatement, ParBlock, SeqBlock, TaskEnable
 from ..model.sv_types import TypedefDecl
-from ..model.variables import Variable, VariableKind
+from ..model.variables import INTEGER_ATOM_WIDTHS, SIGNED_KINDS, Variable, VariableKind
 from ..semantics import const_div, const_mod, const_pow, const_shl
 
 SYNTH_LOCAL_LOOP_PREFIX = "__vt_local_for_"
@@ -619,6 +619,7 @@ def _inline_instances(
                 f"'{inst.instance_name}'. Call link_instances() first or "
                 f"pass a Design to flatten_module()."
             )
+        expand_wildcard_connections(inst, sub)  # (`.*`; link_instances does it too, for a linked design)
 
         # Build hierarchical prefix (e.g. "u1" or "u1.u2")
         prefix = f"{parent_prefix}{inst.instance_name}" if parent_prefix else inst.instance_name
@@ -2246,6 +2247,8 @@ def _build_type_width_map(module: Module, env: dict[str, int | str] | None = Non
     for td in typedefs:
         if td.struct_type is not None:
             type_widths[td.name] = _struct_total_width(td.struct_type, type_widths)
+        elif getattr(td, "union_type", None) is not None:
+            type_widths[td.name] = max((_resolved_field_width(f, type_widths) for f in td.union_type.fields), default=1)
     return type_widths
 
 
@@ -2272,6 +2275,8 @@ def _resolved_field_width(field, type_widths: dict[str, int]) -> int:
         bare = data_type.rsplit("::", 1)[-1]
         if bare in type_widths:
             return type_widths[bare]
+    if data_type in INTEGER_ATOM_WIDTHS:  # (`int n;` was 1 bit wide)
+        return INTEGER_ATOM_WIDTHS[data_type]
     return 1
 
 
@@ -2521,7 +2526,21 @@ def _build_struct_env(module: Module) -> tuple[dict[str, StructLayout], dict[str
     if typedefs:
         for td in typedefs:
             st = getattr(td, "struct_type", None)
-            if st is None or not st.packed:
+            union = getattr(td, "union_type", None)
+            # (Unpacked too: a member is always an integral type in the
+            # model, so a packed layout reads and writes it the same. An
+            # unpacked struct had no layout: `p.f` was an undeclared
+            # hierarchical name, which vm/vm-fast and compiled dropped.)
+            if st is None and union is not None:
+                # A union: every member at bit 0 (IEEE 1800-2017 7.3.1). It
+                # had no layout -- a member write was lost, and the variable
+                # was 1 bit wide.
+                struct_defs[td.name] = union
+                members = {f.name: (0, _resolved_field_width(f, type_widths)) for f in union.fields}
+                total = max((w for _, w in members.values()), default=1)
+                type_map[td.name] = StructLayout(name=td.name, total_width=total, fields=members)
+                continue
+            if st is None:
                 continue
             struct_defs[td.name] = st
             layout_fields: dict[str, tuple[int, int]] = {}
@@ -2811,6 +2830,16 @@ def _resolve_qualified_values(
         ident.package_scoped = False
 
 
+_ENUM_BASE_KINDS = {
+    "int": VariableKind.INT,
+    "integer": VariableKind.INTEGER,
+    "byte": VariableKind.BYTE,
+    "shortint": VariableKind.SHORTINT,
+    "longint": VariableKind.LONGINT,
+    "bit": VariableKind.BIT,
+}
+
+
 def _resolve_typedef_widths(module: Module) -> None:
     """Resolve widths for ports/nets/variables whose type is a typedef with a known Range.
 
@@ -2829,6 +2858,7 @@ def _resolve_typedef_widths(module: Module) -> None:
 
     # Build typedef map: name -> Range (resolved or raw)
     td_width_map: dict[str, Range] = {}
+    enum_kinds: dict[str, VariableKind] = {}  # (enum typedef -> its base type's kind, when not logic/reg)
     struct_typedefs: list = []
     for td in typedefs:
         # Simple type alias: typedef logic [N:M] name_t;
@@ -2838,16 +2868,28 @@ def _resolve_typedef_widths(module: Module) -> None:
             continue
         # Enum typedef: typedef enum logic [N:M] { ... } name_t;
         et = getattr(td, "enum_type", None)
-        if et is not None and getattr(et, "width", None) is not None:
-            td_width_map[td.name] = et.width
+        if et is not None:
+            base = et.base_type or "int"  # (IEEE 6.19: the default base type is int)
+            if base in _ENUM_BASE_KINDS:
+                enum_kinds[td.name] = _ENUM_BASE_KINDS[base]
+            if getattr(et, "width", None) is not None:
+                td_width_map[td.name] = et.width
+            elif base in INTEGER_ATOM_WIDTHS:  # (`enum {A, B, C}` was 1 bit wide: `C` read 0)
+                td_width_map[td.name] = Range(Literal(INTEGER_ATOM_WIDTHS[base] - 1), Literal(0))
             continue
         # Packed struct typedef: typedef struct packed { ... } name_t;
-        st = getattr(td, "struct_type", None)
-        if st is not None and getattr(st, "packed", False):
+        st = getattr(td, "struct_type", None) or getattr(td, "union_type", None)
+        if st is not None:  # (packed or not: see _build_struct_env)
             struct_typedefs.append(td)
 
     # Build parameter environment for evaluating Range expressions
     env = _build_param_env(module)
+    from .sv_functions import iter_nodes  # noqa: PLC0415
+
+    module_vars = {id(v) for v in module.variables}
+    local_variables = [
+        n for n in iter_nodes(module, set()) if isinstance(n, Variable) and id(n) not in module_vars and n.type_name
+    ]
 
     # Resolve alias/enum type widths to concrete Ranges first (needed for struct fields)
     resolved_widths: dict[str, int] = {}
@@ -2861,7 +2903,8 @@ def _resolve_typedef_widths(module: Module) -> None:
 
     # Now resolve struct typedefs — struct fields may reference other typedefs
     for td in struct_typedefs:
-        st = td.struct_type
+        st = td.struct_type or td.union_type
+        is_union = td.struct_type is None
         total = 0
         ok = True
         for fld in st.fields:
@@ -2869,7 +2912,8 @@ def _resolve_typedef_widths(module: Module) -> None:
                 try:
                     msb = _eval_const_expr(fld.width.msb, env)
                     lsb = _eval_const_expr(fld.width.lsb, env)
-                    total += int(msb) - int(lsb) + 1
+                    fw = int(msb) - int(lsb) + 1
+                    total = max(total, fw) if is_union else total + fw
                     continue
                 except (ValueError, TypeError):
                     pass
@@ -2880,14 +2924,14 @@ def _resolve_typedef_widths(module: Module) -> None:
                 fw = resolved_widths[dt]
             elif dt and f"$bits:{dt}" in env:
                 fw = env[f"$bits:{dt}"]
-            elif dt in ("logic", "bit", "reg"):
-                fw = 1
+            elif dt in INTEGER_ATOM_WIDTHS:  # (`int n;` was 1 bit wide)
+                fw = INTEGER_ATOM_WIDTHS[dt]
             else:
-                fw = 1
+                fw = 1  # (logic/bit/reg)
             # Set the resolved width on the field so _field_width/compute_layout work
             if fw > 1 and fld.width is None:
                 fld.width = Range(Literal(fw - 1), Literal(0))
-            total += fw
+            total = max(total, fw) if is_union else total + fw
         if ok and total > 0:
             td_width_map[td.name] = Range(Literal(total - 1), Literal(0))
             resolved_widths[td.name] = total
@@ -2937,13 +2981,28 @@ def _resolve_typedef_widths(module: Module) -> None:
                 if bare == td_name:
                     net.width = resolved_range
 
-        # Resolve variable widths
+        # Resolve variable widths (module variables; and block, function and
+        # task locals, which kept 1 bit: `initial begin e v = B; ...`)
         for var in module.variables:
             tn = getattr(var, "type_name", None)
             if tn is not None:
                 bare = tn.rsplit("::", 1)[-1] if "::" in tn else tn
                 if bare == td_name:
                     var.width = resolved_range
+        for var in local_variables:
+            tn = var.type_name
+            if tn is not None and tn.rsplit("::", 1)[-1] == td_name and var.width is None:
+                var.width = resolved_range
+
+    # An enum's base type: `enum {..}` and `enum bit [1:0] {..}` are 2-state
+    # (they started as x), `enum {..}` / `enum byte {..}` signed.
+    for var in [*module.variables, *local_variables]:
+        tn = getattr(var, "type_name", None)
+        kind = enum_kinds.get(tn.rsplit("::", 1)[-1]) if tn else None
+        if kind is not None and var.kind in (VariableKind.LOGIC, VariableKind.REG):
+            var.kind = kind
+            if kind in SIGNED_KINDS:
+                var.signed = True
 
 
 def _next_genblk(unnamed_ct: list[int]) -> str:

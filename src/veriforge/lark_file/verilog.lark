@@ -296,6 +296,7 @@ module_or_generate_item_declaration: net_declaration
     | task_declaration
     | function_declaration
     | sv_type_declaration
+    | anonymous_type_declaration
 
 // BNF: non_port_module_item ::=
 //     module_or_generate_item
@@ -674,6 +675,14 @@ sv_type_declaration: SV_TYPE_NAME dimension* sv_type_var_id ("," sv_type_var_id)
 SV_TYPE_NAME: /(?!(?:const|var|pulsestyle_ondetect|pulsestyle_onevent|noshowcancelled|showcancelled|always_latch|endinterface|endprimitive|always_comb|endfunction|endgenerate|macromodule|endpackage|endspecify|localparam|always_ff|automatic|endconfig|endmodule|interface|kw_notif1|parameter|primitive|specparam|deassign|defparam|endtable|function|generate|instance|priority|pulldown|realtime|rtranif0|rtranif1|scalared|shortint|unsigned|vectored|default|disable|endcase|endtask|forever|include|initial|integer|liblist|library|longint|modport|negedge|package|posedge|release|specify|strong0|strong1|supply0|supply1|tranif0|tranif1|typedef|unique0|always|assign|bufif0|bufif1|config|design|export|genvar|highz0|highz1|ifnone|import|inside|medium|module|notif0|output|packed|pullup|repeat|return|signed|struct|triand|trireg|unique|begin|casex|casez|event|force|inout|input|large|logic|pull0|pull1|rcmos|rnmos|rpmos|rtran|small|table|trior|union|uwire|weak0|weak1|while|byte|case|cell|cmos|edge|else|enum|fork|join_any|join_none|join|nand|nmos|pmos|real|task|time|tran|tri0|tri1|void|wait|wand|wire|xnor|and|bit|buf|end|for|int|nor|not|reg|tri|use|wor|xor|if|or)(?![a-zA-Z0-9_$]))[a-zA-Z_][a-zA-Z0-9_$]*/
 // SUPPORT: YES
 sv_type_var_id: VARIABLE_IDENTIFIER dimension* ( "=" expression )?  // `n_t s = '{a: 1, b: 2};` (IEEE: any expression)
+
+// SV: a variable of an anonymous enum/struct/union type (IEEE 1800-2017
+// 6.19, 7.2): the builder makes it a typedef marked `anonymous` (named
+// after the first variable) and the variables of that type.
+// EXAMPLE: enum logic [1:0] {IDLE, RUN} state, state_q;
+// EXAMPLE: struct packed { logic v; logic [7:0] d; } bus;
+// SUPPORT: YES
+anonymous_type_declaration: (enum_declaration | struct_declaration | union_declaration) dimension* sv_type_var_id ("," sv_type_var_id)* ";"
 
 // BNF: time_declaration ::= time list_of_variable_identifiers ;
 // PRIORITY: LOW
@@ -1478,6 +1487,7 @@ ordered_port_connection: attribute_instance* expression?
 // `.clk` alone (SV) means `.clk(clk)`; aliased so it isn't read as `.clk()` (unconnected).
 named_port_connection: attribute_instance* "." PORT_IDENTIFIER "(" expression? ")"
     | attribute_instance* "." PORT_IDENTIFIER -> implicit_named_port_connection
+    | attribute_instance* "." "*" -> wildcard_port_connection  // (`.*`, IEEE 1800-2017 23.3.2.4)
 
 // SECTION: A.4.2 Generate construct
 // BNF: generate_region ::=
@@ -2217,6 +2227,8 @@ loop_statement: KW_FOREVER statement_or_null
     | KW_WHILE "(" expression ")" statement_or_null
     | KW_FOR "(" variable_assignment ";" expression ";" variable_assignment ")" statement_or_null
     | KW_FOR "(" for_variable_declaration ";" expression ";" variable_assignment ")" statement_or_null
+    | KW_DO statement_or_null KW_WHILE "(" expression ")" ";"
+    | KW_FOREACH "(" foreach_header ")" statement_or_null
 // Matched variant (see "Dangling-else disambiguation" above
 // `statement_or_null`) for use as an if-then-branch.
 matched_loop_statement: KW_FOREVER matched_statement_or_null
@@ -2224,6 +2236,16 @@ matched_loop_statement: KW_FOREVER matched_statement_or_null
     | KW_WHILE "(" expression ")" matched_statement_or_null
     | KW_FOR "(" variable_assignment ";" expression ";" variable_assignment ")" matched_statement_or_null
     | KW_FOR "(" for_variable_declaration ";" expression ";" variable_assignment ")" matched_statement_or_null
+    | KW_DO statement_or_null KW_WHILE "(" expression ")" ";"
+    | KW_FOREACH "(" foreach_header ")" matched_statement_or_null
+// SV: foreach ( array [ loop_variables ] ) (IEEE 1800-2017 12.7.3): the
+// array (a hierarchical name) and its index variables, one per dimension
+// (`a[i, j]`; `a[i][j]` is accepted too); an empty slot skips a dimension.
+// EXAMPLE: mem[i, j]
+// SUPPORT: YES
+foreach_header: hierarchical_identifier "[" foreach_loop_vars "]" ( "[" foreach_loop_vars "]" )*
+foreach_loop_vars: foreach_loop_var ( "," foreach_loop_var )*
+foreach_loop_var: VARIABLE_IDENTIFIER?
 // SV: for-loop with inline variable declaration
 // EXAMPLE: int unsigned i = 0
 // SUPPORT: YES
@@ -3809,6 +3831,8 @@ KW_EVENT: /event(?![a-zA-Z0-9_$])/
 KW_FOR: /for(?![a-zA-Z0-9_$])/
 KW_FORCE: /force(?![a-zA-Z0-9_$])/
 KW_FOREVER: /forever(?![a-zA-Z0-9_$])/
+KW_FOREACH: /foreach(?![a-zA-Z0-9_$])/
+KW_DO: /do(?![a-zA-Z0-9_$])/
 KW_FORK: /fork(?![a-zA-Z0-9_$])/
 KW_FUNCTION: /function(?![a-zA-Z0-9_$])/
 KW_GENERATE: /generate(?![a-zA-Z0-9_$])/

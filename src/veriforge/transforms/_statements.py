@@ -35,6 +35,8 @@ from ..model.statements import (
     TaskEnable,
     WaitStatement,
     WhileLoop,
+    DoWhileLoop,
+    ForeachLoop,
 )
 from ..model.variables import Variable
 from ._tree_utils import _collect_real_number_text, _collect_text, _loc_from_tree
@@ -48,7 +50,7 @@ TokenToExpressionFn = Callable[[Token, str | None], Expression]
 
 _ELSE = "else"
 _CASE_TYPES = frozenset({"case", "casex", "casez"})
-_LOOP_TYPES = frozenset({"for", "while", "forever", "repeat"})
+_LOOP_TYPES = frozenset({"for", "while", "forever", "repeat", "do", "foreach"})
 _POSEDGE = "posedge"
 _NEGEDGE = "negedge"
 _LEVEL = "level"
@@ -652,7 +654,12 @@ def _extract_loop_statement(
             token_str = str(child).lower()
             if token_str in _LOOP_TYPES:
                 loop_type = token_str
+                break  # (the leading keyword: `do ... while (c);` has both)
 
+    if loop_type == "do":
+        return _extract_do_while_loop(tree, source_file, loc, callbacks)
+    if loop_type == "foreach":
+        return _extract_foreach_loop(tree, source_file, loc, callbacks)
     if loop_type == "for":
         return _extract_for_loop(tree, source_file, loc, callbacks)
     if loop_type == "while":
@@ -834,6 +841,53 @@ def _extract_while_loop(
                 body = _loop_body(child, source_file, callbacks)
 
     return WhileLoop(condition=condition or Identifier("?"), body=body, loc=loc)
+
+
+def _extract_do_while_loop(
+    tree: Tree,
+    source_file: str | None,
+    loc: SourceLocation,
+    callbacks: _StatementCallbacks,
+) -> DoWhileLoop:
+    """Extract DoWhileLoop from loop_statement with 'do'."""
+    condition: Expression | None = None
+    body: Statement | None = None
+    for child in tree.children:
+        if isinstance(child, Tree):
+            if child.data == "expression" and condition is None:
+                condition = callbacks.build_expression(child, source_file)
+            elif child.data in _LOOP_BODY_KINDS and body is None:
+                body = _loop_body(child, source_file, callbacks)
+    return DoWhileLoop(condition=condition or Identifier("?"), body=body, loc=loc)
+
+
+def _extract_foreach_loop(
+    tree: Tree,
+    source_file: str | None,
+    loc: SourceLocation,
+    callbacks: _StatementCallbacks,
+) -> ForeachLoop:
+    """Extract ForeachLoop from loop_statement with 'foreach'."""
+    array: Expression = Identifier("?")
+    loop_vars: list[str | None] = []
+    body: Statement | None = None
+    for child in tree.children:
+        if not isinstance(child, Tree):
+            continue
+        if child.data == "foreach_header":
+            for part in child.children:
+                if not isinstance(part, Tree):
+                    continue
+                if part.data == "hierarchical_identifier":
+                    names = [str(t) for t in part.children if isinstance(t, Token)]
+                    array = Identifier(names[-1], hierarchy=names[:-1] or None, loc=loc)
+                elif part.data == "foreach_loop_vars":
+                    for var in part.children:
+                        tokens = [t for t in getattr(var, "children", []) if isinstance(t, Token)]
+                        loop_vars.append(str(tokens[0]) if tokens else None)
+        elif child.data in _LOOP_BODY_KINDS:
+            body = _loop_body(child, source_file, callbacks)
+    return ForeachLoop(array=array, loop_vars=loop_vars, body=body, loc=loc)
 
 
 def _extract_forever_loop(

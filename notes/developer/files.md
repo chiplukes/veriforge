@@ -103,6 +103,8 @@ src/veriforge/
 │   ├── reals.py          # real/realtime lowering: 64-bit IEEE 754 bit patterns, $__vf_real operations incl. the real math functions (lower_reals, real_op)
 │   ├── display_format.py # $display-family formatting (Icarus conventions), %m scope names, display-arg lowering
 │   ├── file_io.py        # $fopen/$fclose/$fgetc/$fgets/$fscanf/$fseek/$feof/... file table (FileTable, C stdio semantics)
+│   ├── loops.py          # foreach / do-while as for / while loops (lower_loops)
+│   ├── enum_methods.py   # SV enum methods (first/last/num/next/prev/name) as plain expressions (lower_enum_methods)
 │   ├── strings.py        # SV string variables as 1024-byte vectors: methods, concat, compare, $sformatf (lower_strings)
 │   ├── scanf.py          # $sscanf / $fscanf / $value$plusargs input conversion (scan: %d %h %o %b %s %c %e %f %g, x/z digits)
 │   ├── severity.py       # $info/$warning/$error/$fatal lowered to marked $display (+ $finish)

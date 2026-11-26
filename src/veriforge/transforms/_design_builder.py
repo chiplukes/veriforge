@@ -19,7 +19,7 @@ from ..model.package import ImportDecl, Package
 from ..model.parameters import Parameter
 from ..model.ports import Port, PortDirection
 from ..model.specify import SpecifyBlock
-from ..model.sv_types import TypedefDecl
+from ..model.sv_types import ANONYMOUS_TYPE_PREFIX, TypedefDecl
 from ..model.variables import Variable, VariableKind
 from ._tree_utils import _loc_from_tree
 
@@ -755,9 +755,37 @@ def _extract_non_declaration_module_item(  # noqa: PLR0912
         items.imports.extend(callbacks.extract_import_declaration(node, source_file))
     elif node.data == "sv_type_declaration":
         items.variables.extend(callbacks.extract_sv_type_declaration(node, source_file))
+    elif node.data == "anonymous_type_declaration":
+        typedef, variables = _anonymous_type_declaration(node, source_file, callbacks)
+        _append_optional(items.typedefs, typedef)
+        items.variables.extend(variables)
     else:
         loc = _loc_from_tree(node, source_file)
         raise ValueError(f"Unhandled module item node '{node.data}' at {loc}")
+
+
+def _anonymous_type_declaration(
+    node: Tree, source_file: str | None, callbacks: _DesignBuilderCallbacks
+) -> tuple[TypedefDecl | None, list[Variable]]:
+    """`enum {A, B} c, d;`: a typedef marked anonymous, named after the first
+    variable, and the variables of that type (through the ordinary typedef
+    and typed-declaration extractors, on the equivalent trees)."""
+    type_tree, *rest = node.children
+    first = next(
+        str(t)
+        for c in rest
+        if isinstance(c, Tree) and c.data == "sv_type_var_id"
+        for t in c.children
+        if isinstance(t, Token) and t.type == "VARIABLE_IDENTIFIER"
+    )
+    name = f"{ANONYMOUS_TYPE_PREFIX}{first}"
+    typedef = callbacks.extract_typedef_declaration(
+        Tree("typedef_declaration", [type_tree, Token("VARIABLE_IDENTIFIER", name)], meta=node.meta), source_file
+    )
+    if typedef is not None:
+        typedef.anonymous = True
+    decl = Tree("sv_type_declaration", [Token("SV_TYPE_NAME", name), *rest], meta=node.meta)
+    return typedef, callbacks.extract_sv_type_declaration(decl, source_file)
 
 
 def _append_optional(target: list, item) -> None:

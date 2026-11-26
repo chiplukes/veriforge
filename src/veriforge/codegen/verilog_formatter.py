@@ -51,11 +51,21 @@ from ..model.statements import (
     TaskEnable,
     WaitStatement,
     WhileLoop,
+    DoWhileLoop,
+    ForeachLoop,
 )
 from ..model.variables import Variable
 from ..model.variables import INTEGER_ATOM_WIDTHS
 from .format_style import FormatStyle
-from .verilog_emitter import delay_text, emit_expression, emit_intra_timing, select_scope, split_dimensions
+from .verilog_emitter import (
+    delay_text,
+    emit_expression,
+    emit_intra_timing,
+    foreach_header,
+    port_connection_texts,
+    select_scope,
+    split_dimensions,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -385,6 +395,10 @@ class VerilogFormatter:
             return self._while_loop(stmt, ci)
         if isinstance(stmt, ForeverLoop):
             return self._forever_loop(stmt, ci)
+        if isinstance(stmt, DoWhileLoop):
+            return self._do_while_loop(stmt, ci)
+        if isinstance(stmt, ForeachLoop):
+            return self._controlled_body(f"{ci}foreach ({foreach_header(stmt)})", stmt.body, ci)
         if isinstance(stmt, RepeatLoop):
             return self._repeat_loop(stmt, ci)
         if isinstance(stmt, SystemTaskCall):
@@ -572,6 +586,13 @@ class VerilogFormatter:
 
     def _while_loop(self, stmt: WhileLoop, ci: str) -> str:
         return self._controlled_body(f"{ci}while ({emit_expression(stmt.condition)})", stmt.body, ci)
+
+    def _do_while_loop(self, stmt: DoWhileLoop, ci: str) -> str:
+        text = self._controlled_body(f"{ci}do", stmt.body, ci)
+        cond = f"while ({emit_expression(stmt.condition)});"
+        if text.endswith("end"):  # (`end while (c);`)
+            return f"{text} {cond}"
+        return f"{text}\n{ci}{cond}"
 
     def _forever_loop(self, stmt: ForeverLoop, ci: str) -> str:
         return self._controlled_body(f"{ci}forever", stmt.body, ci)
@@ -1045,22 +1066,8 @@ class VerilogFormatter:
 
     @staticmethod
     def _port_connections(connections: list[PortConnection]) -> str:
-        strs: list[str] = []
-        for c in connections:
-            if c.is_named:
-                expr = emit_expression(c.expression) if c.expression is not None else ""
-                strs.append(f".{c.port_name}({expr})")
-            else:
-                strs.append(emit_expression(c.expression) if c.expression is not None else "")
-        return ", ".join(strs)
+        return ", ".join(port_connection_texts(connections))
 
     @staticmethod
     def _port_connection_list(connections: list[PortConnection]) -> list[str]:
-        strs: list[str] = []
-        for c in connections:
-            if c.is_named:
-                expr = emit_expression(c.expression) if c.expression is not None else ""
-                strs.append(f".{c.port_name}({expr})")
-            else:
-                strs.append(emit_expression(c.expression) if c.expression is not None else "")
-        return strs
+        return port_connection_texts(connections)

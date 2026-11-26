@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from lark import Token, Tree
 
 from ..model.expressions import Expression, Identifier, Range
-from ..model.instances import DefParam, Instance, ParameterBinding, PortConnection
+from ..model.instances import WILDCARD_PORT, DefParam, Instance, ParameterBinding, PortConnection
 from ._tree_utils import _loc_from_tree
 
 BuildExpressionFn = Callable[[Tree, str | None], Expression]
@@ -243,6 +243,9 @@ def _extract_port_connections(
         if isinstance(child, Tree):
             if child.data in ("named_port_connection", "implicit_named_port_connection"):
                 connections.append(_extract_named_port_connection(child, source_file, build_expression))
+            elif child.data == "wildcard_port_connection":
+                loc = _loc_from_tree(child, source_file)
+                connections.append(PortConnection(port_name=WILDCARD_PORT, is_named=True, loc=loc))
             elif child.data == "ordered_port_connection":
                 connections.append(_extract_ordered_port_connection(child, source_file, build_expression))
 

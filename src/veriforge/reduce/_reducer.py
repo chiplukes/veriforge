@@ -42,6 +42,8 @@ from ..model.statements import (
     Statement,
     WaitStatement,
     WhileLoop,
+    DoWhileLoop,
+    ForeachLoop,
 )
 
 if TYPE_CHECKING:
@@ -173,7 +175,20 @@ def _statement_replacements(stmt: Statement) -> list[Any]:
         out += [s for s in (stmt.then_body, stmt.else_body) if s is not None]
     elif isinstance(stmt, CaseStatement):
         out += [item.body for item in stmt.items if item.body is not None]
-    elif isinstance(stmt, (ForLoop, WhileLoop, RepeatLoop, ForeverLoop, DelayControl, EventControl, WaitStatement)):
+    elif isinstance(
+        stmt,
+        (
+            ForLoop,
+            WhileLoop,
+            DoWhileLoop,
+            ForeachLoop,
+            RepeatLoop,
+            ForeverLoop,
+            DelayControl,
+            EventControl,
+            WaitStatement,
+        ),
+    ):
         if stmt.body is not None:
             out.append(stmt.body)
     elif isinstance(stmt, (SeqBlock, ParBlock)) and len(stmt.statements) == 1 and not stmt.local_vars:

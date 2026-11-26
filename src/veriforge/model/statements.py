@@ -312,6 +312,83 @@ class WhileLoop(Statement):
         return d
 
 
+class DoWhileLoop(Statement):
+    """do body while (condition); -- the body runs once before the first test
+    (SystemVerilog, IEEE 1800-2017 12.7.5)."""
+
+    __slots__ = ("body", "condition")
+
+    def __init__(
+        self,
+        condition: Expression,
+        body: Statement | None,
+        *,
+        loc: SourceLocation | None = None,
+    ):
+        super().__init__(loc=loc)
+        self.condition = condition
+        self.body = body
+
+    def __repr__(self) -> str:
+        return f"DoWhileLoop({self.condition!r})"
+
+    def _child_nodes(self) -> list[VerilogNode]:
+        nodes: list[VerilogNode] = [self.condition]
+        if self.body:
+            nodes.append(self.body)
+        return nodes
+
+    def to_dict(self) -> dict:
+        d = super().to_dict()
+        d["type"] = "DoWhileLoop"
+        d["condition"] = self.condition.to_dict()
+        if self.body:
+            d["body"] = self.body.to_dict()
+        return d
+
+
+class ForeachLoop(Statement):
+    """foreach (array[i, j]) body (SystemVerilog, IEEE 1800-2017 12.7.3).
+
+    *loop_vars* holds one index variable name per dimension, left to right
+    (None for a skipped dimension, ``a[, j]``); each is an implicitly
+    declared ``int`` local to the loop.
+    """
+
+    __slots__ = ("array", "body", "loop_vars")
+
+    def __init__(
+        self,
+        array: Expression,
+        loop_vars: list[str | None],
+        body: Statement | None,
+        *,
+        loc: SourceLocation | None = None,
+    ):
+        super().__init__(loc=loc)
+        self.array = array
+        self.loop_vars = loop_vars
+        self.body = body
+
+    def __repr__(self) -> str:
+        return f"ForeachLoop({self.array!r}, {self.loop_vars!r})"
+
+    def _child_nodes(self) -> list[VerilogNode]:
+        nodes: list[VerilogNode] = [self.array]
+        if self.body:
+            nodes.append(self.body)
+        return nodes
+
+    def to_dict(self) -> dict:
+        d = super().to_dict()
+        d["type"] = "ForeachLoop"
+        d["array"] = self.array.to_dict()
+        d["loop_vars"] = list(self.loop_vars)
+        if self.body:
+            d["body"] = self.body.to_dict()
+        return d
+
+
 class ForeverLoop(Statement):
     """forever body"""
 

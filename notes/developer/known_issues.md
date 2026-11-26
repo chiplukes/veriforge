@@ -61,6 +61,45 @@ simulation, so all four engines run them the same way (Icarus-checked,
   `type(...)` fails at elaboration on every engine
   (`elaborate._validate_hierarchical_calls`); it used to read x on reference.
 
+### Enum methods
+
+**Status**: Fixed with limits (2026-11-25). `first`/`last`/`num`/`next`/`prev`/`name`
+on an enum-typed variable or port are lowered to plain expressions
+(`sim/enum_methods.py`, every engine). Limits:
+
+- Only a variable whose declared type is an enum typedef: a struct field or
+  array element of an enum type, a method chain (`v.first.name`), or an
+  anonymous `enum {...} v;` (doesn't parse) still raises.
+- `next(k)`/`prev(k)` need a constant *k* (NotImplementedError otherwise).
+- `name()` returns a string, so a process using it runs on the reference
+  executor (as every string function).
+- A port of a 2-state enum type is not made 2-state (a variable is).
+
+### Struct members with several packed dimensions; the formatter and typedefs
+
+**Status**: Open (2026-11-25).
+
+- A struct or union member with more than one packed dimension
+  (`logic [1:0][3:0] n;`) keeps only its last range (`_parse_enum_base_type`):
+  it is 4 bits wide, so the layout and `s.n[1]` are wrong on every engine.
+  Struct fields have no packed sub-dimensions in the model.
+- `format_design` (verilog_formatter) prints no typedefs, and a
+  typedef-typed variable as `logic` (`e_t c;` becomes `logic c;`): the
+  formatted text loses the types. `emit_design` keeps them.
+- An anonymous `enum`/`struct`/`union` variable is supported only as a
+  module item (not a block, function or package local), and `.*` only in a
+  module instance (`TypedefDecl.anonymous`, `expand_wildcard_connections`).
+- `break`/`continue` don't parse; `final` blocks and `i++`/`(a = b)` inside
+  expressions don't either.
+- A signed struct member (`int n;`, `byte b;`, `logic signed [3:0] s;`)
+  reads unsigned on every engine (`v.n = -3` prints 4294967293; Icarus
+  -3): the layouts (`StructLayout.fields`) hold offset and width only, and
+  each engine reads them itself.
+- `force` of a hierarchical variable (`force u_flop.q = 0;`, the flop's
+  clocked `q <= d` in the child) doesn't stop the clocked write on any
+  engine, and compiled differs from reference with random inputs (sv-tests
+  10.6.2, which parses since `.*` does).
+
 ### System tasks and functions: what is still missing
 
 **Status**: Open (2026-11-23). A process calling a system task or function

@@ -16,6 +16,9 @@ if TYPE_CHECKING:
     from .ports import Port
 
 
+WILDCARD_PORT = "*"
+
+
 class PortConnection(VerilogNode):
     """A port connection on a module instance.
 
@@ -24,7 +27,7 @@ class PortConnection(VerilogNode):
     Unconnected: .data()          port_name="data", expression=None, is_named=True
     """
 
-    __slots__ = ("expression", "is_named", "port_name", "resolved_port")
+    __slots__ = ("expression", "from_wildcard", "is_named", "port_name", "resolved_port")
 
     def __init__(
         self,
@@ -32,15 +35,23 @@ class PortConnection(VerilogNode):
         port_name: str | None = None,
         expression: Expression | None = None,
         is_named: bool = True,
+        from_wildcard: bool = False,
         loc: SourceLocation | None = None,
     ):
         super().__init__(loc=loc)
         self.port_name = port_name
         self.expression = expression
         self.is_named = is_named
+        # `.*`: until the child module is known, one connection named
+        # WILDCARD_PORT; then (`expand_wildcard_connections`) a `.p(p)` for
+        # each port not connected by name, marked *from_wildcard* (the
+        # emitter prints them as `.*` again).
+        self.from_wildcard = from_wildcard
         self.resolved_port: Port | None = None  # Populated by Layer 3 analysis
 
     def __repr__(self) -> str:
+        if self.port_name == WILDCARD_PORT:
+            return "PortConnection(.*)"
         if self.is_named:
             expr_str = "unconnected" if self.expression is None else repr(self.expression)
             return f"PortConnection(.{self.port_name}({expr_str}))"
@@ -58,6 +69,8 @@ class PortConnection(VerilogNode):
         if self.expression is not None:
             d["expression"] = self.expression.to_dict()
         d["is_named"] = self.is_named
+        if self.from_wildcard:
+            d["from_wildcard"] = True
         return d
 
 
@@ -200,3 +213,22 @@ class Instance(VerilogNode):
         if self.attributes:
             d["attributes"] = dict(self.attributes)
         return d
+
+
+# cm:2b7d90
+def expand_wildcard_connections(instance: Instance, child: Module) -> None:
+    """Replace *instance*'s ``.*`` placeholder with a ``.p(p)`` connection
+    (marked ``from_wildcard``) for every port of *child* not connected by
+    name (IEEE 1800-2017 23.3.2.4), in place; no-op without one."""
+    conns = instance.port_connections
+    wild = next((c for c in conns if c.port_name == WILDCARD_PORT), None)
+    if wild is None:
+        return
+    named = {c.port_name for c in conns if c.is_named}
+    expanded = [
+        PortConnection(port_name=p.name, expression=Identifier(p.name, loc=wild.loc), from_wildcard=True, loc=wild.loc)
+        for p in child.ports
+        if p.name not in named
+    ]
+    i = conns.index(wild)
+    instance.port_connections = [*conns[:i], *expanded, *conns[i + 1 :]]

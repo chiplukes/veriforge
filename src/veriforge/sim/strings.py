@@ -309,7 +309,9 @@ def lower_strings(module: Module) -> Module:
             replacements[id(node)] = BlockingAssign(target, _call("$sformatf", *rest), loc=node.loc)
     if replacements:
         _replace_statements(module, replacements, set())
-    if not _declare(module):
+    if not _declare(module) and not any(
+        isinstance(n, FunctionCall) and n.name in STRING_RESULT_FUNCTIONS for n in iter_nodes(module, set())
+    ):  # (no strings: a string-result call, `v.name()` (enum_methods) or `$sformatf`, still makes `{...}` one)
         return module
     names = StringNames(module)
 

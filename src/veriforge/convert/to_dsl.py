@@ -74,6 +74,8 @@ from ..model.statements import (
     TaskEnable,
     WaitStatement,
     WhileLoop,
+    DoWhileLoop,
+    ForeachLoop,
 )
 from ..model.sv_types import StructType, TypedefDecl, UnionType
 from ..model.variables import Variable, VariableKind
@@ -521,6 +523,10 @@ def _stmt_to_lines(stmt: Statement, depth: int = 0, mv: str = "m") -> list[str]:
     # --- Unsupported loops ---
     if isinstance(stmt, WhileLoop):
         return _unsupported_stmt(pfx, "while loop")
+    if isinstance(stmt, DoWhileLoop):
+        return _unsupported_stmt(pfx, "do-while loop")
+    if isinstance(stmt, ForeachLoop):
+        return _unsupported_stmt(pfx, "foreach loop")
     if isinstance(stmt, ForeverLoop):
         return _unsupported_stmt(pfx, "forever loop")
     if isinstance(stmt, RepeatLoop):

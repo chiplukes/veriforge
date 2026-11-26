@@ -54,7 +54,7 @@ from ..model.generate import (
     GenerateIf,
     GenvarDecl,
 )
-from ..model.instances import DefParam, Instance, ParameterBinding, PortConnection
+from ..model.instances import WILDCARD_PORT, DefParam, Instance, ParameterBinding, PortConnection
 from ..model.specify import SpecifyBlock
 from ..model.sv_types import EnumType, StructType, TypedefDecl, UnionType
 from ..model.interface import Interface, Modport
@@ -84,6 +84,8 @@ from ..model.statements import (
     TaskEnable,
     WaitStatement,
     WhileLoop,
+    DoWhileLoop,
+    ForeachLoop,
 )
 from ..model.variables import INTEGER_ATOM_WIDTHS, SIGNED_KINDS, Variable, VariableKind
 
@@ -343,8 +345,10 @@ def _emit_module(module: Module, *, indent: str, emit_comments: bool) -> str:  #
         body_items.append(_emit_import(imp, indent))
 
     # Typedefs
+    inline_types = _inline_anonymous_types(module, indent)
     for td in module.typedefs:
-        body_items.append(_emit_typedef(td, indent))
+        if td.name not in inline_types:
+            body_items.append(_emit_typedef(td, indent))
 
     # Nets
     folded = _net_decl_assigns(module) if _style().net_decl_assign else {}
@@ -369,7 +373,7 @@ def _emit_module(module: Module, *, indent: str, emit_comments: bool) -> str:  #
         if emit_comments:
             body_items.extend(_emit_leading_comments(v, indent))
         body_items.extend(_emit_attributes(v, indent))
-        item = _emit_variable(v, indent)
+        item = _emit_variable(v, indent, type_text=inline_types.get(v.type_name or ""))
         if emit_comments:
             trailing = _get_trailing_comment_text(v)
             if trailing:
@@ -821,10 +825,33 @@ def _emit_net(net: Net, indent: str, assign_rhs: Expression | None = None) -> st
     return " ".join(parts) + ";"
 
 
-def _emit_variable(var: Variable, indent: str) -> str:
-    """Emit a variable declaration."""
+def _inline_anonymous_types(module: Module, indent: str) -> dict[str, str]:
+    """Anonymous typedefs (`enum {A, B} v;`) used by exactly one module
+    variable: name -> the type's text, printed at that variable instead of
+    the typedef. (One shared by several variables is printed as a typedef:
+    repeating it would declare its members twice.)"""
+    uses: dict[str, int] = {}
+    for v in module.variables:
+        if v.type_name:
+            uses[v.type_name] = uses.get(v.type_name, 0) + 1
+    out: dict[str, str] = {}
+    for td in module.typedefs:
+        if not getattr(td, "anonymous", False) or uses.get(td.name) != 1:
+            continue
+        if td.enum_type is not None:
+            out[td.name] = _emit_enum_type(td.enum_type)
+        elif td.struct_type is not None:
+            out[td.name] = _emit_struct_or_union_type(td.struct_type, "struct", indent)
+        elif td.union_type is not None:
+            out[td.name] = _emit_struct_or_union_type(td.union_type, "union", indent)
+    return out
+
+
+def _emit_variable(var: Variable, indent: str, *, type_text: str | None = None) -> str:
+    """Emit a variable declaration (*type_text*: an anonymous type, printed
+    in place of its invented name)."""
     if var.type_name:
-        parts = [f"{indent}{var.type_name}"]
+        parts = [f"{indent}{type_text or var.type_name}"]
     else:
         parts = [f"{indent}{var.kind.value}"]
         # Only where it differs from the kind's default (`integer` is signed).
@@ -920,7 +947,7 @@ def _emit_instance(inst: Instance, indent: str) -> str:
 
     # Port connections: (...)
     parts.append(" (")
-    order = _positional_order(inst) if positional else None
+    order = _positional_order(inst) if positional and not any(c.from_wildcard for c in inst.port_connections) else None
     if order is not None:
         by_name = {c.port_name: c.expression for c in inst.port_connections}
         parts.append(", ".join("" if (e := by_name.get(name)) is None else emit_expression(e) for name in order))
@@ -954,16 +981,25 @@ def _emit_parameter_bindings(bindings: list[ParameterBinding]) -> str:
     return ", ".join(strs)
 
 
-def _emit_port_connections(connections: list[PortConnection]) -> str:
-    """Emit port connection list contents."""
+def port_connection_texts(connections: list[PortConnection]) -> list[str]:
+    """Each connection's text; the ones `.*` made (and its placeholder) as
+    one ``.*``, where the first of them stood."""
     strs: list[str] = []
     for c in connections:
-        if c.is_named:
+        if c.from_wildcard or c.port_name == WILDCARD_PORT:
+            if ".*" not in strs:
+                strs.append(".*")
+        elif c.is_named:
             expr = emit_expression(c.expression) if c.expression is not None else ""
             strs.append(f".{c.port_name}({expr})")
         else:
             strs.append(emit_expression(c.expression) if c.expression is not None else "")
-    return ", ".join(strs)
+    return strs
+
+
+def _emit_port_connections(connections: list[PortConnection]) -> str:
+    """Emit port connection list contents."""
+    return ", ".join(port_connection_texts(connections))
 
 
 # Verilog operator precedence (IEEE 1800-2012 §11.3.2). Higher value = tighter binding.
@@ -1473,6 +1509,16 @@ def _emit_statement(  # noqa: PLR0911, PLR0912
         return _emit_while_loop(stmt, indent, current_indent, prefix)
     elif isinstance(stmt, ForeverLoop):
         return _emit_forever_loop(stmt, indent, current_indent, prefix)
+    elif isinstance(stmt, DoWhileLoop):
+        return _emit_do_while_loop(stmt, indent, current_indent, prefix)
+    elif isinstance(stmt, ForeachLoop):
+        lines = [f"{prefix}foreach ({foreach_header(stmt)})"]
+        if stmt.body:
+            body_indent = current_indent if isinstance(stmt.body, SeqBlock) else current_indent + indent
+            lines.append(_emit_statement(stmt.body, indent, body_indent))
+        else:
+            lines[0] += " ;"
+        return "\n".join(lines)
     elif isinstance(stmt, RepeatLoop):
         return _emit_repeat_loop(stmt, indent, current_indent, prefix)
     elif isinstance(stmt, SystemTaskCall):
@@ -1544,7 +1590,7 @@ def _ends_with_open_if(stmt: Statement | None) -> bool:
     """
     if isinstance(stmt, IfStatement):
         return stmt.else_body is None or _ends_with_open_if(stmt.else_body)
-    if isinstance(stmt, (ForLoop, WhileLoop, RepeatLoop, ForeverLoop)):
+    if isinstance(stmt, (ForLoop, WhileLoop, RepeatLoop, ForeverLoop, ForeachLoop)):
         return _ends_with_open_if(stmt.body)
     return False
 
@@ -1688,6 +1734,23 @@ def _emit_while_loop(stmt: WhileLoop, indent: str, current_indent: str, prefix: 
             lines.append(_emit_statement(stmt.body, indent, current_indent))
         else:
             lines.append(_emit_statement(stmt.body, indent, inner_indent))
+    return "\n".join(lines)
+
+
+def foreach_header(stmt: ForeachLoop) -> str:
+    """``a[i, j]``: a foreach loop's array and index variables."""
+    return f"{emit_expression(stmt.array)}[{', '.join(v or '' for v in stmt.loop_vars)}]"
+
+
+def _emit_do_while_loop(stmt: DoWhileLoop, indent: str, current_indent: str, prefix: str) -> str:
+    """Emit do ... while (condition);"""
+    lines = [f"{prefix}do"]
+    if stmt.body:
+        body_indent = current_indent if isinstance(stmt.body, SeqBlock) else current_indent + indent
+        lines.append(_emit_statement(stmt.body, indent, body_indent))
+    else:
+        lines.append(f"{current_indent}{indent};")
+    lines.append(f"{current_indent}while ({emit_expression(stmt.condition)});")
     return "\n".join(lines)
 
 
