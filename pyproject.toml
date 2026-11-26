@@ -69,6 +69,7 @@ veriforge-lsp = "veriforge_lsp.__main__:main"
 #                    uv run pytest -n 4               (use 4 workers)
 # Full slow suite:   uv run pytest --run-slow         (includes TestWideSignalExternalIO ~3800 tests)
 # Combined:          uv run pytest -n auto --run-slow
+# Corpora:           uv run pytest tests/test_corpus --corpus -n 8   (sv-tests/ivtest under ~/corpora; tests/test_corpus)
 # Note: Cython cache is content-hash keyed per module; parallel workers are safe
 #       because each unique parametrize row compiles a distinct module name.
 filterwarnings = [

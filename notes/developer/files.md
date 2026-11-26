@@ -406,6 +406,11 @@ tests/
 │   ├── __init__.py
 │   ├── test_project.py            # Parse file/dir, merge, DSL export, build_testbench, E2E sim tests (87 tests)
 │   └── test_darkriscv.py          # DarkRISCV preprocess, parse, simulation tests (24 tests)
+├── test_corpus/                   # Test-suite corpora (sv-tests, ivtest) on every engine; skipped without --corpus
+│   ├── corpus.py                  # Suites, corpora root ($VERIFORGE_CORPORA), baseline compare/update
+│   ├── test_corpus.py             # One test per corpus file (tools/corpus_check.py plan_unit/run_checks)
+│   ├── test_baseline_compare.py   # The baseline rules (runs without --corpus)
+│   └── baselines/                 # <suite>.json: each file's parse result and module outcomes, with the suite commit
 ├── test_formatter/                # Formatter tests
 │   ├── __init__.py
 │   └── test_formatter.py         # Style-configurable formatter tests (37 tests)

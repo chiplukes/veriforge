@@ -41,6 +41,9 @@ uv run pytest tests/test_dsl/ --tb=no -q
 uv run pytest tests/test_sim/compiled/ -n auto
 uv run pytest tests/test_sim/compiled/ -n auto --run-slow  # ~4600 tests
 
+# Test-suite corpora (sv-tests, ivtest under ~/corpora) against their baselines
+uv run pytest tests/test_corpus --corpus -n 8
+
 # Focused bench/proxy regression (fast)
 uv run pytest tests/test_sim/test_bench_native.py tests/test_sim/test_bench_runtime.py --tb=no -q
 ```

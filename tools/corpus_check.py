@@ -58,6 +58,7 @@ import tempfile
 import time
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -549,6 +550,169 @@ def _run_job(job: dict, timeout: float, mem_limit_gb: float = 0.0) -> dict:
     return out
 
 
+# ── One unit: plan its checks, run them ──────────────────────────────
+
+
+@dataclass
+class UnitPlan:
+    """The checks of one unit (`plan_unit`)."""
+
+    files: list[str]
+    failures: dict[str, str]  # (parse failures, by file)
+    jobs: list[dict]
+    skipped: list[dict]  # (result records with outcome "skipped")
+    n_modules: int
+
+
+def plan_unit(  # noqa: PLR0913
+    proj: str,
+    entries: list[tuple[str, list[str]]],
+    tmp: Path,
+    *,
+    cycles: int = 40,
+    testbench_time: int = 100_000,
+    seeds: int = 1,
+    param_variants_n: int = 0,
+    modules: list[str] | None = None,
+) -> UnitPlan:
+    """Parse one unit (``{unit: entries}`` of `discover_units` or
+    `discover_test_files`) into a design pickled under *tmp*, and list the
+    checks of its modules: one per module, seed and parameter variant; a
+    port-less top that nothing instantiates runs as a testbench."""
+    files = [p for p, _ in entries]
+    include_dirs = sorted({d for _, inc in entries for d in inc})
+    design, failures = load_project(files, include_dirs)
+    pkl = tmp / (re.sub(r"\W", "_", proj) + ".pkl")
+    with open(pkl, "wb") as f:
+        pickle.dump(design, f, protocol=pickle.HIGHEST_PROTOCOL)
+    rng = random.Random(f"{proj}")  # noqa: S311
+    jobs: list[dict] = []
+    skipped: list[dict] = []
+    n_mod = 0
+    instantiated = _instantiated_names(design)
+    for module in design.modules:
+        if modules and module.name not in modules:
+            continue
+        reason = None
+        testbench = not module.ports and module.name not in instantiated and testbench_time > 0
+        if not module.ports and not testbench:
+            reason = "no ports"
+        elif structs := scalar_type_params_used_as_structs(module, design):
+            reason = f"struct fields of type-parameter signals that default to a scalar ({', '.join(structs[:4])})"
+        elif empty := zero_width_ports_by_default(module):
+            reason = f"zero-width ports with the default parameters ({', '.join(empty[:4])})"
+        if reason:
+            skipped.append(
+                {
+                    "project": proj,
+                    "module": module.name,
+                    "seed": 0,
+                    "params": None,
+                    "outcome": "skipped",
+                    "reason": reason,
+                }
+            )
+            continue
+        n_mod += 1
+        resets = {k: list(v) for k, v in detect_resets([p.name for p in module.input_ports()]).items()}
+        variants: list[dict | None] = [None]
+        if not testbench:
+            variants += param_variants(module, param_variants_n, rng)
+        for params in variants:
+            for seed in range(1 if testbench else seeds):
+                jobs.append(
+                    {
+                        "project": proj,
+                        "module": module.name,
+                        "seed": seed,
+                        "params": params,
+                        "resets": resets,
+                        "pickle": str(pkl),
+                        "cycles": cycles,
+                        **({"testbench_time": testbench_time} if testbench else {}),
+                    }
+                )
+    return UnitPlan(files, failures, jobs, skipped, n_mod)
+
+
+# cm:5d8b3f
+def run_checks(  # noqa: PLR0913
+    jobs: list[dict],
+    engines: list[str],
+    tmp: Path,
+    *,
+    timeout: float = 300.0,
+    mem_limit_gb: float = 6.0,
+    workers: int = 4,
+    t0: float | None = None,
+    verbose: bool = True,
+) -> list[dict]:
+    """Run *jobs* (`plan_unit`) on every engine and compare: one result
+    record per job, with its ``outcome`` (`group_outcome`).
+
+    Phase 1: every engine on every job, each in its own capped subprocess
+    (per-engine time and memory; one engine's crash or runaway does not
+    hide the others'). Phase 2: compare the traces.
+    """
+    t0 = time.time() if t0 is None else t0
+
+    def log(msg: str) -> None:
+        if verbose:
+            print(msg, flush=True)
+
+    engine_jobs = []
+    for gi, job in enumerate(jobs):
+        for engine in engines:
+            engine_jobs.append(
+                (gi, engine, {**job, "kind": "engine", "engine": engine, "trace_out": str(tmp / f"t{gi}_{engine}.pkl")})
+            )
+    log(f"[corpus] {len(jobs)} checks x {len(engines)} engines on {workers} workers")
+    runs: dict[int, dict[str, dict]] = defaultdict(dict)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futs = {pool.submit(_run_job, ej, timeout, mem_limit_gb): (gi, engine) for gi, engine, ej in engine_jobs}
+        for i, fut in enumerate(as_completed(futs), 1):
+            gi, engine = futs[fut]
+            r = fut.result()
+            runs[gi][engine] = r
+            job = jobs[gi]
+            if r["status"] != "ok" or i % 50 == 0:
+                log(
+                    f"[corpus] {i}/{len(engine_jobs)} {engine:<9} {r['status']:<8} "
+                    f"{job['project'].split('/')[-1]}:{job['module']}"
+                    + (f" {job['params']}" if job.get("params") else "")
+                    + f" ({time.time() - t0:.0f}s)"
+                )
+
+    compare_jobs = {}
+    for gi, job in enumerate(jobs):
+        ok = [e for e in engines if runs[gi][e]["status"] == "ok"]
+        if engines[0] in ok and len(ok) > 1:
+            compare_jobs[gi] = {**job, "kind": "compare", "traces": {e: str(tmp / f"t{gi}_{e}.pkl") for e in ok}}
+    log(f"[corpus] comparing {len(compare_jobs)} checks")
+    compared: dict[int, dict] = {}
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futs2 = {pool.submit(_run_job, cj, timeout, mem_limit_gb): gi for gi, cj in compare_jobs.items()}
+        for fut in as_completed(futs2):
+            compared[futs2[fut]] = fut.result()
+
+    results: list[dict] = []
+    for gi, job in enumerate(jobs):
+        cmp = compared.get(gi, {})
+        if cmp and cmp.get("status") != "ok":
+            # (The comparison itself failed: keep the runs, report it.)
+            runs[gi]["(compare)"] = cmp
+        mismatches = cmp.get("mismatches", {}) if cmp.get("status") == "ok" else {}
+        outcome, engine_errors, error = group_outcome(engines, runs[gi], mismatches)
+        rec = {k: v for k, v in job.items() if k not in ("pickle", "kind")}
+        rec.update(engines=runs[gi], outcome=outcome, mismatches=mismatches, engine_errors=engine_errors)
+        if error:
+            rec["error"] = error
+        results.append(rec)
+        if outcome not in ("agree", "skipped"):
+            log(f"[corpus] {outcome:<15} {job['project'].split('/')[-1]}:{job['module']}")
+    return results
+
+
 def _repro_lines(r: dict, files: list[str], engine: str, cycles: int) -> list[str]:
     reset_args = " ".join(f"--reset {k}={v[0]}:{v[1]}" for k, v in r.get("resets", {}).items())
     file_args = " ".join(files) if len(files) <= 6 else f"<{len(files)} project files>"
@@ -807,121 +971,28 @@ def main() -> int:  # noqa: PLR0912, PLR0915
     skipped: list[dict] = []
     t0 = time.time()
     for proj, entries in sorted(by_project.items()):
-        files = [p for p, _ in entries]
-        include_dirs = sorted({d for _, inc in entries for d in inc})
-        project_files[proj] = files
-        design, failures = load_project(files, include_dirs)
-        parse_failures[proj] = failures
-        pkl = tmp / (re.sub(r"\W", "_", proj) + ".pkl")
-        with open(pkl, "wb") as f:
-            pickle.dump(design, f, protocol=pickle.HIGHEST_PROTOCOL)
-        rng = random.Random(f"{proj}")  # noqa: S311
-        n_mod = 0
-        instantiated = _instantiated_names(design)
-        for module in design.modules:
-            if args.module and module.name not in args.module:
-                continue
-            reason = None
-            testbench = not module.ports and module.name not in instantiated and args.testbench_time > 0
-            if not module.ports and not testbench:
-                reason = "no ports"
-            elif structs := scalar_type_params_used_as_structs(module, design):
-                reason = f"struct fields of type-parameter signals that default to a scalar ({', '.join(structs[:4])})"
-            elif empty := zero_width_ports_by_default(module):
-                reason = f"zero-width ports with the default parameters ({', '.join(empty[:4])})"
-            if reason:
-                skipped.append(
-                    {
-                        "project": proj,
-                        "module": module.name,
-                        "seed": 0,
-                        "params": None,
-                        "outcome": "skipped",
-                        "reason": reason,
-                    }
-                )
-                continue
-            n_mod += 1
-            resets = {k: list(v) for k, v in detect_resets([p.name for p in module.input_ports()]).items()}
-            variants: list[dict | None] = [None]
-            if not testbench:
-                variants += param_variants(module, args.param_variants, rng)
-            for params in variants:
-                for seed in range(1 if testbench else args.seeds):
-                    jobs.append(
-                        {
-                            "project": proj,
-                            "module": module.name,
-                            "seed": seed,
-                            "params": params,
-                            "resets": resets,
-                            "pickle": str(pkl),
-                            "cycles": args.cycles,
-                            **({"testbench_time": args.testbench_time} if testbench else {}),
-                        }
-                    )
+        plan = plan_unit(
+            proj,
+            entries,
+            tmp,
+            cycles=args.cycles,
+            testbench_time=args.testbench_time,
+            seeds=args.seeds,
+            param_variants_n=args.param_variants,
+            modules=args.module,
+        )
+        project_files[proj] = plan.files
+        parse_failures[proj] = plan.failures
+        jobs += plan.jobs
+        skipped += plan.skipped
         print(
-            f"[corpus] {proj}: {len(files)} files ({len(failures)} parse failures), {n_mod} modules "
-            f"({time.time() - t0:.0f}s)",
+            f"[corpus] {proj}: {len(plan.files)} files ({len(plan.failures)} parse failures), "
+            f"{plan.n_modules} modules ({time.time() - t0:.0f}s)",
             flush=True,
         )
-
-    # Phase 1: every engine on every module, each in its own capped
-    # subprocess (per-engine time and memory; one engine's crash or
-    # runaway no longer hides the others'). Phase 2: compare the traces.
-    engine_jobs = []
-    for gi, job in enumerate(jobs):
-        for engine in args.engines:
-            engine_jobs.append(
-                (gi, engine, {**job, "kind": "engine", "engine": engine, "trace_out": str(tmp / f"t{gi}_{engine}.pkl")})
-            )
-    print(f"[corpus] {len(jobs)} checks x {len(args.engines)} engines on {args.jobs} workers", flush=True)
-    runs: dict[int, dict[str, dict]] = defaultdict(dict)
-    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        futs = {
-            pool.submit(_run_job, ej, args.timeout, args.mem_limit_gb): (gi, engine) for gi, engine, ej in engine_jobs
-        }
-        for i, fut in enumerate(as_completed(futs), 1):
-            gi, engine = futs[fut]
-            r = fut.result()
-            runs[gi][engine] = r
-            job = jobs[gi]
-            if r["status"] != "ok" or i % 50 == 0:
-                print(
-                    f"[corpus] {i}/{len(engine_jobs)} {engine:<9} {r['status']:<8} "
-                    f"{job['project'].split('/')[-1]}:{job['module']}"
-                    + (f" {job['params']}" if job.get("params") else "")
-                    + f" ({time.time() - t0:.0f}s)",
-                    flush=True,
-                )
-
-    compare_jobs = {}
-    for gi, job in enumerate(jobs):
-        ok = [e for e in args.engines if runs[gi][e]["status"] == "ok"]
-        if args.engines[0] in ok and len(ok) > 1:
-            compare_jobs[gi] = {**job, "kind": "compare", "traces": {e: str(tmp / f"t{gi}_{e}.pkl") for e in ok}}
-    print(f"[corpus] comparing {len(compare_jobs)} checks", flush=True)
-    compared: dict[int, dict] = {}
-    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        futs2 = {pool.submit(_run_job, cj, args.timeout, args.mem_limit_gb): gi for gi, cj in compare_jobs.items()}
-        for fut in as_completed(futs2):
-            compared[futs2[fut]] = fut.result()
-
-    results: list[dict] = list(skipped)
-    for gi, job in enumerate(jobs):
-        cmp = compared.get(gi, {})
-        if cmp and cmp.get("status") != "ok":
-            # (The comparison itself failed: keep the runs, report it.)
-            runs[gi]["(compare)"] = cmp
-        mismatches = cmp.get("mismatches", {}) if cmp.get("status") == "ok" else {}
-        outcome, engine_errors, error = group_outcome(args.engines, runs[gi], mismatches)
-        rec = {k: v for k, v in job.items() if k not in ("pickle", "kind")}
-        rec.update(engines=runs[gi], outcome=outcome, mismatches=mismatches, engine_errors=engine_errors)
-        if error:
-            rec["error"] = error
-        results.append(rec)
-        if outcome not in ("agree", "skipped"):
-            print(f"[corpus] {outcome:<15} {job['project'].split('/')[-1]}:{job['module']}", flush=True)
+    results = skipped + run_checks(
+        jobs, args.engines, tmp, timeout=args.timeout, mem_limit_gb=args.mem_limit_gb, workers=args.jobs, t0=t0
+    )
     results.sort(key=lambda r: (r["project"], r["module"], json.dumps(r.get("params")), r["seed"]))
     (args.output / "results.json").write_text(
         json.dumps({"parse_failures": parse_failures, "results": results}, indent=1), encoding="utf-8"

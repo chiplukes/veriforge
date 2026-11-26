@@ -264,6 +264,7 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "synthesizable: marks tests for synthesizable constructs")
     config.addinivalue_line("markers", "cross_engine: marks tests that run across multiple simulator engines")
     config.addinivalue_line("markers", "compiled: marks tests specific to the compiled Cython engine")
+    config.addinivalue_line("markers", "corpus: a test-suite corpus file (--corpus; tests/test_corpus)")
 
 
 def pytest_addoption(parser):
@@ -286,6 +287,28 @@ def pytest_addoption(parser):
         action="store_true",
         default=False,
         help="Include tests marked @pytest.mark.slow (e.g. TestWideSignalExternalIO, ~3800 tests).",
+    )
+    parser.addoption(
+        "--corpus",
+        action="append",
+        nargs="?",
+        const="all",
+        default=None,
+        metavar="SUITE",
+        help="Run every file of the test-suite corpora (sv-tests, ivtest; default all) on every engine against "
+        "tests/test_corpus/baselines; corpora under $VERIFORGE_CORPORA (default ~/corpora).",
+    )
+    parser.addoption(
+        "--update-corpus-baseline",
+        action="store_true",
+        default=False,
+        help="With --corpus: write the outcomes of the corpus files run to their suite's baseline.",
+    )
+    parser.addoption(
+        "--corpus-timeout",
+        type=float,
+        default=120.0,
+        help="With --corpus: seconds per engine run of a corpus file (default 120).",
     )
 
 
@@ -344,3 +367,69 @@ def pytest_sessionstart(session):
             "These will shadow your Python edits! Delete them or rebuild:\n" + "\n".join(f"  {p}" for p in stale)
         )
         warnings.warn(msg, stacklevel=1)
+
+
+# ============================================================================
+# Test-suite corpora (--corpus; tests/test_corpus)
+# ============================================================================
+#
+# These hooks run on the xdist controller too (a sub-conftest is not loaded
+# there), where every corpus file's outcome arrives in its report.
+
+_corpus_records: dict[str, dict[str, dict]] = {}
+_corpus_improved: list[str] = []
+
+
+def pytest_report_header(config):
+    if not config.getoption("--corpus", default=None):
+        return None
+    from tests.test_corpus import corpus
+
+    try:
+        names = corpus.selected_suites(config.getoption("--corpus"))
+    except ValueError as exc:
+        raise pytest.UsageError(str(exc)) from exc
+    lines = []
+    for name in names:
+        root = corpus.suite_dir(name)
+        if not root.is_dir():
+            lines.append(f"corpus {name}: not found at {root}")
+            continue
+        commit, base = corpus.checkout_commit(name), corpus.load_baseline(name).get("commit")
+        note = "" if base is None or commit == base else f" -- WARNING: the baseline is from {base}"
+        lines.append(f"corpus {name}: {root} @ {commit}{note}")
+    return lines
+
+
+def pytest_runtest_logreport(report):
+    if report.when != "call":
+        return
+    for key, value in report.user_properties:
+        if key == "corpus":
+            data = json.loads(value)
+            _corpus_records.setdefault(data["suite"], {})[data["file"]] = data["record"]
+            _corpus_improved.extend(f"{data['suite']}:{data['file']}: {i}" for i in data["improved"])
+
+
+def pytest_terminal_summary(terminalreporter, config):
+    if hasattr(config, "workerinput") or not _corpus_records:
+        return
+    from tests.test_corpus import corpus
+
+    tr = terminalreporter
+    if _corpus_improved:
+        tr.write_sep("=", f"corpus: {len(_corpus_improved)} improvements")
+        for line in _corpus_improved[:50]:
+            tr.write_line(line)
+        if not config.getoption("--update-corpus-baseline"):
+            tr.write_line("(pass --update-corpus-baseline to record them)")
+    for name, records in sorted(_corpus_records.items()):
+        counts: dict[str, int] = {}
+        for rec in records.values():
+            if rec["parse"]:
+                counts["parse-error"] = counts.get("parse-error", 0) + 1
+            for outcome in rec["modules"].values():
+                counts[outcome] = counts.get(outcome, 0) + 1
+        tr.write_line(f"corpus {name}: {len(records)} files, {dict(sorted(counts.items()))}")
+        if config.getoption("--update-corpus-baseline"):
+            tr.write_line(f"corpus {name}: baseline written to {corpus.update_baseline(name, records)}")

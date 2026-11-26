@@ -17,6 +17,7 @@ Quick reference for the test suite layout, pytest markers, and CI policy.
 | `tests\test_refactor` | Hierarchy refactor tool: collapse, extract, pull-up, push-down previews and apply. |
 | `tests\test_validation` | External simulator and cross-simulator validation. |
 | `tests\test_lsp` | LSP index, trace, and server behavior. |
+| `tests\test_corpus` | Third-party test-suite corpora (sv-tests, ivtest) on every engine against a baseline; skipped without `--corpus`. |
 
 ## Markers
 
@@ -31,6 +32,7 @@ Registered in `tests\conftest.py`:
 | `section_a6` | Section A.6 behavioral tests. |
 | `section_a8` | Section A.8 expression tests. |
 | `synthesizable` | Synthesizable construct tests. |
+| `corpus` | One file of a test-suite corpus (`--corpus`). |
 
 ## Custom pytest options
 
@@ -39,6 +41,40 @@ Registered in `tests\conftest.py`:
 | `--run-slow` | Include tests marked `slow` (skipped by default). |
 | `--clear-cython-cache` | Delete cached Cython compiled extensions before the run. |
 | `--vcd-dir DIR` | Write simulator VCD outputs for tests that support tracing. |
+| `--corpus[=SUITE]` | Run the test-suite corpora (`all` by default, or `sv-tests`, `ivtest`, comma-separated) in `tests/test_corpus` (skipped without it). |
+| `--update-corpus-baseline` | With `--corpus`: write the outcomes of the files run to `tests/test_corpus/baselines/<suite>.json`. |
+| `--corpus-timeout S` | With `--corpus`: seconds per engine run of a corpus file (default 120). |
+
+## Test-suite corpora (`--corpus`)
+
+sv-tests and ivtest are third-party suites checked out outside the repo,
+under `$VERIFORGE_CORPORA` (default `~/corpora`): `<root>/sv-tests/tests`
+and `<root>/ivtest`. A suite that is not checked out is skipped with the path
+it was looked for at.
+
+```bash
+git clone https://github.com/chipsalliance/sv-tests ~/corpora/sv-tests
+git clone https://github.com/steveicarus/ivtest ~/corpora/ivtest
+uv run pytest tests/test_corpus --corpus -n 8              # every suite found
+uv run pytest tests/ --run-slow --corpus -n 8              # with the full regression
+```
+
+Each file runs as in `tools/corpus_check.py --per-file`: every module on
+every engine, a port-less top as a testbench, compared with the reference
+engine (the suite's expected failures are left out). Its outcomes are
+compared with the suite's baseline (`tests/test_corpus/baselines/<suite>.json`):
+
+- **fail**: the file got worse -- a module's outcome changed to anything but
+  `agree` (`error` -> `timeout`, `agree` -> `mismatch`), or it no longer parses;
+  in a file the baseline does not know, a `mismatch` or `engine-error`;
+- **xfail**: a known non-agree outcome (reference `error`, a parse error, a
+  known mismatch), with the outcome as the reason;
+- **pass**: agree, or better than the baseline -- improvements are listed in
+  the terminal summary.
+
+`--update-corpus-baseline` writes the outcomes of the files run back (and
+drops files the suite no longer has); the header warns when the checkout is
+at a different commit than the baseline was made at.
 
 ## Compiled-engine suite specifics
 

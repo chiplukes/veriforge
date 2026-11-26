@@ -25,6 +25,7 @@ def cc():
     try:
         spec = importlib.util.spec_from_file_location("corpus_check", _TOOL)
         mod = importlib.util.module_from_spec(spec)
+        sys.modules.setdefault("corpus_check", mod)  # (for its dataclasses)
         assert spec.loader is not None
         spec.loader.exec_module(mod)
     finally:
