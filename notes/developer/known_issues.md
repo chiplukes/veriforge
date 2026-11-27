@@ -120,11 +120,14 @@ that vm/vm-fast have no opcode for runs on the reference executor
 (`vm.compiler.NeedsReference`; compiled: `_has_reference_tasks`), so the
 engines agree, but these are still wrong on reference itself:
 
-- `$timeformat`/`%t` and `$printtimescale`: `timescale` and fractional
-  delays aren't modelled (`#12.5` rounds to 13), so `%t` prints raw units.
-- `$cast`, `$typename`, `$bitstoshortreal`/`$shortrealtobits`, `$fread`,
-  `$fmonitor`, `$dumpports`: unknown tasks are ignored and unknown functions
-  read x (sv-tests 6.24, 20.5, 20.6, 21.7). `$ferror` always reports no
+- `timescale` and fractional delays aren't modelled (`#12.5` rounds to
+  13), so `%t` prints raw units.
+- A system task or function not in `system_calls.SUPPORTED` raises
+  `NotImplementedError` when the Simulator is built (since 2026-11-26; it
+  read x or did nothing before): `$timeformat`, `$printtimescale`, `$cast`,
+  `$typename`, `$bitstoshortreal`/`$shortrealtobits`, `$fread`, `$fmonitor`,
+  `$dumpports`, and Icarus' own `$abs`, `$min`, `$max`, `$simtime` (sv-tests
+  6.24, 20.5, 20.6, 21.7; ivtest). `$ferror` always reports no
   error (0) and leaves its message argument alone.
 - File I/O (sim/file_io.py) runs only on the reference executor: a vm
   process calling a file task or function, or a compiled always block, runs
@@ -261,6 +264,44 @@ simulation unless noted:
   with its own name). Paths through an instance array (`u[0].W`), upward
   beyond the module, or from another module raise a `ValueError`; Icarus
   supports them, and only warns about a path to a missing instance (we raise).
+
+### Open families from ivtest's gold files
+
+**Status**: Open (2026-11-26). Comparing every engine with ivtest's gold
+output (`--corpus=ivtest`, `gold` in `tests/test_corpus/baselines/ivtest.json`)
+found these; each needs its own fix:
+
+- **`$finish` ends the time step early on vm, vm-fast and compiled**: the
+  events still due at that time are dropped (`vm_scheduler`'s event loop
+  breaks out of the step's events, and `run_step` skips the delta loop), so
+  a process waking at the same time doesn't run and its `$monitor` line is
+  lost. Reference and Icarus finish the step first (pr243:
+  `always #10 state = state + 1;` and `#5110 $finish` at one time; Icarus
+  prints `state` 0 at 5140).
+- **reference: a clocked `always` with `#1` and `$finish` in it never
+  prints** (mem1: vm and compiled match the gold; it used to stop at
+  `$readmemb("ivltests/...")` before ivtest jobs ran from a run directory).
+  contrib/pic also runs now and diverges (pictest, piccpu).
+- **compiled: `itrig * $time` in a continuous assignment** fails the Cython
+  build (ca_time).
+- **t=0 process start order**: Icarus starts t=0 processes in source order;
+  we start every `initial` block before every `always` block, so a race
+  between them (an `always` waiting on an event an `initial` triggers at
+  t=0) goes the other way (pr2053944, pr3064375, automatic_events,
+  real_events, br_gh165, string_events). IEEE leaves the order open.
+- **`%m`** prints our flattened scope names, not Icarus' (pr2091455,
+  pr1898983, pr985).
+- **Reals**: `$itor` of a wide value, `-0`, `inf`, `%G` (several gold diffs).
+- **Range-expression widths** are computed in unbounded integers, not at the
+  operands' width (pr3149494); a mintypmax parameter value (pr1792152).
+- **compiled only**: wrong values in signed12 and pr1793749b; `disable`,
+  `->` and hierarchical targets in some compiled-only contexts.
+- **vm**: the 100,000-iteration loop limit (array4, array_size, pow_reg_*),
+  the delta-cycle limit (br1000), a timeout (pr2994193).
+- **reference and compiled**: task3.14D/E, task_omemw2, concat3, `$bits` of
+  a ternary (tern3), time1, time3, tri2, inout4, pr1444055.
+- 54 tests print `FAILED` on every engine and are not yet investigated
+  (big_int, br1006, constfunc*, size_cast3-5, ...).
 
 ## Reference notes (not defects)
 

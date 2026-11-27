@@ -264,7 +264,9 @@ def test_discover_test_files_leaves_out_expected_failures(cc, tmp_path):
     _write(iv / "regress-sv.list", "b  normal,-g2012  ivltests\nd  NI  ivltests\n")
     for name in "abcde":
         _write(iv / f"ivltests/{name}.v", "module main; endmodule\n")
-    assert list(cc.discover_test_files(iv)) == ["ivtest/ivltests/a", "ivtest/ivltests/b", "ivtest/ivltests/c"]
+    # (`b` is CE in regress-vlg.list, which vvp_reg.pl reads before
+    # regress-sv.list: the first definition wins.)
+    assert list(cc.discover_test_files(iv)) == ["ivtest/ivltests/a", "ivtest/ivltests/c"]
 
 
 def test_closed_testbench_is_checked_through_time(cc, tmp_path):
@@ -292,3 +294,68 @@ def test_closed_testbench_is_checked_through_time(cc, tmp_path):
     assert cc.compare({"module": "tb", "pickle": str(pkl), "traces": traces}) == {"mismatches": {}}
     assert cc._display_difference(["c=4"], ["c=5"]).startswith("$display line 1 differs")
     assert cc._instantiated_names(parse_text("module a; endmodule\nmodule b; a u(); endmodule\n")) == {"a"}
+
+
+def test_ivtest_lists_follow_vvp_reg(cc, tmp_path):
+    # (vvp_reg.pl: the first list that defines a test wins, a `v12:` line
+    # replaces it, other versions' lines are ignored.)
+    (tmp_path / "regress-v12.list").write_text("v12:a normal,-g2012 ivltests gold=a12.gold\nv11:b CE ivltests\n")
+    (tmp_path / "regress-ivl1.list").write_text(
+        "# comment\na CE ivltests\nb normal,-DX=2,+plus ivltests\nc normal ivltests top_mod\n"
+        "d normal ivltests unordered=d.gold\ne normal ivltests diff=x:y:1\n"
+    )
+    (tmp_path / "regress-vlog95.list").write_text("f normal ivltests\n")
+    tests = cc.ivtest_tests(tmp_path)
+    assert {name for _, name in tests} == {"a", "b", "c", "d", "e"}
+    assert (tests[("ivltests", "a")].kind, tests[("ivltests", "a")].gold) == ("normal", "a12.gold")
+    assert tests[("ivltests", "b")].args == ["-DX=2"]
+    assert tests[("ivltests", "c")].top == "top_mod"
+    assert tests[("ivltests", "d")].unordered
+    assert cc.ivtest_oracle(tmp_path, tests[("ivltests", "e")]) is None
+    assert cc.ivtest_meta(tmp_path, tests[("ivltests", "b")])["defines"] == {"__ICARUS_UNSIZED__": "1", "X": "2"}
+
+
+def test_ivtest_oracle(cc, tmp_path):
+    gold = tmp_path / "gold"
+    gold.mkdir()
+    (gold / "ok.gold").write_text(
+        "./ivltests/ok.v:3: warning: Some warning\n./ivltests/ok.v:3:        : more of it.\n"
+        "VCD info: dumpfile x.vcd opened for output.\nx = 1\ny = 2\n"
+    )
+    (gold / "sorry.gold").write_text("./ivltests/s.v:4: sorry: Not supported.\n")
+    test = cc.IvTest("normal", "ivltests", [], gold="ok.gold")
+    oracle = cc.ivtest_oracle(tmp_path, test)
+    assert oracle == {"gold": ["x = 1", "y = 2"], "unordered": False}
+    assert cc.oracle_passes(oracle, ["x = 1", "y = 2"])
+    assert cc.oracle_passes(oracle, ["x = 1\ny = 2"])
+    assert not cc.oracle_passes(oracle, ["x = 1", "y = 2", "extra"])
+    assert not cc.oracle_passes(oracle, ["y = 2", "x = 1"])
+    assert cc.oracle_passes({**oracle, "unordered": True}, ["y = 2", "x = 1"])
+    assert cc.ivtest_oracle(tmp_path, cc.IvTest("normal", "ivltests", [], gold="sorry.gold")) is None
+    passed = cc.ivtest_oracle(tmp_path, cc.IvTest("normal", "ivltests", []))
+    assert cc.oracle_passes(passed, ["a", " PASSED "]) and not cc.oracle_passes(passed, ["FAILED - PASSED?"])
+
+
+def test_compare_drops_the_last_time_step_race(cc, tmp_path):
+    # (`#2000 $finish` and `always #20 clk = !clk` both at t=2000: whether
+    # the edge runs first is a race; an engine that stops elsewhere is not.)
+    from veriforge.sim.diverge import Trace
+
+    def trace(clk_at_end, end, display=("PASSED",)):
+        t = Trace(display=list(display), end_time=end)
+        t.record("clk", 0, "0")
+        t.record("clk", 20, "1")
+        if clk_at_end:
+            t.record("clk", end, "0")
+        return t
+
+    def run(ref, other):
+        paths = {}
+        for name, t in (("reference", ref), ("vm", other)):
+            paths[name] = str(tmp_path / f"{name}.pkl")
+            with open(paths[name], "wb") as f:
+                pickle.dump(t, f)
+        return cc.compare({"traces": paths, "module": "top", "pickle": ""})["mismatches"]
+
+    assert run(trace(True, 2000), trace(False, 2000)) == {}
+    assert "stopped at t=1000" in run(trace(True, 2000), trace(False, 1000))["vm"]["report"]

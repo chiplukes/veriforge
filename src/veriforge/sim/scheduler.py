@@ -660,6 +660,10 @@ class Scheduler:  # cm:9a7f2c
         if next_time is None:
             return False
         result = self._run_single_step(next_time)
+        # (This step's output now: it was collected at the start of the next
+        # step, so the last step's -- a final `$monitor` line -- never was.)
+        self.display_output.extend(self.executor.display_output)
+        self.executor.display_output.clear()
         # Refresh the "last run" snapshot so that subsequent run() calls
         # (e.g. _settle_current_time) do not misidentify simulation-internal
         # signal changes (clock edges, NBA results) as externally-driven

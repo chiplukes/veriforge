@@ -131,6 +131,7 @@ class Trace:
     setup_seconds: float = 0.0  # Simulator construction: elaboration, and compiled's build
     run_seconds: float = 0.0  # stimulus and sampling
     display: list[str] = field(default_factory=list)  # $display/$write output (record_testbench_trace)
+    end_time: int | None = None  # the time a testbench run stopped at (record_testbench_trace)
 
     def record(self, name: str, time: int, bits: str) -> None:
         ch = self.changes.setdefault(name, [])
@@ -290,6 +291,7 @@ def record_testbench_trace(
     except Exception as exc:  # noqa: BLE001 -- the failure is part of the result
         trace.error = f"{type(exc).__name__}: {exc}"
     trace.display = list(sim.display_output)
+    trace.end_time = sim.time
     trace.run_seconds = time.perf_counter() - t_run
     return trace
 

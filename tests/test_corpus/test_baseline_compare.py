@@ -56,3 +56,16 @@ def test_selected_suites():
     assert corpus.selected_suites(["ivtest,sv-tests", "ivtest"]) == ["ivtest", "sv-tests"]
     with pytest.raises(ValueError, match="unknown suite"):
         corpus.selected_suites(["nope"])
+
+
+def test_gold_results():
+    base = {**_entry(top="agree"), "gold": {"reference": True, "vm": False}}
+    now = {**_entry(top="agree"), "gold": {"reference": False, "vm": True}}
+    regressions, known, improved = corpus.compare(base, now)
+    assert regressions == ["gold: reference no longer passes"]
+    assert improved == ["gold: vm passes now"]
+    assert known == ["gold fails on reference"]
+    # (A gold failure the baseline does not know is a finding, not a regression.)
+    assert corpus.compare(_entry(top="agree"), {**_entry(top="agree"), "gold": {"vm": False}})[0] == []
+    rec = corpus.record({}, [{"module": "top", "outcome": "agree", "gold": {"reference": True}}])
+    assert rec["gold"] == {"reference": True}

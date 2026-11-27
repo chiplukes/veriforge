@@ -146,35 +146,171 @@ def discover_units(corpus_dirs: list[Path]) -> dict[str, list[tuple[str, list[st
 _SV_TESTS_SKIP_RE = re.compile(r"^:should_fail_because:|^:tags:.*\buvm\b", re.M)
 
 
-def _ivtest_expected(corpus: Path) -> set[tuple[str, str]] | None:
-    """``(dir, name)`` of ivtest tests that should compile and run (type
-    ``normal`` or ``CO`` in some ``regress-*.list``), or None without lists."""
-    lists = sorted(corpus.glob("regress-*.list"))
+IVTEST_VERSION = 12
+"""The Icarus version whose ``regress-v<N>.list`` applies (ivtest's own
+checkout is from the v12 era; our expected values come from Icarus 14)."""
+
+# (vvp_reg.pl's order: the first definition of a test wins, and a
+# ``v<N>:name`` line replaces it. VHDL and the vlog95/msys2/force-SV lists
+# are other runs.)
+_IVTEST_LISTS = (
+    f"regress-v{IVTEST_VERSION}.list",
+    "regress-ivl2.list",
+    "regress-ivl1.list",
+    "regress-vlg.list",
+    "regress-vams.list",
+    "regress-sv.list",
+    "regress-synth.list",
+)
+
+
+@dataclass
+class IvTest:
+    """One test of an ivtest regression list."""
+
+    kind: str  # normal, CO, CE, RE, EF, NI, ...
+    srcdir: str
+    args: list[str]  # (iverilog arguments; `+` plusargs dropped)
+    gold: str | None = None  # (gold/<file>)
+    unordered: bool = False
+    diff: bool = False  # (compared with another file, not a gold one)
+    top: str | None = None
+
+
+def _ivtest_list_lines(path: Path):
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    i = 0
+    while i < len(lines):
+        line = lines[i].rstrip("\r")
+        while line.endswith("\\") and i + 1 < len(lines):
+            i += 1
+            line = line[:-1] + lines[i].lstrip()
+        i += 1
+        line = line.split("#", 1)[0].strip()
+        if line:
+            yield line.split()
+
+
+def ivtest_tests(corpus: Path) -> dict[tuple[str, str], IvTest] | None:
+    """``{(dir, name): IvTest}`` as ivtest's ``vvp_reg.pl`` reads its lists
+    (``perl-lib/RegressionList.pm``), or None without them."""
+    lists = [corpus / name for name in _IVTEST_LISTS if (corpus / name).is_file()]
     if not lists:
         return None
-    keep: set[tuple[str, str]] = set()
+    tests: dict[str, IvTest] = {}
     for lst in lists:
-        for line in lst.read_text(encoding="utf-8", errors="replace").splitlines():
-            fields = line.split("#", 1)[0].split()
-            if len(fields) >= 3 and fields[1].split(",")[0] in ("normal", "CO"):  # noqa: PLR2004
-                keep.add((fields[2], fields[0]))
-    return keep
+        for fields in _ivtest_list_lines(lst):
+            if len(fields) < 2:  # noqa: PLR2004
+                continue
+            name = fields[0]
+            if ":" in name:
+                version, name = name.split(":", 1)
+                if version != f"v{IVTEST_VERSION}":
+                    continue
+            elif name in tests:
+                continue
+            kind, *args = fields[1].split(",")
+            test = IvTest(kind, fields[2] if len(fields) > 2 else "", [a for a in args if not a.startswith("+")])  # noqa: PLR2004
+            extra = fields[3] if len(fields) == 4 else fields[4] if len(fields) == 5 else None  # noqa: PLR2004
+            if extra is not None:
+                if extra.startswith("gold="):
+                    test.gold = extra[5:]
+                elif extra.startswith("unordered="):
+                    test.gold, test.unordered = extra[10:], True
+                elif extra.startswith("diff="):
+                    test.diff = True
+                elif len(fields) == 4:  # noqa: PLR2004
+                    test.top = extra
+            tests[name] = test
+    return {(t.srcdir, name): t for name, t in tests.items()}
+
+
+_GOLD_FAILED_RE = re.compile(r"(^|: )(error|sorry): |^SORRY: |^ERROR: |^Error: ", re.I | re.M)
+_GOLD_MESSAGE_RE = re.compile(r"^\S+:\d+: |^(VCD|FST|LXT2?) info: |^WARNING: |^Warning: ")
+
+
+def ivtest_oracle(corpus: Path, test: IvTest) -> dict | None:
+    """What an ivtest test's output must be (``perl-lib/Diff.pm``): its gold
+    file, or a line ``PASSED`` without one; None when there is no usable
+    oracle (a ``diff=`` test, or a gold file of an Icarus error or
+    "sorry"). Icarus's own messages (``file:line: warning ...``, ``VCD
+    info``, runtime warnings) are left out of the gold lines."""
+    if test.diff or test.kind != "normal":
+        return None
+    if test.gold is None:
+        return {"gold": None, "unordered": False}
+    path = corpus / "gold" / test.gold
+    if not path.is_file():
+        return None
+    text = path.read_text(encoding="utf-8", errors="replace")
+    if _GOLD_FAILED_RE.search(text):
+        return None
+    lines = [ln.rstrip("\r") for ln in text.splitlines() if not _GOLD_MESSAGE_RE.match(ln)]
+    return {"gold": lines, "unordered": test.unordered}
+
+
+def oracle_passes(oracle: dict, display: list[str]) -> bool:
+    """Whether an engine's ``$display`` output passes an `ivtest_oracle`."""
+    lines = "\n".join(display).splitlines()
+    if oracle["gold"] is None:
+        return any(re.fullmatch(r"\s*passed\s*", ln, re.I) for ln in lines)
+    gold = list(oracle["gold"])
+    return sorted(lines) == sorted(gold) if oracle["unordered"] else lines == gold
+
+
+def ivtest_meta(corpus: Path, test: IvTest) -> dict:
+    """A unit's ``meta`` for `plan_unit`: its defines, include directories,
+    top and oracle."""
+    defines = {"__ICARUS_UNSIZED__": "1"}
+    include_dirs = []
+    for arg in test.args:
+        if arg.startswith("-D"):
+            key, _, value = arg[2:].partition("=")
+            defines[key] = value or "1"
+        elif arg.startswith("-I"):
+            include_dirs.append(str((corpus / arg[2:]).resolve()))
+    return {
+        "defines": defines,
+        "include_dirs": include_dirs,
+        "top": test.top,
+        "oracle": ivtest_oracle(corpus, test),
+        # (ivtest runs from its root: tests read `ivltests/<file>` and write
+        # `work/<file>`, so `$fopen` failed from anywhere else.)
+        "run_dir": {"links": [str((corpus / test.srcdir).resolve())], "dirs": ["work"]},
+    }
 
 
 def discover_test_files(corpus: Path) -> dict[str, list[tuple[str, list[str]]]]:
     """``{unit: [(path, include_dirs)]}`` with one unit per source file of a
-    test-suite corpus, leaving out the suite's expected failures."""
-    expected = _ivtest_expected(corpus)
+    test-suite corpus, leaving out the suite's expected failures
+    (``:should_fail_because:`` and ``uvm`` tags in sv-tests; in ivtest, any
+    test that is not ``normal`` or ``CO``)."""
+    tests = ivtest_tests(corpus)
     out: dict[str, list[tuple[str, list[str]]]] = {}
     for p in sorted(corpus.rglob("*")):
         rel = p.relative_to(corpus)
         if not p.is_file() or p.suffix not in SOURCE_SUFFIXES or SKIP_DIRS & set(rel.parts) or ".git" in rel.parts:
             continue
-        if expected is not None and (rel.parent.as_posix(), p.stem) not in expected:
-            continue
+        if tests is not None:
+            test = tests.get((rel.parent.as_posix(), p.stem))
+            if test is None or test.kind not in ("normal", "CO"):
+                continue
         if _SV_TESTS_SKIP_RE.search(p.read_text(encoding="utf-8", errors="replace")):
             continue
         out[f"{corpus.name}/{rel.with_suffix('').as_posix()}"] = [(str(p), [str(p.parent)])]
+    return out
+
+
+def test_file_meta(corpus: Path) -> dict[str, dict]:
+    """``{unit: meta}`` (`ivtest_meta`) for the units of
+    `discover_test_files` that have any (ivtest's)."""
+    tests = ivtest_tests(corpus)
+    if tests is None:
+        return {}
+    out = {}
+    for unit in discover_test_files(corpus):
+        srcdir, _, name = unit.split("/", 1)[1].rpartition("/")
+        out[unit] = ivtest_meta(corpus, tests[(srcdir, name)])
     return out
 
 
@@ -417,11 +553,28 @@ def compare(job: dict) -> dict:
         with open(path, "rb") as f:
             traces[engine] = pickle.load(f)  # noqa: S301
     engines = list(job["traces"])
+    oracle = job.get("oracle")
+    gold = {e: oracle_passes(oracle, traces[e].display) for e in engines} if oracle else None
+    extra = {"gold": gold} if oracle else {}
+    if not job.get("reference_ok", True):
+        return {"mismatches": {}, **extra}
     ref = traces[engines[0]]
     mismatches = {}
     for engine in engines[1:]:
-        diffs = first_divergences(ref, traces[engine])
         display = _display_difference(ref.display, traces[engine].display)
+        diffs = first_divergences(ref, traces[engine])
+        end = min((t.end_time for t in (ref, traces[engine]) if t.end_time is not None), default=None)
+        if ref.end_time != traces[engine].end_time and display is None:
+            mismatches[engine] = {
+                "signals": 0,
+                "first_time": end,
+                "report": f"the run stopped at t={traces[engine].end_time}, reference at t={ref.end_time}",
+            }
+            continue
+        if end is not None:
+            # (A change in a testbench's last time step -- `$finish` and a
+            # clock edge both at t=2000 -- is a race the standard leaves open.)
+            diffs = {n: d for n, d in diffs.items() if d.time < end}
         if display is not None and not diffs:
             mismatches[engine] = {"signals": 0, "first_time": None, "report": display}
             continue
@@ -435,7 +588,7 @@ def compare(job: dict) -> dict:
         if display is not None:
             report = f"{display}\n{report}"
         mismatches[engine] = {"signals": len(diffs), "first_time": first.time, "report": report[:6000]}
-    return {"mismatches": mismatches}
+    return {"mismatches": mismatches, **extra}
 
 
 def _display_difference(ref: list[str], other: list[str]) -> str | None:
@@ -478,7 +631,7 @@ def group_outcome(engines: list[str], runs: dict[str, dict], mismatches: dict) -
 # ── Driver ───────────────────────────────────────────────────────────
 
 
-def load_project(files: list[str], include_dirs: list[str]):
+def load_project(files: list[str], include_dirs: list[str], defines: dict[str, str] | None = None):
     """Parse *files* one by one into one design; return (design, parse failures)."""
     from veriforge.model.design import Design
     from veriforge.project import parse_file
@@ -489,7 +642,7 @@ def load_project(files: list[str], include_dirs: list[str]):
     failures: dict[str, str] = {}
     for f in files:
         try:
-            part = parse_file(f, preprocess=True, include_paths=include_dirs, _parser=parser)
+            part = parse_file(f, preprocess=True, include_paths=include_dirs, defines=defines, _parser=parser)
         except Exception as exc:  # noqa: BLE001
             failures[f] = f"{type(exc).__name__}: {str(exc).strip().splitlines()[0] if str(exc).strip() else ''}"[:300]
             continue
@@ -524,11 +677,14 @@ def _memory_limiter(limit_gb: float):
 def _run_job(job: dict, timeout: float, mem_limit_gb: float = 0.0) -> dict:
     """Run *job* (``--one``) in a subprocess; return its JSON result, or a
     ``{"status": "timeout" | "memory" | "error"}`` record."""
-    cmd = [sys.executable, __file__, "--one", json.dumps(job)]
+    # (The job goes on stdin: with a gold file it outgrew the argument list.)
+    cmd = [sys.executable, str(Path(__file__).resolve()), "--one", "-"]
     t0 = time.time()
     try:
         res = subprocess.run(  # noqa: PLW1509 -- preexec_fn only sets an rlimit
             cmd,
+            input=json.dumps(job),
+            cwd=job.get("cwd"),
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -574,14 +730,21 @@ def plan_unit(  # noqa: PLR0913
     seeds: int = 1,
     param_variants_n: int = 0,
     modules: list[str] | None = None,
+    meta: dict | None = None,
 ) -> UnitPlan:
     """Parse one unit (``{unit: entries}`` of `discover_units` or
     `discover_test_files`) into a design pickled under *tmp*, and list the
     checks of its modules: one per module, seed and parameter variant; a
-    port-less top that nothing instantiates runs as a testbench."""
+    port-less top that nothing instantiates runs as a testbench.
+
+    *meta* (`test_file_meta`): the unit's ``defines`` and extra
+    ``include_dirs``, and its ``oracle`` (`ivtest_oracle`), given to the
+    check of its ``top`` -- or of its only testbench, without one.
+    """
+    meta = meta or {}
     files = [p for p, _ in entries]
-    include_dirs = sorted({d for _, inc in entries for d in inc})
-    design, failures = load_project(files, include_dirs)
+    include_dirs = sorted({d for _, inc in entries for d in inc} | set(meta.get("include_dirs", ())))
+    design, failures = load_project(files, include_dirs, meta.get("defines"))
     pkl = tmp / (re.sub(r"\W", "_", proj) + ".pkl")
     with open(pkl, "wb") as f:
         pickle.dump(design, f, protocol=pickle.HIGHEST_PROTOCOL)
@@ -632,6 +795,32 @@ def plan_unit(  # noqa: PLR0913
                         **({"testbench_time": testbench_time} if testbench else {}),
                     }
                 )
+    if meta.get("run_dir"):
+        run_dir = tmp / (re.sub(r"\W", "_", proj) + "_run")
+        run_dir.mkdir(exist_ok=True)
+        for d in meta["run_dir"].get("dirs", ()):
+            (run_dir / d).mkdir(exist_ok=True)
+        cwd = str(run_dir)
+        for target in meta["run_dir"].get("links", ()):
+            link = run_dir / Path(target).name
+            try:
+                if not link.exists():
+                    link.symlink_to(target, target_is_directory=True)
+            except OSError:
+                # (No symlinks -- Windows without developer mode: the suite's
+                # own root, as its runner uses, with its `work/`.)
+                cwd = str(Path(target).parent)
+                for d in meta["run_dir"].get("dirs", ()):
+                    (Path(cwd) / d).mkdir(exist_ok=True)
+                break
+        for j in jobs:
+            j["cwd"] = cwd
+    if meta.get("oracle") is not None:
+        benches = [j for j in jobs if "testbench_time" in j]
+        top = meta.get("top")
+        chosen = [j for j in benches if j["module"] == top] if top else benches
+        if len(chosen) == 1:
+            chosen[0]["oracle"] = meta["oracle"]
     return UnitPlan(files, failures, jobs, skipped, n_mod)
 
 
@@ -686,8 +875,14 @@ def run_checks(  # noqa: PLR0913
     compare_jobs = {}
     for gi, job in enumerate(jobs):
         ok = [e for e in engines if runs[gi][e]["status"] == "ok"]
-        if engines[0] in ok and len(ok) > 1:
-            compare_jobs[gi] = {**job, "kind": "compare", "traces": {e: str(tmp / f"t{gi}_{e}.pkl") for e in ok}}
+        ref_ok = engines[0] in ok
+        if (ref_ok and len(ok) > 1) or (job.get("oracle") and ok):
+            compare_jobs[gi] = {
+                **job,
+                "kind": "compare",
+                "reference_ok": ref_ok,
+                "traces": {e: str(tmp / f"t{gi}_{e}.pkl") for e in ok},
+            }
     log(f"[corpus] comparing {len(compare_jobs)} checks")
     compared: dict[int, dict] = {}
     with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -703,8 +898,13 @@ def run_checks(  # noqa: PLR0913
             runs[gi]["(compare)"] = cmp
         mismatches = cmp.get("mismatches", {}) if cmp.get("status") == "ok" else {}
         outcome, engine_errors, error = group_outcome(engines, runs[gi], mismatches)
-        rec = {k: v for k, v in job.items() if k not in ("pickle", "kind")}
+        rec = {k: v for k, v in job.items() if k not in ("pickle", "kind", "oracle")}
         rec.update(engines=runs[gi], outcome=outcome, mismatches=mismatches, engine_errors=engine_errors)
+        if job.get("oracle"):
+            # (Whether each engine's output passes the suite's own check; an
+            # engine that failed to run does not.)
+            gold = cmp.get("gold") or {} if cmp.get("status") == "ok" else {}
+            rec["gold"] = {e: bool(gold.get(e)) for e in engines}
         if error:
             rec["error"] = error
         results.append(rec)
@@ -950,7 +1150,7 @@ def main() -> int:  # noqa: PLR0912, PLR0915
     args = ap.parse_args()
 
     if args.one:
-        job = json.loads(args.one)
+        job = json.loads(sys.stdin.read() if args.one == "-" else args.one)
         res = compare(job) if job["kind"] == "compare" else run_engine(job)
         print(json.dumps(res))
         return 0
@@ -959,8 +1159,10 @@ def main() -> int:  # noqa: PLR0912, PLR0915
         os.environ["VERIFORGE_COMPILE_CACHE"] = str(args.compile_cache.resolve())  # (inherited by every job)
     corpus_dirs = args.corpus or ([] if args.per_file else [Path("examples")])
     units = discover_units(corpus_dirs)
+    metas: dict[str, dict] = {}
     for suite in args.per_file or []:
         units.update(discover_test_files(suite))
+        metas.update(test_file_meta(suite))
     by_project = {u: e for u, e in units.items() if _selected(u, args.project)}
 
     args.output.mkdir(parents=True, exist_ok=True)
@@ -980,6 +1182,7 @@ def main() -> int:  # noqa: PLR0912, PLR0915
             seeds=args.seeds,
             param_variants_n=args.param_variants,
             modules=args.module,
+            meta=metas.get(proj),
         )
         project_files[proj] = plan.files
         parse_failures[proj] = plan.failures
@@ -999,6 +1202,10 @@ def main() -> int:  # noqa: PLR0912, PLR0915
     )
     (args.output / "report.md").write_text(build_report(results, parse_failures, project_files, args), encoding="utf-8")
     counts = Counter(r["outcome"] for r in results)
+    gold_runs = [r["gold"] for r in results if r.get("gold")]
+    if gold_runs:
+        passing = {e: sum(g.get(e, False) for g in gold_runs) for e in args.engines}
+        print(f"[corpus] the suite's own check (gold file or PASSED), of {len(gold_runs)} tests: {passing}")
     print(f"[corpus] {dict(counts)} -> {args.output / 'report.md'} ({time.time() - t0:.0f}s)")
     return 1 if counts["mismatch"] or counts["engine-error"] or counts["engine-resource"] else 0
 

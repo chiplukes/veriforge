@@ -1143,7 +1143,8 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
 
     def run_step(self) -> bool:
         """Advance one time step. Returns True if events remain."""
-        if not self._event_queue:
+        if not self._event_queue or self._sim.is_finished():
+            # (After `$finish` the time stays, as on vm.)
             return False
 
         next_time = self._event_queue[0].time

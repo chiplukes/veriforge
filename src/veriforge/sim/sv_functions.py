@@ -37,6 +37,7 @@ from veriforge.model.expressions import (
     PartSelect,
     RangeSelect,
     StreamingConcatenation,
+    TernaryOp,
     UnaryOp,
     WidthCast,
 )
@@ -1599,6 +1600,56 @@ def _hoist_in_statements(
         task.body = fix(task.body)
     for function in module.functions:
         function.body = fix(function.body)
+
+
+# cm:2b6e91
+def lower_urandom(module: Module) -> Module:
+    """Rewrite ``$urandom`` and ``$urandom_range`` as Icarus computes them, in
+    place, onto calls `lower_random` and the reference executor already
+    have: ``$urandom`` / ``$urandom(seed)`` is ``$random`` of the same seed
+    with bit 31 flipped, and ``$urandom_range(max, min = 0)`` is
+    ``$dist_uniform(seed, lo, hi)`` (IEEE 1364-2005 17.9.2), unsigned. Without
+    a seed both share ``__vf_urandom_seed``, starting at 0 and apart from
+    ``$random``'s. (They read x on every engine, with no error.)
+    """
+    from veriforge.model.variables import Variable, VariableKind  # noqa: PLC0415
+
+    names = {"$urandom", "$urandom_range"}
+    if not any(isinstance(n, FunctionCall) and n.name.lower() in names for n in module.walk()):
+        return module
+    seed_name = "__vf_urandom_seed"
+    if not any(v.name == seed_name for v in module.variables):
+        int32 = Range(Literal(31, width=32), Literal(0, width=32))
+        module.variables.append(
+            Variable(seed_name, kind=VariableKind.INTEGER, width=int32, signed=True, initial_value=Literal(0, width=32))
+        )
+
+    def lower(node: Expression) -> Expression | None:
+        if not isinstance(node, FunctionCall) or node.name.lower() not in names:
+            return None
+        if node.name.lower() == "$urandom":
+            seed = node.arguments[0] if node.arguments else Identifier(seed_name)
+            flipped = BinaryOp("^", FunctionCall("$random", [seed]), Literal(0x80000000, width=32))
+            return FunctionCall("$unsigned", [flipped], is_system=True, loc=node.loc)
+        hi = node.arguments[0]
+        lo = node.arguments[1] if len(node.arguments) > 1 else Literal(0, width=32)
+        a, b = const_int(hi), const_int(lo)
+        if a is not None and b is not None:
+            if a < b:
+                hi, lo = lo, hi
+            call: Expression = FunctionCall("$dist_uniform", [Identifier(seed_name), lo, hi], is_system=True)
+        else:
+            call = TernaryOp(
+                BinaryOp("<", copy.deepcopy(hi), copy.deepcopy(lo)),
+                FunctionCall(
+                    "$dist_uniform", [Identifier(seed_name), copy.deepcopy(hi), copy.deepcopy(lo)], is_system=True
+                ),
+                FunctionCall("$dist_uniform", [Identifier(seed_name), lo, hi], is_system=True),
+            )
+        return FunctionCall("$unsigned", [call], is_system=True, loc=node.loc)
+
+    _rewrite(module, lower, set())
+    return module
 
 
 # cm:7f2c64

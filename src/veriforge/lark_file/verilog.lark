@@ -2281,7 +2281,11 @@ for_variable_declaration: KW_INT _signing? VARIABLE_IDENTIFIER "=" expression
 // EXAMPLE: $display("value=%d", val);
 // EXAMPLE: $finish;
 // SUPPORT: YES
-system_task_enable: SYSTEM_TASK_IDENTIFIER ( "(" expression? ( "," expression? )* ")" )? ";"
+system_task_enable: SYSTEM_TASK_IDENTIFIER ( "(" system_task_argument ( "," system_task_argument )* ")" )? ";"
+// An argument of a system task, possibly empty (`$display(a,, b)`: the
+// empty one prints a space; as `expression?` with anonymous commas the
+// transformer could not tell where it was).
+system_task_argument: expression?
 // BNF: task_enable ::= hierarchical_task_identifier [ ( expression { , expression } ) ] ;
 // PRIORITY: MEDIUM
 // SYNTHESIZABLE: NO

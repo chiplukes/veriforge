@@ -366,3 +366,25 @@ def test_assign_of_a_logic_output_port_holds_through_clock_edges(engine):
     # set -> 1; clr -> 0 through both edges; clr wins over set; deassign keeps 0
     # until the edge clocks d in; then d.
     assert seen == [1, 0, 0, 1, 0]
+
+
+_FINISH_AT_ZERO = """\
+module top;
+  reg clk;
+  integer n = 0;
+  initial begin clk = 1'b1; #3 forever #10 clk = ~clk; end
+  always @(posedge clk) begin n = n + 1; $display("PASSED %0t", $time); $finish(0); end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_time_stays_after_finish(engine):
+    # (ivtest pr841: `$finish` at t=0 from `run()`; the next `run_step()`
+    # moved vm/vm-fast/compiled's time to the next event, t=3, without
+    # running it.)
+    design = parse_text(_FINISH_AT_ZERO)
+    sim = Simulator(design.get_module("top"), engine=engine, design=design)
+    sim.run(max_time=0)
+    assert sim.run_step(max_time=100) is False
+    assert (sim.time, sim.display_output, int(sim.read("n"))) == (0, ["PASSED 0"], 1)

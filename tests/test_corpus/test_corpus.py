@@ -32,17 +32,17 @@ def pytest_generate_tests(metafunc):
             reason = f"{name} is not checked out at {root} (set VERIFORGE_CORPORA)"
             params.append(pytest.param(None, id=f"{name}-missing", marks=pytest.mark.skip(reason=reason)))
             continue
-        for key, entries in corpus.discover(name).items():
-            params.append(pytest.param((name, key, entries), id=f"{name}:{key}"))
+        for key, (entries, meta) in corpus.discover(name).items():
+            params.append(pytest.param((name, key, entries, meta), id=f"{name}:{key}"))
     metafunc.parametrize("corpus_file", params)
 
 
 @pytest.mark.corpus
 def test_corpus_file(corpus_file, request, tmp_path):
-    name, key, entries = corpus_file
+    name, key, entries, meta = corpus_file
     cc = corpus.tool()
     config = request.config
-    plan = cc.plan_unit(key, entries, tmp_path)
+    plan = cc.plan_unit(key, entries, tmp_path, meta=meta)
     workers = 1 if os.environ.get("PYTEST_XDIST_WORKER") else len(ENGINES)
     results = plan.skipped + cc.run_checks(
         plan.jobs,
@@ -67,6 +67,8 @@ def test_corpus_file(corpus_file, request, tmp_path):
             details.append(f"  {r['module']}: {r['outcome']} {r.get('error') or ''}".rstrip())
             details.extend(f"    {e}: {str(msg)[:300]}" for e, msg in r.get("engine_errors", {}).items())
             details.extend(f"    {e}: {m['report'][:600]}" for e, m in r.get("mismatches", {}).items())
+            if r.get("gold") and not all(r["gold"].values()):
+                details.append(f"    gold: {r['gold']}")
         pytest.fail(f"{name}:{key} got worse: {'; '.join(regressions)}\n" + "\n".join(details), pytrace=False)
     if known:
         pytest.xfail("; ".join(known)[:300])

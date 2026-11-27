@@ -647,6 +647,12 @@ def _inline_instances(
         # so that downstream modules see the correct parameter values.
         if inst.parameter_bindings or own_defparams:
             sub = _pre_apply_param_overrides(flat, inst, sub, own_defparams)
+        elif sub.parameters:
+            # (Its own copy: the width resolution below writes the ranges as
+            # literals, and on the shared module every later instance got the
+            # first one's -- `m u0 (...); m #(.W(5)) u1 (...);` gave u1 1-bit
+            # ports.)
+            sub = copy.deepcopy(sub)
 
         # Resolve typedef-based port/signal widths only after instance parameter
         # overrides have been applied; pre-resolving raw default-zero parameterized

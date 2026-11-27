@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -303,15 +304,39 @@ def _extract_udp_as_instance(
     module_name = ""
     ctx = _PrimitiveContext(source_file=source_file, callbacks=callbacks)
 
+    bindings: list[ParameterBinding] = []
     for child in tree.children:
         if isinstance(child, Token) and child.type in ("UDP_IDENTIFIER", "MODULE_IDENTIFIER"):
             module_name = str(child)
+        elif isinstance(child, Tree) and child.data == "delay2":
+            bindings = _delay2_as_parameters(child, ctx)
         elif isinstance(child, Tree) and child.data == "udp_instance":
             inst = _extract_udp_instance_node(child, module_name, ctx)
             if inst:
                 instances.append(inst)
 
+    for inst in instances:
+        # (`m #(3) u (...)`, `m #(8, 0) u (...)`: with one or two values the
+        # parse is this UDP form, whose `#(...)` is a delay -- but UDPs are not
+        # modeled, so the instance is a module's and they are its parameters,
+        # in order. They were dropped: every such instance had its defaults.)
+        inst.parameter_bindings = copy.deepcopy(bindings)
+        inst.has_parameter_override = bool(bindings)
     return instances
+
+
+def _delay2_as_parameters(tree: Tree, ctx: _PrimitiveContext) -> list[ParameterBinding]:
+    out: list[ParameterBinding] = []
+    for child in tree.children:
+        if isinstance(child, Tree) and child.data == "mintypmax_expression":
+            exprs = [c for c in child.children if isinstance(c, Tree) and c.data == "expression"]
+            if len(exprs) == 1:
+                out.append(ParameterBinding(value=ctx.callbacks.build_expression(exprs[0], ctx.source_file)))
+        elif isinstance(child, Tree) and child.data == "delay_value":
+            token = next((c for c in child.children if isinstance(c, Token)), None)
+            if token is not None:
+                out.append(ParameterBinding(value=ctx.callbacks.token_to_expression(token, ctx.source_file)))
+    return out
 
 
 def _extract_udp_instance_node(tree: Tree, module_name: str, ctx: _PrimitiveContext) -> Instance | None:

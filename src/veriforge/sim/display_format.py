@@ -32,7 +32,7 @@ import struct
 from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
-from veriforge.model.expressions import Expression, FunctionCall, StringLiteral
+from veriforge.model.expressions import EmptyArgument, Expression, FunctionCall, StringLiteral
 from veriforge.model.functions import FunctionDecl, TaskDecl
 from veriforge.model.base import VerilogNode
 from veriforge.model.statements import ParBlock, SeqBlock, SystemTaskCall
@@ -434,3 +434,14 @@ def _signed(expr: Expression, signed_of) -> bool:
         return expr_signed(expr, *signed_of)
     except Exception:  # noqa: BLE001 -- unusual expression: treat as unsigned
         return False
+
+
+def lower_empty_arguments(module) -> None:
+    """An empty argument of a display task (``$display(t,, "x")``) prints a
+    single space (IEEE 1800-2017 21.2.1.1): it becomes ``" "``, in place.
+    (The parser used to drop it, so the space was lost on every engine.)"""
+    for node in iter_nodes(module, set()):
+        if isinstance(node, SystemTaskCall) and any(isinstance(a, EmptyArgument) for a in node.arguments):
+            node.arguments = [
+                StringLiteral(" ", loc=a.loc) if isinstance(a, EmptyArgument) else a for a in node.arguments
+            ]

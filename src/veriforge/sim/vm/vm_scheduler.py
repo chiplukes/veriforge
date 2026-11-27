@@ -1013,7 +1013,9 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
         """
         if self._batch_started:
             raise ValueError("Cannot mix VM batch execution with run()/run_step(); use a new Simulator")
-        if not self._event_queue:
+        if not self._event_queue or self._finish_requested:
+            # (After `$finish` the time stays: a `$finish` at t=0 from `run()`
+            # left the queue, and this step moved `time` to the next event.)
             return False
 
         self._event_started = True

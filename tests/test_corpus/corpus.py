@@ -11,8 +11,10 @@ Each file runs as in ``tools/corpus_check.py --per-file``: every module on
 every engine, compared with the reference engine. Its outcomes are compared
 with ``baselines/<suite>.json``: a file fails when it got worse (an outcome
 that changed to anything but agree, a file that no longer parses), or, for
-a file the baseline does not know, when the engines disagree. A known
-non-agree outcome is an expected failure. ``--update-corpus-baseline``
+a file the baseline does not know, when the engines disagree) -- or, for an
+ivtest test, when an engine that passed the suite's own check (its gold
+file, or a ``PASSED`` line) no longer does. A known non-agree outcome or
+gold failure is an expected failure. ``--update-corpus-baseline``
 writes the outcomes of the files run back to the baseline.
 """
 
@@ -105,11 +107,14 @@ def tool() -> ModuleType:
     return _tool
 
 
-def discover(name: str) -> dict[str, list[tuple[str, list[str]]]]:
-    """``{file: entries}`` of a suite, keyed by the path in the suite without
-    its suffix (``11.10.3--empty_string``, ``ivltests/br_gh11``)."""
-    units = tool().discover_test_files(suite_dir(name))
-    return {unit.split("/", 1)[1]: entries for unit, entries in units.items()}
+def discover(name: str) -> dict[str, tuple[list[tuple[str, list[str]]], dict | None]]:
+    """``{file: (entries, meta)}`` of a suite, keyed by the path in the suite
+    without its suffix (``11.10.3--empty_string``, ``ivltests/br_gh11``);
+    *meta* is ivtest's defines, top and oracle (``test_file_meta``)."""
+    root = suite_dir(name)
+    units = tool().discover_test_files(root)
+    metas = tool().test_file_meta(root)
+    return {unit.split("/", 1)[1]: (entries, metas.get(unit)) for unit, entries in units.items()}
 
 
 # ── Baselines ────────────────────────────────────────────────────────
@@ -123,8 +128,9 @@ def load_baseline(name: str) -> dict:
 
 
 def record(plan_failures: dict[str, str], results: list[dict]) -> dict:
-    """One file's entry in a baseline: its parse failure and each module's
-    outcome (the worst of its checks)."""
+    """One file's entry in a baseline: its parse failure, each module's
+    outcome (the worst of its checks), and -- for a test with an oracle
+    (ivtest's gold file or ``PASSED`` line) -- whether each engine passes it."""
     order = ["agree", "skipped", "error", "timeout", "memory", "engine-resource", "engine-error", "mismatch"]
     modules: dict[str, str] = {}
     for r in results:
@@ -133,7 +139,11 @@ def record(plan_failures: dict[str, str], results: list[dict]) -> dict:
         if prev is None or rank > (order.index(prev) if prev in order else len(order)):
             modules[r["module"]] = r["outcome"]
     parse = next(iter(plan_failures.values()), None)
-    return {"parse": parse, "modules": dict(sorted(modules.items()))}
+    entry: dict = {"parse": parse, "modules": dict(sorted(modules.items()))}
+    gold = next((r["gold"] for r in results if r.get("gold")), None)
+    if gold is not None:
+        entry["gold"] = dict(gold)
+    return entry
 
 
 # cm:9e4a7d
@@ -169,6 +179,16 @@ def compare(base: dict | None, now: dict) -> tuple[list[str], list[str], list[st
         for module, was in base_modules.items():
             if module not in now["modules"] and was in GOOD:
                 regressions.append(f"{module}: {was} -> missing")
+    gold_now, gold_was = now.get("gold"), (base or {}).get("gold") or {}
+    if gold_now:
+        failing = [e for e, ok in gold_now.items() if not ok]
+        for e, ok in gold_now.items():
+            if ok and gold_was.get(e) is False:
+                improved.append(f"gold: {e} passes now")
+            elif not ok and gold_was.get(e) is True:
+                regressions.append(f"gold: {e} no longer passes")
+        if failing:
+            known.append(f"gold fails on {', '.join(failing)}")
     return regressions, known, improved
 
 
@@ -178,7 +198,8 @@ def update_baseline(name: str, records: dict[str, dict]) -> Path:
     data = load_baseline(name)
     files = data.get("files", {})
     files.update(records)
-    present = set(discover(name))
+    present = set(tool().discover_test_files(suite_dir(name)))
+    present = {unit.split("/", 1)[1] for unit in present}
     data = {
         "suite": name,
         "commit": checkout_commit(name),

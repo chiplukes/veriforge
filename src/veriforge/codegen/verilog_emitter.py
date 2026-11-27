@@ -42,6 +42,7 @@ from ..model.expressions import (
     WidthCast,
     StreamingConcatenation,
     StringLiteral,
+    EmptyArgument,
     TernaryOp,
     UnaryOp,
 )
@@ -1377,6 +1378,8 @@ def emit_expression(expr: Expression) -> str:  # noqa: PLR0911, PLR0912
         return f"{expr.name}({args})"
     if isinstance(expr, StringLiteral):
         return f'"{expr.value}"'
+    if isinstance(expr, EmptyArgument):
+        return ""  # (`$display(a, , b)`)
     if isinstance(expr, Mintypmax):
         return f"{emit_expression(expr.min_val)}:{emit_expression(expr.typ_val)}:{emit_expression(expr.max_val)}"
 

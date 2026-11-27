@@ -130,6 +130,15 @@ class StringLiteral(Expression):
         return d
 
 
+class EmptyArgument(Expression):
+    """An empty argument of a display task: the middle of ``$display(a,, b)``,
+    which prints a single space (IEEE 1800-2017 21.2.1.1). Without it the
+    model dropped the argument, so the text lost the space and the emitter
+    wrote ``$display(a, b)``."""
+
+    __slots__ = ()
+
+
 class UnaryOp(Expression):
     """Unary operation: ~a, !a, &a, etc."""
 

@@ -33,7 +33,7 @@ from .elaborate import (
 from .ascending import flatten_unpacked_arrays, lower_ascending_ranges, lower_memory_bases, lower_signed_indices
 from .packed import lower_packed_dimensions
 from .scheduler import Scheduler
-from .display_format import lower_display_args
+from .display_format import lower_display_args, lower_empty_arguments
 from .reals import from_bits, lower_reals, to_bits
 from .enum_methods import lower_enum_methods
 from .struct_members import lower_struct_member_types
@@ -41,6 +41,7 @@ from .jumps import lower_immediate_assertions, lower_jumps
 from .timed_tasks import inline_timed_tasks
 from .loops import lower_loops
 from .strings import lower_strings
+from .system_calls import check_system_calls
 from .sv_functions import (
     lower_array_slices,
     is_two_state,
@@ -55,6 +56,7 @@ from .sv_functions import (
     lower_named_arguments,
     lower_parameter_arrays,
     lower_random,
+    lower_urandom,
     lower_struct_array_fields,
     lower_struct_patterns,
     lower_struct_param_fields,
@@ -276,6 +278,7 @@ class Simulator:  # cm:a5c8f4
             lower_loops(each)  # (foreach, do-while)
             lower_jumps(each)  # (return, break, continue; after lower_loops)
             lower_immediate_assertions(each)
+            lower_empty_arguments(each)  # (`$display(a,, b)`; before lower_strings)
             lower_strings(each)  # (makes the string methods ordinary calls)
             lower_dynamic_initializers(each)
             declare_implicit_nets(each)  # (after resolve_sv_imports: package names are declared)
@@ -298,6 +301,7 @@ class Simulator:  # cm:a5c8f4
         lower_named_arguments(module)  # (first: every later pass sees positional calls)
         lower_function_outputs(module)  # (before materialize_task_locals: makes tasks)
         inline_timed_tasks(module)  # (after lower_function_outputs: its tasks too; before the timing passes)
+        lower_urandom(module)  # (onto $random and $dist_uniform; before lower_random)
         lower_random(module)  # (after lower_function_outputs: hoists into its tasks too)
         lower_intra_assignment_timing(module)  # (first: its helpers are ordinary processes for the rest)
         lower_procedural_assign(module)
@@ -340,6 +344,7 @@ class Simulator:  # cm:a5c8f4
         )
         check_signed_declarations(module)
         check_input_port_init(module, design)
+        check_system_calls(module)  # (an unknown one read x or did nothing)
 
         if engine in ("vm", "vm-fast"):
             from .vm.vm_scheduler import VMScheduler as _VMSched

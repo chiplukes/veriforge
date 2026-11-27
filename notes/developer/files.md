@@ -108,6 +108,7 @@ src/veriforge/
 │   ├── timed_tasks.py    # calls of tasks that wait, inlined into their processes (inline_timed_tasks)
 │   ├── struct_members.py # signed struct members and members with several packed ranges (lower_struct_member_types)
 │   ├── enum_methods.py   # SV enum methods (first/last/num/next/prev/name) as plain expressions (lower_enum_methods)
+│   ├── system_calls.py   # the system tasks/functions the engines implement; check_system_calls rejects any other
 │   ├── strings.py        # SV string variables as 1024-byte vectors: methods, concat, compare, $sformatf (lower_strings)
 │   ├── scanf.py          # $sscanf / $fscanf / $value$plusargs input conversion (scan: %d %h %o %b %s %c %e %f %g, x/z digits)
 │   ├── severity.py       # $info/$warning/$error/$fatal lowered to marked $display (+ $finish)
@@ -310,6 +311,8 @@ tests/
 │   ├── test_testbench.py          # Testbench API tests (34 tests)
 │   ├── test_vcd.py                # VCD output tests (19 tests)
 │   ├── test_vm.py                 # Bytecode VM engine tests (185 tests)
+│   ├── test_ivtest_gold_findings.py # Bugs ivtest's gold files found (empty args, $urandom, overrides, signed enums, $monitor)
+│   ├── test_system_calls.py       # system_calls.SUPPORTED: each name has code in the simulator
 │   ├── compiled/                  # Compiled Cython engine tests, feature-organized package (4627 tests)
 │   ├── test_generate.py           # Generate construct elaboration tests (40 tests)
 │   ├── test_hierarchy.py          # Hierarchy flattening + hierarchical signal access tests (62 tests)

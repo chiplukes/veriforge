@@ -121,6 +121,10 @@ def lower_enum_methods(module: Module) -> Module:
     variables: dict[str, EnumType] = {}
     for node in iter_nodes(module, set()):
         type_name = node.type_name if isinstance(node, Variable) else getattr(node, "data_type", None)
+        if isinstance(type_name, str) and type_name in enums and enums[type_name].signed and hasattr(node, "signed"):
+            # (`enum bit signed [7:0] {rn = -1} v`: `v` printed 255 and
+            # `v < 0` was false; only an atom base like `int` was signed.)
+            node.signed = True  # type: ignore[attr-defined]
         if isinstance(type_name, str) and type_name in enums and not getattr(node, "dimensions", None):
             variables[node.name] = enums[type_name]  # type: ignore[attr-defined]
     if not variables:

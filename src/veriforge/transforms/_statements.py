@@ -12,7 +12,7 @@ from lark import Token, Tree
 from ..model.assignments import ContinuousAssign
 from ..model.base import SourceLocation
 from ..model.behavioral import AlwaysBlock, InitialBlock, SensitivityType
-from ..model.expressions import BinaryOp, Expression, Identifier, Literal
+from ..model.expressions import BinaryOp, EmptyArgument, Expression, Identifier, Literal
 from ..model.statements import (
     ProceduralContinuousAssign,
     BlockingAssign,
@@ -955,8 +955,20 @@ def _extract_system_task_enable(
                 task_name = str(child)
         elif isinstance(child, Tree) and child.data == "expression":
             arguments.append(callbacks.build_expression(child, source_file))
+        elif isinstance(child, Tree) and child.data == "system_task_argument":
+            if child.children:
+                arguments.append(callbacks.build_expression(child.children[0], source_file))
+            else:
+                arguments.append(EmptyArgument(loc=_loc_from_tree(tree, source_file)))
 
+    # (An empty argument is kept for a display task, where it prints a space;
+    # `$finish()` and the other tasks have none, as before.)
+    if not task_name.startswith(_DISPLAY_TASK_PREFIXES) or all(isinstance(a, EmptyArgument) for a in arguments):
+        arguments = [a for a in arguments if not isinstance(a, EmptyArgument)]
     return SystemTaskCall(task_name=task_name, arguments=arguments, loc=loc)
+
+
+_DISPLAY_TASK_PREFIXES = ("$display", "$write", "$strobe", "$monitor", "$fdisplay", "$fwrite", "$fstrobe", "$fmonitor")
 
 
 def _extract_task_enable(

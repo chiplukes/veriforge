@@ -67,10 +67,29 @@ compared with the suite's baseline (`tests/test_corpus/baselines/<suite>.json`):
 - **fail**: the file got worse -- a module's outcome changed to anything but
   `agree` (`error` -> `timeout`, `agree` -> `mismatch`), or it no longer parses;
   in a file the baseline does not know, a `mismatch` or `engine-error`;
+- **fail**, for an ivtest test: an engine that passed the suite's own check
+  no longer does (see below);
 - **xfail**: a known non-agree outcome (reference `error`, a parse error, a
-  known mismatch), with the outcome as the reason;
+  known mismatch) or a known gold failure, with the outcome as the reason;
 - **pass**: agree, or better than the baseline -- improvements are listed in
   the terminal summary.
+
+ivtest is read the way its own `vvp_reg.pl` reads it: the lists
+`regress-v12.list`, `ivl2`, `ivl1`, `vlg`, `vams`, `sv`, `synth` in that
+order, the first definition of a test winning (a `v12:` line replaces it);
+only `normal` and `CO` tests run, with `-D__ICARUS_UNSIZED__`, the test's
+`-D`/`-I` arguments and its top module. Each engine's `$display` output is
+also checked the way ivtest checks Icarus's (`perl-lib/Diff.pm`): against
+the test's gold file (`gold=`/`unordered=`, Icarus's own `file:line:`
+messages and `VCD info` lines left out), or, without one, for a line that is
+just `PASSED`. A test whose gold file records an Icarus error or "sorry" has
+no oracle. The result is the baseline's `gold` entry, `{engine: passes}`:
+this is what tells which engine is right when they disagree, and it catches
+a bug every engine shares.
+
+A difference only in a testbench's last time step is not a mismatch
+(`#2000 $finish` and a clock edge at t=2000: which runs first is a race the
+standard leaves open), but an engine that stops at a different time is.
 
 `--update-corpus-baseline` writes the outcomes of the files run back (and
 drops files the suite no longer has); the header warns when the checkout is
