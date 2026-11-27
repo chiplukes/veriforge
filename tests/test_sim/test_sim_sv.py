@@ -639,7 +639,10 @@ class TestBuildStructEnv:
         assert signal_map["bus"].fields["data"] == (1, 8)
         assert signal_map["bus"].fields["valid"] == (0, 1)
 
-    def test_unpacked_struct_ignored(self):
+    def test_unpacked_struct_has_a_layout(self):
+        # (An unpacked struct is laid out like a packed one -- its members are
+        # integral in the model. Without a layout `p.f` was an undeclared
+        # hierarchical name, which vm/vm-fast and compiled dropped.)
         st = StructType(
             [StructField("x", "logic", width=Range(Literal(7), Literal(0)))],
             packed=False,
@@ -648,7 +651,8 @@ class TestBuildStructEnv:
         m = ModelModule("test")
         m.typedefs = [td]
         type_map, signal_map = _build_struct_env(m)
-        assert len(type_map) == 0
+        assert type_map["foo_t"].fields == {"x": (0, 8)}
+        assert type_map["foo_t"].total_width == 8
         assert len(signal_map) == 0
 
     def test_no_typedefs(self):
