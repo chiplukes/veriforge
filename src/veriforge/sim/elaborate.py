@@ -57,6 +57,7 @@ from ..model.statements import (
     BlockingAssign,
     BreakStatement,
     ContinueStatement,
+    EventTrigger,
     ForLoop,
     IfStatement,
     ParBlock,
@@ -297,6 +298,12 @@ def _materialize_stmt_process_locals(
             renamed = _lookup_local_name(scope_stack, node.name)
             if renamed is not None:
                 node.name = renamed
+        return counter
+
+    if isinstance(node, EventTrigger):  # (its target is a string, not an Identifier)
+        renamed = _lookup_local_name(scope_stack, node.event)
+        if renamed is not None:
+            node.event = renamed
         return counter
 
     if isinstance(node, ForLoop):
@@ -1569,6 +1576,27 @@ def _qualify_subprogram_calls(root: VerilogNode, prefix: str, functions: set[str
             node.task_name = f"{prefix}.{node.task_name}"
 
 
+def _resolve_top_references(module: Module) -> None:
+    """Rewrite an absolute path through the top module (``top.e``, ``top.sub.x``) to its flat name.
+
+    (Only reference resolved such an upward reference; vm, vm-fast and compiled
+    never woke an ``@top.e`` in an instance. ivtest pr572.)
+    """
+    lead = module.name + "."
+    signals = _submodule_signal_names(module)
+
+    def strip(ident: Identifier) -> None:
+        path = ".".join([*(ident.hierarchy or []), ident.name])
+        if path.startswith(lead) and path[len(lead) :] in signals:
+            ident.name, ident.hierarchy = path[len(lead) :], None
+
+    for node in module.walk():
+        if isinstance(node, EventTrigger):
+            _rename_event_trigger(node, strip)
+        elif isinstance(node, Identifier):
+            strip(node)
+
+
 def _validate_hierarchical_calls(module: Module) -> None:
     functions = {func.name for func in module.functions}
     tasks = {task.name for task in module.tasks}
@@ -1629,7 +1657,9 @@ def _prefix_identifiers(root: Expression, prefix: str, signal_names: set[str]) -
     where ``inst.sig`` is in *signal_names* — the full name is prefixed.
     """
     for node in root.walk():
-        if isinstance(node, Identifier):
+        if isinstance(node, EventTrigger):
+            _rename_event_trigger(node, lambda ident: _prefix_identifiers(ident, prefix, signal_names))
+        elif isinstance(node, Identifier):
             if not node.hierarchy and node.name in signal_names:
                 node.name = f"{prefix}.{node.name}"
             elif node.hierarchy:
@@ -1652,6 +1682,18 @@ def _prefix_identifiers(root: Expression, prefix: str, signal_names: set[str]) -
                         break
 
 
+def _rename_event_trigger(node: EventTrigger, rename: Callable[[Identifier], None]) -> None:
+    """Rename a ``->`` target (a plain string) the way *rename* renames an Identifier.
+
+    (Flattening used to leave it alone, so `-> e` inside an instance triggered
+    a nonexistent top-level `e` and no `@e` ever woke.)
+    """
+    *hierarchy, name = node.event.split(".")
+    ident = Identifier(name, hierarchy=hierarchy or None)
+    rename(ident)
+    node.event = ".".join([*(ident.hierarchy or []), ident.name])
+
+
 def _rename_identifiers(root: Expression, rename_map: dict[str, str]) -> None:
     """Walk *root* and rename Identifier nodes whose name is a key in *rename_map*.
 
@@ -1659,7 +1701,9 @@ def _rename_identifiers(root: Expression, rename_map: dict[str, str]) -> None:
     Used to propagate ancestor generate scope renames into nested blocks.
     """
     for node in root.walk():
-        if isinstance(node, Identifier):
+        if isinstance(node, EventTrigger):
+            _rename_event_trigger(node, lambda ident: _rename_identifiers(ident, rename_map))
+        elif isinstance(node, Identifier):
             if not node.hierarchy and node.name in rename_map:
                 node.name = rename_map[node.name]
             elif node.hierarchy:

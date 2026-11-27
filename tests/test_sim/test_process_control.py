@@ -388,3 +388,79 @@ def test_time_stays_after_finish(engine):
     sim.run(max_time=0)
     assert sim.run_step(max_time=100) is False
     assert (sim.time, sim.display_output, int(sim.read("n"))) == (0, ["PASSED 0"], 1)
+
+
+# `$finish` stops only the process calling it: the rest of its time step
+# still runs -- the other processes due then, the delta cycles, NBAs, the
+# `$monitor` -- and the simulation then ends (Icarus; reference did this
+# already). vm, vm-fast and compiled dropped the step's other events, so a
+# process waking at that time never ran (ivtest pr243). Each case runs
+# through `run()` and through `run_step()`.
+_FINISH_STEP_CASES = {
+    "t0_other_initial": (
+        """\
+module top;
+  reg [69:0] a = 0; wire [69:0] b = a + 70'h1;
+  initial begin a = 70'h3f_ffff_ffff_ffff_fffe; $finish(0); end
+  initial begin $display("second %h", a); #1 $display("never"); end
+  always #1 $display("never either");
+  initial $monitor("b=%h", b);
+endmodule
+""",
+        ["second 3ffffffffffffffffe", "b=3fffffffffffffffff"],
+    ),
+    "same_time_initial": (
+        """\
+module top;
+  initial #5 $finish(0);
+  initial #5 $display("same %0t", $time);
+  initial #6 $display("later");
+endmodule
+""",
+        ["same 5"],
+    ),
+    "same_time_always": (
+        """\
+module top;
+  reg [69:0] s;
+  initial begin
+    $monitor("t=%0d s=%h", $time, s);
+    s = 70'h3f_ffff_ffff_ffff_fffe;
+    #20 $finish(0);
+  end
+  always #10 s = s + 1;
+  initial #30 $display("not reached");
+endmodule
+""",
+        ["t=0 s=3ffffffffffffffffe", "t=10 s=3fffffffffffffffff", "t=20 s=000000000000000000"],
+    ),
+    "nba_and_fanout": (
+        """\
+module top;
+  reg [69:0] q = 0; reg [69:0] r = 1;
+  initial $monitor("t=%0t q=%h r=%h", $time, q, r);
+  initial begin #5 q <= 70'h20_0000_0000_0000_0001; $finish(0); end
+  always @(q) r = q + 1;
+endmodule
+""",
+        ["t=0 q=000000000000000000 r=000000000000000001", "t=5 q=200000000000000001 r=200000000000000002"],
+    ),
+}
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("stepped", [False, True])
+@pytest.mark.parametrize("case", sorted(_FINISH_STEP_CASES))
+def test_finish_completes_its_time_step(case, stepped, engine):
+    src, expected = _FINISH_STEP_CASES[case]
+    design = parse_text(src)
+    sim = Simulator(design.get_module("top"), engine=engine, design=design)
+    if stepped:
+        sim.run(max_time=0)
+        while sim.run_step(max_time=1000):
+            pass
+    else:
+        sim.run(max_time=1000)
+    assert "\n".join(sim.display_output).splitlines() == expected
+    sim.run(max_time=2000)  # (and a later run does nothing)
+    assert "\n".join(sim.display_output).splitlines() == expected

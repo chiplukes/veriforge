@@ -44,7 +44,7 @@ from veriforge.model.expressions import (
 from veriforge.model.functions import FunctionDecl, TaskDecl
 from veriforge.model.parameters import Parameter
 from veriforge.model.ports import Port, PortDirection
-from veriforge.model.statements import BlockingAssign
+from veriforge.model.statements import BlockingAssign, EventTrigger
 from veriforge.model.variables import INTEGER_ATOM_WIDTHS
 from veriforge.semantics import const_int, expr_signed, expr_width
 
@@ -1337,6 +1337,9 @@ def materialize_task_locals(module: Module) -> Module:
             for node in iter_nodes(task.body, set()):
                 if isinstance(node, Identifier) and not node.hierarchy and node.name in renames:
                     node.name = renames[node.name]
+                elif isinstance(node, EventTrigger) and node.event in renames:
+                    # (`-> e` of a task's own event used to trigger nothing.)
+                    node.event = renames[node.event]
     return module
 
 

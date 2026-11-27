@@ -592,6 +592,17 @@ def _extract_typed_variable(
             name = _first_identifier(child)
             if name:
                 variables.append(Variable(name=name, kind=kind, loc=loc))
+        elif child.data == "list_of_event_identifiers":
+            # (`event e, f [3:0];`: the names are tokens of the list, each
+            # followed by its dimensions. Every event declaration used to be
+            # dropped from the model.)
+            for part in child.children:
+                if isinstance(part, Token):
+                    variables.append(Variable(name=str(part), kind=kind, loc=loc))
+                elif isinstance(part, Tree) and part.data == "dimension" and variables:
+                    range_ = _build_dimension(part, source_file, build_constant_expression)
+                    if range_:
+                        variables[-1].dimensions.append(range_)
 
     if not variables:
         names = _extract_identifiers(tree)

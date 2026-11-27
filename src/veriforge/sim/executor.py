@@ -337,18 +337,9 @@ class StatementExecutor:  # cm:c2f9a1
 
         # -- Case statement ----------------------------------------
         if stype is CaseStatement:
-            sel = self.evaluator.eval(stmt.expression, ctx)
-            for item in stmt.items:
-                if item.is_default:
-                    if item.body:
-                        self.execute(item.body, ctx)
-                    return
-                for val_expr in item.values:
-                    val = self.evaluator.eval(val_expr, ctx)
-                    if _case_match(stmt.case_type, sel, val):
-                        if item.body:
-                            self.execute(item.body, ctx)
-                        return
+            body = self._case_branch(stmt, ctx)
+            if body is not None:
+                self.execute(body, ctx)
             return
 
         # -- For loop ----------------------------------------------
@@ -564,18 +555,9 @@ class StatementExecutor:  # cm:c2f9a1
 
         # -- Case statement ----------------------------------------
         if stype is CaseStatement:
-            sel = self.evaluator.eval(stmt.expression, ctx)
-            for item in stmt.items:
-                if item.is_default:
-                    if item.body:
-                        yield from self.execute_coroutine(item.body, ctx)
-                    return
-                for val_expr in item.values:
-                    val = self.evaluator.eval(val_expr, ctx)
-                    if _case_match(stmt.case_type, sel, val):
-                        if item.body:
-                            yield from self.execute_coroutine(item.body, ctx)
-                        return
+            body = self._case_branch(stmt, ctx)
+            if body is not None:
+                yield from self.execute_coroutine(body, ctx)
             return
 
         # -- For loop ----------------------------------------------
@@ -1293,6 +1275,21 @@ class StatementExecutor:  # cm:c2f9a1
         # Fallback: delegate to _write_target as NBA
         self._write_target(part, part_val, ctx, immediate=False)
 
+    def _case_branch(self, stmt: CaseStatement, ctx: EvalContext) -> Statement | None:
+        """The body a case statement runs: the first matching item's, else
+        the default's. (The default used to be taken where it stood, so an
+        item after it was never tried.)"""
+        sel = self.evaluator.eval(stmt.expression, ctx)
+        default = None
+        for item in stmt.items:
+            if item.is_default:
+                default = item
+                continue
+            for val_expr in item.values:
+                if _case_match(stmt.case_type, sel, self.evaluator.eval(val_expr, ctx)):
+                    return item.body
+        return default.body if default is not None else None
+
     def _exec_system_task(self, task: SystemTaskCall, ctx: EvalContext) -> None:
         """Execute a system task ($display, $finish, etc.)."""
         severity = severity_display(task)
@@ -1750,14 +1747,15 @@ class StatementExecutor:  # cm:c2f9a1
 def _case_match(case_type: str, sel: Value, item: Value) -> bool:
     """Check if a case item matches the selector.
 
-    case:  exact match (x if either has x/z)
+    case:  4-state equality, as ``===`` (IEEE 1364-2005 9.5): an x/z bit
+           matches an x/z bit
     casex: x/z bits are don't-care in BOTH selector and item
-    casez: z bits are don't-care
+    casez: z bits are don't-care (x and z share one encoding, so x too)
     """
     if case_type == "case":
-        if sel.mask or item.mask:
-            return False  # standard case: x/z never matches
-        return sel.val == item.val
+        # (An x/z bit never matched, so `case (v) 4'bxxxx:` missed an
+        # all-x `v` and took `default`; vm did the same. ivtest always3.1.6D.)
+        return sel.mask == item.mask and (sel.val & ~sel.mask) == (item.val & ~item.mask)
 
     if case_type == "casex":
         # Don't-care: any bit that is x/z in either operand

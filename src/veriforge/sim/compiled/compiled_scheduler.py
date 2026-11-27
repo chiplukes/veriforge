@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING
 
 from veriforge._env import get_env
 from veriforge.model.expressions import Identifier
+from veriforge.model.statements import EventTrigger
 from veriforge.sim.evaluator import EvalContext, ExpressionEvaluator
 from veriforge.sim.severity import DisplayLog
 from veriforge.sim.event_queue import (
@@ -31,6 +32,7 @@ from veriforge.sim.event_queue import (
     SignalDictBase,
     TimedEvent,
     reference_always_body,
+    timed_always_body,
 )
 from veriforge.sim.executor import StatementExecutor, StopExecution
 from veriforge.sim.scheduler import init_declaration_info
@@ -88,6 +90,11 @@ def _collect_identifiers(node: object) -> set[str]:
 
 def _walk_for_idents(node: object, out: set[str]) -> None:
     """Walk AST node tree collecting Identifier.name values."""
+    if isinstance(node, EventTrigger):
+        # (`-> e` names its event as a string: `e` used to be left out, so
+        # the coroutine's toggle never reached the compiled `@(e)` blocks.)
+        out.add(node.event)
+        return
     if isinstance(node, Identifier):
         full_name = node.name
         if node.hierarchy:
@@ -340,6 +347,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
         "_coro_waits",
         "_event_queue",
         "_event_seq",
+        "_finish_requested",
         "_has_drive_snapshot",
         "_initial_blocks",
         "_initial_coroutines",
@@ -412,6 +420,10 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
 
         # Stop flag ($finish)
         self._stopped: bool = False
+        # A `$finish` ran this time step: the step completes (its other events,
+        # the delta loop), then the queue is cleared and the run stops -- as in
+        # reference and Icarus (see CoroutineMixin).
+        self._finish_requested: bool = False
 
         # Guard: prevent re-executing initial blocks on subsequent run() calls
         self._bootstrapped: bool = False
@@ -905,12 +917,13 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
 
         Returns True if $finish was encountered.
         """
+        # (A `$finish` in one stops only that block: the others still run.)
+        finished = False
         for i, block in enumerate(self._initial_blocks):
             if self._has_timing_block(block):
-                if self._execute_initial_with_timing(block, i):
-                    return True
-            elif self._execute_initial_simple(block):
-                return True
+                finished |= self._execute_initial_with_timing(block, i)
+            else:
+                finished |= self._execute_initial_simple(block)
 
         # The NBA region after them: a timing-free block's nonblocking
         # assignment (`initial q <= 0;`) stayed in the reference executor's
@@ -925,7 +938,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
         # Wire VCD callback if $dumpvars was executed in an initial block
         self._wire_vcd_from_ref()
 
-        return False
+        return finished
 
     def _wire_vcd_from_ref(self) -> None:
         """Start the $dumpvars trace session, if an initial block requested
@@ -953,7 +966,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
             self._drain_display()
             self._sync_from_ref_ctx()
             self._sync_mem_from_ref()
-            self._event_queue.clear()
+            self._finish_requested = True
             return True
         self._drain_display()
         self._sync_from_ref_ctx()
@@ -1038,20 +1051,22 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
         self._has_drive_snapshot = True
         self._sim.run_initials()  # (the natively compiled ones, first)
         if self._execute_initial_blocks():
-            return True
+            self._finish_requested = True
         if hasattr(self._sim, "refresh_data_snapshot"):
             self._sim.refresh_data_snapshot()
         self._schedule_always_with_timing()
         self._bootstrapped = True
-        return False
+        return self._finish_requested
 
     def run(self, *, max_time: int = 1_000_000) -> None:
         """Run the full event loop to completion."""
         self._stopped = False
-
-        # (The t=0 snapshot: see ensure_bootstrapped.)
-        if self.ensure_bootstrapped():
+        if self._bootstrapped and self._finish_requested:
             return
+
+        # (The t=0 snapshot: see ensure_bootstrapped. A `$finish` there still
+        # completes the t=0 step below.)
+        self.ensure_bootstrapped()
 
         # Bootstrap / re-bootstrap: run delta loop to settle continuous assigns.
         # This must run on every run() call so that external drive() changes
@@ -1074,7 +1089,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
             self._sim.request_boot()
         self._sim.step()
         self._drain_compiled_output()
-        if self._sim.is_finished():
+        if self._sim.is_finished() or self._finish_requested:
             self._stopped = True
 
         # Fire time-step callback at t=0
@@ -1097,11 +1112,12 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
             self._sim.snapshot()
 
             # Process all events at current time
+            # (A `$finish` stops only its own process: the step's other events
+            # and the delta loop below still run.)
             events = self._pop_events_at(self._time)
             for event in events:
                 if self._execute_event(event):
                     self._stopped = True
-                    break
 
             # The events' drive_signal() calls (e.g. the clock toggle) took
             # this step's pre-edge snapshot; the delta loop below consumes
@@ -1138,12 +1154,15 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
             self._coro_poll_waits()
             self._coro_postponed()
 
+        if self._stopped:
+            self._finish_requested = True
+            self._event_queue.clear()
         if self._ref_executor is not None:
             flush_dump(self._ref_executor)
 
     def run_step(self) -> bool:
         """Advance one time step. Returns True if events remain."""
-        if not self._event_queue or self._sim.is_finished():
+        if not self._event_queue or self._sim.is_finished() or self._finish_requested:
             # (After `$finish` the time stays, as on vm.)
             return False
 
@@ -1157,19 +1176,12 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
             self._sim.snapshot()
 
         # Process all events at this time
+        # (A `$finish` stops only its own process: the step's other events
+        # and the delta loop still run, then the simulation stops.)
         events = self._pop_events_at(self._time)
         for event in events:
             if self._execute_event(event):
-                self._stopped = True
-                self._has_drive_snapshot = False
-                # Run final delta loop and fire VCD callback so the last
-                # blocking-assignment state before $finish is captured.
-                self._sim.step()
-                self._drain_compiled_output()
-                if self._on_time_step is not None:
-                    self._on_time_step(self)
-                self._coro_postponed(final=True)
-                return False
+                self._finish_requested = True
 
         # Consume the snapshot: clear flag before the delta loop runs
         self._has_drive_snapshot = False
@@ -1184,8 +1196,10 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
         # Run delta loop
         self._sim.step()
         self._drain_compiled_output()
-        if self._sim.is_finished():
+        if self._sim.is_finished() or self._finish_requested:
             self._stopped = True
+            self._finish_requested = True
+            self._event_queue.clear()
             if self._on_time_step is not None:
                 self._on_time_step(self)
             self._coro_postponed(final=True)
@@ -1492,4 +1506,4 @@ class _CompSignalDict(SignalDictBase):
 def _coroutine_body(block: AlwaysBlock) -> Statement:
     """What a timing-fallback always block's coroutine runs: a timed block's
     own body, an untimed one's wrapped in its sensitivity."""
-    return block.body if CythonCodegen._has_timing(block.body) else reference_always_body(block)
+    return timed_always_body(block) if CythonCodegen._has_timing(block.body) else reference_always_body(block)

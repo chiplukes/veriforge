@@ -13,6 +13,26 @@ compared with Icarus's output, ``--corpus=ivtest``).
 - A ``signed`` enum variable printed unsigned.
 - Under ``run_step()`` the reference engine lost the last step's output (a
   final `$monitor` line).
+- (2026-11-27, ivtest mem1) An ``always @(posedge clk)`` block with a delay
+  in its body didn't wait for the next edge after it: it repeated after the
+  delay (vm and compiled from time 0, without an edge at all).
+- An explicit level list (``@(a or b)``) was taken for ``@*``: the block
+  woke on what its body read (``always @(w) k = 7;`` never ran).
+- Reference ended a `$write` line at the end of each ``run()`` (and when
+  ``display_output`` was read), so the next `$write` started a new entry
+  and the joined output had a blank line in it.
+- (2026-11-27, the level-list fix exposed these) Every ``event``
+  declaration was dropped from the model, ``@ e`` (no parentheses) was read
+  as ``@*``, vm's first ``-> e`` left the event at x (no wake), compiled
+  never synced a coroutine's ``-> e`` back (and refused ``->`` in a compiled
+  block), and vm woke ``@(e)`` twice for an ``always_comb``'s trigger at
+  time 0.
+- A plain ``case`` never matched an x/z item (``4'bxxxx``), and reference
+  took a ``default`` placed before the matching item (ivtest always3.1.6D).
+- ``@(posedge a or negedge a)`` woke on the negedges only: the edge map kept
+  one edge per signal.
+- vm-fast lost a wide nonblocking assignment made at start-up (an
+  ``always_comb``'s, or one the initial blocks' t=0 edge fired).
 
 The expected output is Icarus 12's.
 """
@@ -216,3 +236,263 @@ def test_last_monitor_line(engine, stepped):
         "t=1 a=200000000000000001",
         "t=2 a=3fffffffffffffffff",
     ]
+
+
+_TIMED_CLOCKED = """\
+module top;
+  reg clk = 0; reg [69:0] w; integer n = 0;
+  always #10 clk = ~clk;
+  initial #5 w = 0;
+  always @(posedge clk) begin
+    #1 w = w + 70'h20_0000_0000_0000_0001;
+    @(negedge clk) $display("%0t neg w=%h", $time, w);
+    #12 $display("%0t late", $time);
+  end
+  always @(w) n = n + 1;
+  initial #120 begin $display("n=%0d", n); $finish(0); end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("stepped", [False, True])
+def test_timed_clocked_always_waits_for_its_edge(engine, stepped):
+    assert _run(_TIMED_CLOCKED, engine, stepped=stepped) == [
+        "20 neg w=200000000000000001",
+        "32 late",
+        "60 neg w=000000000000000002",
+        "72 late",
+        "100 neg w=200000000000000003",
+        "112 late",
+        "n=4",
+    ]
+
+
+_LEVEL_LIST = """\
+module top;
+  reg [69:0] w; reg [69:0] a = 70'h20_0000_0000_0000_0005; reg sel; integer n = 0; integer k = 0; reg [69:0] y;
+  initial begin
+    #1 w = 1; #1 w = 70'h3f_0000_0000_0000_0000;
+    #1 sel = 0; #1 a = 70'h1; #1 sel = 1; #1 a = 70'h2;
+    #1 $display("n=%0d k=%0d y=%h", n, k, y);
+  end
+  always @(w) n = n + 1;
+  always @(w) k = 7;
+  always @(sel) y = a;
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_explicit_level_list_is_not_implicit(engine):
+    # (`@(sel) y = a;`: a's later change alone doesn't wake it, so y keeps 1.)
+    assert _run(_LEVEL_LIST, engine) == ["n=2 k=7 y=000000000000000001"]
+
+
+_WRITE_ACROSS_RUNS = """\
+module top;
+  reg [69:0] v = 70'h20_0000_0000_0000_0001;
+  initial begin
+    $write("a %h\\n", v); $write("b");
+    #1 $write(" c\\n");
+    #1 $display("d");
+    $write("e");
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_write_line_continues_across_runs(engine):
+    design = parse_text(_WRITE_ACROSS_RUNS)
+    sim = Simulator(design.get_module("top"), engine=engine, design=design)
+    sim.run(max_time=0)
+    assert sim.display_output == ["a 200000000000000001\nb"]
+    sim.run(max_time=1)
+    while sim.run_step(max_time=100):
+        pass
+    assert "\n".join(sim.display_output) == "a 200000000000000001\nb c\nd\ne"
+
+
+_EVENTS = """\
+module top;
+  event e, f; reg [69:0] w = 0; integer i = 0, j = 0, k = 0, n = 0;
+  initial begin
+    #1 -> e; #1 -> f; #1 w = 70'h20_0000_0000_0000_0001; #1 -> e;
+    #1 $display("i=%0d j=%0d k=%0d n=%0d w=%h", i, j, k, n, w);
+  end
+  always @ e i = i + 1;
+  always @(e or f) j = j + 1;
+  always @(f or w) k = k + 1;
+  initial begin @ f n = n + 1; @(e) n = n + 10; end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_named_events(engine):
+    assert _run(_EVENTS, engine) == ["i=2 j=3 k=2 n=11 w=200000000000000001"]
+
+
+def test_event_declarations_and_bare_event_control_round_trip():
+    src = "module top; event e, f; event g [3:0]; integer i; always @ e i = 1; initial begin @ f i = 2; -> e; end endmodule"
+    module = parse_text(src).get_module("top")
+    assert [(v.name, v.kind.value) for v in module.variables if v.name != "i"] == [
+        ("e", "event"),
+        ("f", "event"),
+        ("g", "event"),
+    ]
+    assert [e.signal.name for e in module.always_blocks[0].sensitivity_list] == ["e"]
+    text = emit_module(module)
+    assert "event e;" in text
+    assert "event g [3:0];" in text
+    assert "always @(e) i = 1;" in text
+    assert emit_module(parse_text(text).get_module("top")) == text
+
+
+_COMB_EVENT = """\
+module top;
+  reg i1, o1; event t; integer c = 0; reg [69:0] w = 0;
+  always_comb begin o1 = i1; -> t; end
+  always @(t) begin c = c + 1; w = w + 70'h20_0000_0000_0000_0001; end
+  initial begin #1 $display("c=%0d w=%h", c, w); i1 = 1; #1 $display("c=%0d w=%h", c, w); end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_always_comb_event_trigger_wakes_once(engine):
+    # (ivtest br_gh508a.)
+    assert _run(_COMB_EVENT, engine) == ["c=1 w=200000000000000001", "c=2 w=000000000000000002"]
+
+
+_CASE_XZ = """\
+module top;
+  reg [3:0] v; reg [69:0] w;
+  initial begin
+    case (v) 4'b0000: $display("0"); 4'bxxxx: $display("x"); default: $display("d"); endcase
+    case (w) 70'b0: $display("w0"); 70'bx: $display("wx"); default: $display("wd"); endcase
+    w = {1'b1, 68'h0, 1'bx};
+    case (w) {1'b1, 68'h0, 1'b0}: $display("no"); {1'b1, 68'h0, 1'bx}: $display("wmix"); default: $display("wd2"); endcase
+    v = 4'd3; case (v) default: $display("default first"); 4'd3: $display("three after default"); endcase
+    v = 4'b10x1; case (v) 4'b1001: $display("no"); 4'b1011: $display("no"); default: $display("x not 0/1"); endcase
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_case_matches_x_items_and_default_last(engine):
+    # (x and z share one encoding, so `4'b1x0z` vs `4'b1x0x` isn't tested.)
+    assert _run(_CASE_XZ, engine) == ["x", "wx", "wmix", "three after default", "x not 0/1"]
+
+
+_BOTH_EDGES = """\
+module top;
+  reg one; reg [7:0] count = 0; reg [69:0] w = 0; integer n = 0, m = 0;
+  initial begin #1 one = 1; repeat (4) #2 one = ~one; end
+  always @(posedge one or negedge one) begin count <= count + 1; w <= w + 70'h20_0000_0000_0000_0001; end
+  initial forever @(posedge one or negedge one) n = n + 1;
+  always @(negedge one or posedge one) m = m + 1;
+  initial #10 $display("%0d %h n=%0d m=%0d", count, w, n, m);
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_posedge_or_negedge_of_one_signal(engine):
+    assert _run(_BOTH_EDGES, engine) == ["5 200000000000000005 n=5 m=5"]
+
+
+_STARTUP_WIDE_NBA = """\
+module top;
+  reg [69:0] base = 70'h20_0000_0000_0000_0001, q, r = 0;
+  always_comb begin q <= base + 70'h1; r[69:66] <= base[3:0] + 4'd2; end
+  initial #1 $display("q=%h r=%h", q, r);
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_wide_nonblocking_assignment_at_start_up(engine):
+    assert _run(_STARTUP_WIDE_NBA, engine) == ["q=200000000000000002 r=0c0000000000000000"]
+
+
+_HIERARCHICAL_EVENTS = """\
+module top;
+  event te;
+  reg [69:0] w = 0;
+  sub u();
+  initial begin #10 -> te; #10 -> u.se; #10 $display("w=%h", w); end
+endmodule
+module sub;
+  event se, own;
+  initial #25 -> own;
+  always @top.te top.w = top.w + 70'h20_0000_0000_0000_0001;
+  always @(se) $display("se %0t", $time);
+  always @own $display("own %0t", $time);
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_events_in_an_instance_and_through_the_top_module(engine):
+    # (ivtest pr572/pr572b: flattening left `-> own` unprefixed, `-> u.se` lost
+    # its path, and only reference resolved `@top.te`; `top.w = ...` failed on compiled.)
+    assert _run(_HIERARCHICAL_EVENTS, engine) == ["se 20", "own 25", "w=200000000000000001"]
+
+
+_LOCAL_EVENTS = """\
+module top;
+  reg [69:0] a;
+  task t; event step; fork
+    begin #10 a = 70'h20_0000_0000_0000_0001; -> step; #10 a = 2; -> step; end
+    begin @step $display("tA %h %0t", a, $time); @step $display("tB %h %0t", a, $time); end
+  join endtask
+  initial begin : blk
+    event e; reg r;
+    r = 0;
+    fork
+      begin #30 -> e; #10 r = ~r; end
+      begin @e $display("bE %0t", $time); @r $display("bR %0t", $time); end
+    join
+  end
+  initial #1 t;
+  genvar i;
+  generate for (i = 0; i < 2; i = i + 1) begin : g
+    event ge;
+    initial #(50 + i) -> ge;
+    always @ge $display("g%0d %0t", i, $time);
+  end endgenerate
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_task_block_and_generate_local_events_in_a_fork(engine):
+    # (ivtest automatic_task: a task's or block's `event` was dropped by the parser,
+    # and a block's locals were hoisted after fork lowering had moved its branches out.)
+    assert _run(_LOCAL_EVENTS, engine) == [
+        "tA 200000000000000001 11",
+        "tB 000000000000000002 21",
+        "bE 30",
+        "bR 40",
+        "g0 50",
+        "g1 51",
+    ]
+
+
+_ARMED_AFTER_CHANGE = """\
+module top;
+  reg r; reg [69:0] w = 0; integer go = 0;
+  initial begin r = 0; go = 1; end
+  initial begin wait (go); @r w = w + 70'h20_0000_0000_0000_0001; end
+  initial begin #10 r = 1; #1 $display("w=%h", w); end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_event_control_ignores_a_change_made_before_it_was_armed(engine):
+    # (Reference compared with the time step's start, so `r = 0` before `@r` armed woke it.)
+    assert _run(_ARMED_AFTER_CHANGE, engine) == ["w=200000000000000001"]

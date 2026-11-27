@@ -31,6 +31,7 @@ from veriforge.model.statements import (
     BlockingAssign,
     DelayControl,
     EventControl,
+    EventTrigger,
     SeqBlock,
     Statement,
     TaskEnable,
@@ -106,6 +107,8 @@ def _make_static(module: Module, task: TaskDecl) -> None:
         for node in iter_nodes(task.body, set()):
             if isinstance(node, Identifier) and not node.hierarchy and node.name in renames:
                 node.name = renames[node.name]
+            elif isinstance(node, EventTrigger) and node.event in renames:
+                node.event = renames[node.event]
 
 
 def _inline_call(call: TaskEnable, task: TaskDecl) -> Statement:

@@ -264,6 +264,11 @@ def _extract_block_item_variables(
 ) -> list[Variable]:
     """Extract variable declarations from a block_item_declaration-like node."""
     loc = _loc_from_tree(tree, source_file)
+    events = next((c for c in tree.children if isinstance(c, Tree) and c.data == "event_declaration"), None)
+    if events is not None:
+        # (Dropped: `event e;` in a block, task or function declared nothing,
+        # so its `-> e` / `@e` named an undeclared signal on every engine.)
+        return _extract_block_events(events, loc, source_file, callbacks)
     ctx = _collect_block_var_context(tree, source_file, callbacks)
     if ctx.decl_list is None:
         return []
@@ -274,6 +279,24 @@ def _extract_block_item_variables(
             variable = _extract_block_variable(item, loc, source_file, ctx, callbacks)
             if variable is not None:
                 variables.append(variable)
+    return variables
+
+
+def _extract_block_events(
+    tree: Tree, loc, source_file: str | None, callbacks: _FunctionTaskCallbacks
+) -> list[Variable]:
+    """``event a, b [3:0];``: the names (tokens) of list_of_event_identifiers, each followed by its dimensions."""
+    variables: list[Variable] = []
+    for child in tree.children:
+        if not (isinstance(child, Tree) and child.data == "list_of_event_identifiers"):
+            continue
+        for part in child.children:
+            if isinstance(part, Token):
+                variables.append(Variable(name=str(part), kind=VariableKind.EVENT, loc=loc))
+            elif isinstance(part, Tree) and part.data == "dimension" and variables:
+                dim = callbacks.build_dimension(part, source_file)
+                if dim is not None:
+                    variables[-1].dimensions.append(dim)
     return variables
 
 

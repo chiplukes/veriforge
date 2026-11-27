@@ -5789,7 +5789,10 @@ cdef class CyContext:
             if dirty_room < 1:
                 dirty_room = 0
 
-            self.wide_nba_count = 0  # reset per-proc wide NBA count
+            # (Wide NBAs accumulate across the batch, as narrow ones do, until
+            # `apply_nbas`: the count used to be reset before each program, and
+            # nothing on this path applied them, so a wide `q <= ...` run from
+            # Python -- the start-up passes -- was lost.)
             status = _execute_core(
                 &self.all_ops[off], &self.all_a1[off], plen,
                 self.sig_val, self.sig_mask, self.sig_width, self.sig_count,
@@ -5872,6 +5875,47 @@ cdef class CyContext:
                 changed.add(sid)
 
         self.nba_count = 0
+        changed |= self.apply_wide_nbas()
+        changed |= self._apply_wide_part_nbas()
+        return changed
+
+    def _apply_wide_part_nbas(self):
+        """Apply queued wide part-select NBAs (as the delta loop does).
+        Returns the set of dirty signal IDs."""
+        cdef int i, j, sid, off, p_lsb, p_n, p_wrd_off, p_bit_in_word, p_bits_here
+        cdef unsigned long long p_wmask, p_old_v, p_old_m, p_new_v, p_new_m
+        cdef set changed = set()
+        if not self._wide_allocated:
+            return changed
+        for i in range(self.wide_part_nba_count):
+            sid = self.wide_part_nba_sids[i]
+            off = self.wide_sig_offset[sid]
+            p_lsb = self.wide_part_nba_lsb[i]
+            p_n = self.wide_part_nba_n[i]
+            for j in range(WIDE_WORDS):
+                p_wrd_off = j * 64
+                if p_lsb + p_n <= p_wrd_off:
+                    break
+                if p_lsb >= p_wrd_off + 64:
+                    continue
+                p_bit_in_word = p_lsb - p_wrd_off
+                if p_bit_in_word < 0:
+                    p_bit_in_word = 0
+                p_bits_here = p_lsb + p_n - p_wrd_off - p_bit_in_word
+                if p_bits_here > 64 - p_bit_in_word:
+                    p_bits_here = 64 - p_bit_in_word
+                if p_bits_here <= 0:
+                    continue
+                p_wmask = (<unsigned long long>mask_for_width(p_bits_here)) << p_bit_in_word
+                p_old_v = self.wide_sig_val[off + j]
+                p_old_m = self.wide_sig_mask[off + j]
+                p_new_v = (p_old_v & ~p_wmask) | (self.wide_part_nba_val[i * WIDE_WORDS + j] & p_wmask)
+                p_new_m = (p_old_m & ~p_wmask) | (self.wide_part_nba_mask[i * WIDE_WORDS + j] & p_wmask)
+                if p_old_v != p_new_v or p_old_m != p_new_m:
+                    self.wide_sig_val[off + j] = p_new_v
+                    self.wide_sig_mask[off + j] = p_new_m
+                    changed.add(sid)
+        self.wide_part_nba_count = 0
         return changed
 
     # ── Signal access for Python (events / testbench) ────────────

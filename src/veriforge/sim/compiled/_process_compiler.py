@@ -31,6 +31,7 @@ from veriforge.model.statements import (
     CaseStatement,
     DelayControl,
     EventControl,
+    EventTrigger,
     ForeverLoop,
     ForLoop,
     IfStatement,
@@ -41,6 +42,7 @@ from veriforge.model.statements import (
     WaitStatement,
     WhileLoop,
 )
+from veriforge.sim.event_queue import add_edge
 from veriforge.sim.compiled._codegen_utils import (
     _WORD_BITS,
     _cy_lit,
@@ -1819,7 +1821,8 @@ class _ProcessCompilerMixin:
         """True if *stmt* calls a system task compiled code has no code for
         ($strobe, $monitor, file output, ...): its always block then runs on
         the reference executor, as a timed one does (the task used to be
-        silently skipped)."""
+        silently skipped). An event trigger (``-> e``) too: compiled code has
+        none, and the design was refused (ivtest br_gh508a)."""
         if stmt is None:
             return False
         from veriforge.sim.executor import VALUE_SYSTEM_FUNCTIONS  # noqa: PLC0415
@@ -1827,6 +1830,7 @@ class _ProcessCompilerMixin:
         return any(
             (isinstance(node, SystemTaskCall) and node.task_name.lower() not in _ProcessCompilerMixin._NATIVE_TASKS)
             or (isinstance(node, FunctionCall) and node.name.lower() in VALUE_SYSTEM_FUNCTIONS)
+            or isinstance(node, EventTrigger)
             for node in stmt.walk()
         )
 
@@ -1896,7 +1900,7 @@ class _ProcessCompilerMixin:
             if not self._has_timing(block.body):
                 if self._has_reference_tasks(block.body):
                     diags.append(
-                        f"always block {i}: system tasks ($strobe/$monitor/file output/…) → reference executor "
+                        f"always block {i}: system tasks ($strobe/$monitor/file output/…) or `->` → reference executor "
                         f"fallback; {_COST}."
                     )
                 continue
@@ -1958,7 +1962,19 @@ class _ProcessCompilerMixin:
             sensitivity: set[int] = set()
             edges: dict[int, str] = {}
             if block.sensitivity_type == SensitivityType.COMBINATIONAL:
-                self._collect_stmt_signals(block.body, sensitivity)
+                # (`@*`: what the body reads. An explicit level list,
+                # `@(a or b)`, wakes on its own signals -- it used to be
+                # taken for `@*`; see the reference `_always_sensitivity`.)
+                if block.sensitivity_list:
+                    for edge in block.sensitivity_list:
+                        if isinstance(edge, SensitivityEdge) and isinstance(edge.signal, Identifier):
+                            sid = self._signal_map.get(edge.signal.name)
+                            if sid is not None:
+                                sensitivity.add(sid)
+                        elif isinstance(edge, SensitivityEdge) and edge.signal is not None:
+                            self._walk_signals(edge.signal, sensitivity)
+                else:
+                    self._collect_stmt_signals(block.body, sensitivity)
                 reads = set(sensitivity)
                 self._collect_stmt_writes_targets(block.body, sensitivity)
                 combo_self.append(reads - sensitivity)
@@ -1973,7 +1989,7 @@ class _ProcessCompilerMixin:
                                 # 9.7.2), which a wide signal's scalar slot
                                 # mirrors. It used to raise for one wider than
                                 # 64 bits.)
-                                edges[sid] = edge.edge
+                                add_edge(edges, sid, edge.edge)
             # Defer body compilation to text-generation time so the IR for all
             # always blocks is never held in memory simultaneously.
             if block.sensitivity_type == SensitivityType.COMBINATIONAL:

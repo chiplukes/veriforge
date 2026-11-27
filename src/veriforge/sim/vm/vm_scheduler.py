@@ -22,7 +22,15 @@ from veriforge.model.statements import Statement, SystemTaskCall, TaskEnable
 
 from ..evaluator import EvalContext, ExpressionEvaluator
 from ..severity import DisplayLog
-from ..event_queue import CoroutineMixin, EventQueueMixin, SignalDictBase, TimedEvent, reference_always_body
+from ..event_queue import (
+    CoroutineMixin,
+    EventQueueMixin,
+    SignalDictBase,
+    TimedEvent,
+    edge_matches,
+    reference_always_body,
+    timed_always_body,
+)
 from ..executor import StatementExecutor
 from ..scheduler import init_declaration_info
 from ..trace import flush_dump, start_dump
@@ -112,6 +120,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
         "_batch_started",
         "_batch_stopped",
         "_bootstrapped",
+        "_combo_boot_changed",
         "_combo_bootstrapped",
         "_combo_procs",
         "_const_c_mask",
@@ -188,6 +197,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
         self._pending_drives: set[int] = set()
         self._pre_initial: tuple[list[int], list[int]] | None = None  # see _fire_initial_edges
         self._initial_dirty: set[int] = set()
+        self._combo_boot_changed: set[int] = set()  # (see `_fire_initial_edges`)
 
         # Optional callback fired after each time step completes
         self._on_time_step: Callable[[VMScheduler], None] | None = None
@@ -444,7 +454,11 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
             for proc in self._seq_procs:
                 pidx = self._proc_idx[id(proc)]
                 for sid, etype in proc.edge_signals.items():
-                    proc_edge_lists[pidx].append((sid, 0 if etype == "posedge" else 1))
+                    # (`"edge"`, either: both -- see `event_queue.add_edge`.)
+                    if etype in ("posedge", "edge"):
+                        proc_edge_lists[pidx].append((sid, 0))
+                    if etype in ("negedge", "edge"):
+                        proc_edge_lists[pidx].append((sid, 1))
 
             cy_ctx.setup_processes(
                 proc_types,
@@ -655,6 +669,8 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
                 self._pre_initial = (list(self.compiler.sig_val), list(self.compiler.sig_mask))
             # Execute initial blocks at t=0 BEFORE combo/continuous evaluation
             # so that memory arrays and signals are properly initialized.
+            # (A `$finish` in one stops only that block: the others still run
+            # and the t=0 step completes -- see `run()`.)
             for proc in self._initial_procs:
                 if proc.has_timing:
                     # Route to reference executor for suspend/resume support
@@ -662,9 +678,8 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
                 else:
                     stopped = self._execute_initial_direct(proc)
                 if stopped:
-                    self._bootstrapped = True
+                    self._finish_requested = True
                     self._batch_stopped = True
-                    return True
 
             # (What they changed that a snapshot doesn't show: memory writes,
             # as their marker signals -- see `_fire_initial_edges`.)
@@ -698,9 +713,9 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
         if self._batch_started:
             raise ValueError("Cannot mix VM batch execution with run()/run_step(); use a new Simulator")
         self._event_started = True
-        if self.ensure_bootstrapped():
-            self._coro_postponed(final=True)
+        if self._bootstrapped and self._batch_stopped:
             return
+        self.ensure_bootstrapped()
 
         # Drives since the last run(): through the ordinary trigger/delta loop
         # (they used to reach combinational blocks only because every run()
@@ -771,8 +786,11 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
         self._coro_poll_waits()
         self._coro_postponed()
 
-        # Run event loop
-        self._run_event_loop(max_time)
+        # Run event loop. (After a `$finish` at t=0: only the rest of t=0.)
+        self._run_event_loop(min(max_time, self.time) if self._finish_requested else max_time)
+        if self._finish_requested:
+            self._event_queue.clear()
+            self._coro_postponed(final=True)
 
         if self._ref_executor is not None:
             flush_dump(self._ref_executor)
@@ -920,12 +938,13 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
             # Pop all events at this time
             events = self._pop_events_at(next_time)
 
-            # Execute events
+            # Execute events. (A `$finish` stops only its own process: the
+            # step's other events, delta cycles and NBAs still run, and the
+            # loop then stops -- see `_finish_requested`.)
             stopped = False
             for event in events:
-                if stopped:
-                    break
-                stopped = self._execute_event(event)
+                if self._execute_event(event):
+                    self._finish_requested = True
 
             # Signals changed by events (interpreter.dirty tracks actual changes)
             changed = set(self.interpreter.dirty)
@@ -1039,12 +1058,11 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
         # Pop all events at this time
         events = self._pop_events_at(next_time)
 
-        # Execute events
+        # Execute events (see `_run_event_loop`: a `$finish` completes the step).
         stopped = False
         for event in events:
-            if stopped:
-                break
-            stopped = self._execute_event(event)
+            if self._execute_event(event):
+                self._finish_requested = True
 
         # Signals changed by events
         changed = set(self.interpreter.dirty)
@@ -1259,7 +1277,8 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
                 self._cy_ctx.sync_signals_from_lists(self.compiler.sig_val, self.compiler.sig_mask)
                 if self.compiler.mem_count:
                     self._cy_ctx.sync_mem_from_lists(self.compiler.mem_val, self.compiler.mem_mask)
-            self._event_queue.clear()
+            # (The caller completes the time step, then stops.)
+            self._finish_requested = True
             return True
 
     def _execute_initial_with_timing(self, proc: CompiledProcess) -> bool:
@@ -1283,7 +1302,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
             return
 
         proc_id = id(proc)
-        body = reference_always_body(block) if proc.reference_only else block.body
+        body = reference_always_body(block) if proc.reference_only else timed_always_body(block)
 
         self._coro_sync_names[proc_id] = self._coroutine_sync_plan(body)
 
@@ -1503,11 +1522,23 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
         self._prev_sig_val, self._prev_sig_mask = list(prev[0]), list(prev[1])
         self._triggered_seq = set()
         nba_dirty: set[int] = set(changed)  # (not a process's own changes)
+        boot_seen, self._combo_boot_changed = self._combo_boot_changed, set()
         for _ in range(self.delta_limit):
             interp.dirty.clear()
             self._propagate_continuous(changed)
             changed |= interp.dirty
             triggered = self._collect_triggered(changed, nba_dirty)
+            if boot_seen:
+                # (A combinational block `_bootstrap_combos` already ran on
+                # these changes -- an `always_comb` block's own writes: it
+                # used to run twice, so `always_comb -> e;` woke `@(e)`
+                # twice at t=0. ivtest br_gh508a.)
+                triggered = [
+                    p
+                    for p in triggered
+                    if p.process_type != ProcessType.COMBINATIONAL or not (p.sensitivity & changed) <= boot_seen
+                ]
+                boot_seen = set()
             if not triggered:
                 break
             self._run_process_list(triggered)
@@ -1544,6 +1575,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
             changed |= interp.dirty
             if first:
                 driven |= interp.dirty  # (the drives' continuous fan-out)
+            self._combo_boot_changed |= changed  # (their combinational readers run here)
             triggered = self._collect_triggered(changed, driven if first else (), combo_only=True)
             if first and start:
                 # (A start block just ran on the drives' values.)
@@ -1832,12 +1864,8 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
             new_x = (new_mask & 1) != 0
 
             # 0->x/1->x count too (IEEE 1364 9.7.2; they used to be ignored).
-            if edge_type == "posedge":
-                if (not new_x and new_bit == 1 and (old_x or old_bit == 0)) or (new_x and not old_x and old_bit == 0):
-                    return True
-            elif edge_type == "negedge":
-                if (not new_x and new_bit == 0 and (old_x or old_bit == 1)) or (new_x and not old_x and old_bit == 1):
-                    return True
+            if edge_matches(edge_type, old_bit, old_x, new_bit, new_x):
+                return True
 
         return False
 

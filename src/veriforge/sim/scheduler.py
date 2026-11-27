@@ -45,8 +45,9 @@ from ..semantics import range_width as _range_width
 from ..semantics import var_width as _var_width
 from .evaluator import EvalContext, ExpressionEvaluator, _expr_signed
 from .sv_functions import is_two_state
-from .severity import DisplayLog
+from .severity import WRITE_MARK, DisplayLog
 from .executor import StatementExecutor, StopExecution, SuspendExecution
+from .event_queue import add_edge, edge_matches, timed_always_body
 from .trace import flush_dump, start_dump
 from .value import Value
 
@@ -274,8 +275,9 @@ class Scheduler:  # cm:9a7f2c
         self._triggered_seq_procs: set[int] = set()
 
         # Processes waiting for event controls (@(posedge clk), etc.)
-        # Each entry: (process, edge_dict) where edge_dict maps signal → edge_type
-        self._event_waiting: list[tuple[Process, dict[str, str]]] = []
+        # Each entry: (process, edge_dict, values) where edge_dict maps signal →
+        # edge_type and values holds each signal's value when the process suspended.
+        self._event_waiting: list[tuple[Process, dict[str, str], dict[str, Value]]] = []
 
         # Snapshot of all signals at the end of the previous run() call.
         # Used to detect external drive_signal() changes between run() calls
@@ -484,8 +486,12 @@ class Scheduler:  # cm:9a7f2c
 
         # Create always block processes
         for block in module.always_blocks:
-            sens, edges = _always_sensitivity(block)
             timing = _has_timing(block.body)
+            if timing and block.sensitivity_list:
+                # (`always @(posedge clk) begin #1; ... end`: a coroutine
+                # waiting on its own event control -- see timed_always_body.)
+                block = AlwaysBlock(timed_always_body(block), keyword=block.keyword, loc=block.loc)
+            sens, edges = _always_sensitivity(block)
             proc = AlwaysProcess(block, sens, edges, has_timing=timing)
             self._always_procs.append(proc)
             if timing and not block.sensitivity_list:
@@ -512,7 +518,8 @@ class Scheduler:  # cm:9a7f2c
                 self._seq_procs.append(proc)
                 self._seq_edge_names.update(edges)
                 for name, edge in edges.items():
-                    self._edge_to_seq_procs.setdefault((name, edge), []).append(proc)
+                    for direction in ("posedge", "negedge") if edge == "edge" else (edge,):
+                        self._edge_to_seq_procs.setdefault((name, direction), []).append(proc)
             self._register_sensitivity(proc, sens)
 
         # Create initial block processes
@@ -758,9 +765,12 @@ class Scheduler:  # cm:9a7f2c
             if not self._run_single_step(next_time):
                 break
 
-        # Collect display output
+        # Collect display output. (A pending `$write` is a line in progress:
+        # WRITE_MARK keeps it open in the DisplayLog, so the next text
+        # continues it, as on vm -- it used to end the entry there, and a
+        # `$write` after this run() began a new one: ivtest mem1.)
         if self.executor._write_buffer:
-            self.executor.display_output.append(self.executor._write_buffer)
+            self.executor.display_output.append(self.executor._write_buffer + WRITE_MARK)
             self.executor._write_buffer = ""
         self.display_output.extend(self.executor.display_output)
         self.executor.display_output.clear()
@@ -990,9 +1000,14 @@ class Scheduler:  # cm:9a7f2c
             edge_dict: dict[str, str] = {}
             for edge in suspend.events:
                 if isinstance(edge, SensitivityEdge) and isinstance(edge.signal, Identifier):
-                    edge_dict[edge.signal.name] = edge.edge if edge.edge in ("posedge", "negedge") else "level"
+                    add_edge(edge_dict, edge.signal.name, edge.edge if edge.edge in ("posedge", "negedge") else "level")
             if edge_dict:
-                self._event_waiting.append((proc, edge_dict))
+                # (Compared with the values now, not the step's start: a change
+                # made before this process armed `@r` in the same step used to
+                # wake it -- `r = 0; go = 1;` then `wait (go); @r`.)
+                signals = self.ctx._signals
+                values = {name: signals[name] for name in edge_dict if name in signals}
+                self._event_waiting.append((proc, edge_dict, values))
             else:
                 # Empty event list — reschedule next delta
                 self.event_queue.schedule(self.time, proc)
@@ -1294,19 +1309,23 @@ class Scheduler:  # cm:9a7f2c
 
     def _check_event_waiting(self) -> None:
         """Check event-waiting processes and schedule those whose edges fired."""
-        still_waiting: list[tuple[Process, dict[str, str]]] = []
-        for proc, edge_dict in self._event_waiting:
-            if self._event_edge_fired(edge_dict):
+        still_waiting: list[tuple[Process, dict[str, str], dict[str, Value]]] = []
+        signals = self.ctx._signals
+        for proc, edge_dict, values in self._event_waiting:
+            if self._event_edge_fired(edge_dict, values):
                 # Schedule to run at current time (next time step)
                 self.event_queue.schedule(self.time, proc)
             else:
-                still_waiting.append((proc, edge_dict))
+                # (The rest compare against now from here on: `clk` 1 -> 0 -> 1
+                # over two steps is a posedge in the second.)
+                values.update((name, signals[name]) for name in values if name in signals)
+                still_waiting.append((proc, edge_dict, values))
         self._event_waiting = still_waiting
 
-    def _event_edge_fired(self, edge_dict: dict[str, str]) -> bool:
-        """Check if any edge in an event edge dict fired this time step."""
+    def _event_edge_fired(self, edge_dict: dict[str, str], values: dict[str, Value]) -> bool:
+        """Check if any edge in an event edge dict fired since *values* were read."""
         for sig_name, edge_type in edge_dict.items():
-            old = self._prev_signals.get(sig_name)
+            old = values.get(sig_name)
             if old is None:
                 continue
             new = self.ctx.read_signal(sig_name)
@@ -1314,13 +1333,10 @@ class Scheduler:  # cm:9a7f2c
             old_x = (old.mask & 1) != 0
             new_bit = new.val & 1
             new_x = (new.mask & 1) != 0
-            if edge_type == "posedge":
-                if (not new_x and new_bit == 1 and (old_x or old_bit == 0)) or (new_x and not old_x and old_bit == 0):
+            if edge_type != "level":
+                if edge_matches(edge_type, old_bit, old_x, new_bit, new_x):
                     return True
-            elif edge_type == "negedge":
-                if (not new_x and new_bit == 0 and (old_x or old_bit == 1)) or (new_x and not old_x and old_bit == 1):
-                    return True
-            elif edge_type == "level":
+            else:
                 # Any change triggers level-sensitive events
                 if old.val != new.val or old.mask != new.mask:
                     return True
@@ -1839,7 +1855,7 @@ def _always_sensitivity(block: AlwaysBlock) -> tuple[set[str], dict[str, str]]:
     signals: set[str] = set()
     edges: dict[str, str] = {}
 
-    if block.sensitivity_type == SensitivityType.COMBINATIONAL:
+    if block.sensitivity_type == SensitivityType.COMBINATIONAL and not block.sensitivity_list:
         # @(*) -- every signal read in the body (IEEE 1364-2005 9.7.5),
         # including one it also writes: another process changing that wakes
         # it, its own change doesn't (see `_run_active_region`). Written
@@ -1847,14 +1863,19 @@ def _always_sensitivity(block: AlwaysBlock) -> tuple[set[str], dict[str, str]]:
         _collect_stmt_reads(block.body, signals)
         return signals, edges
 
-    # Explicit sensitivity list
+    # Explicit sensitivity list. (A level-only one, `@(a or b)`, is
+    # COMBINATIONAL too; it used to be taken for `@*`, so the block woke on
+    # what its body read: `always @(w) k = 7;` never ran, `@(sel) y = a;`
+    # woke on `a`.) A select or expression item wakes on what it reads.
     for edge in block.sensitivity_list:
         if isinstance(edge, SensitivityEdge):
             if isinstance(edge.signal, Identifier):
                 name = edge.signal.name
                 signals.add(name)
                 if edge.edge in ("posedge", "negedge"):
-                    edges[name] = edge.edge
+                    add_edge(edges, name, edge.edge)
+            elif edge.signal is not None and edge.edge not in ("posedge", "negedge"):
+                signals |= _collect_reads(edge.signal)
 
     return signals, edges
 

@@ -253,6 +253,12 @@ def _extract_event_control(
     """Extract sensitivity edges from event_control."""
     event_expr_children = [c for c in tree.children if isinstance(c, Tree) and c.data == "event_expression"]
     if not event_expr_children:
+        # (`@ name`, no parentheses: a level event on *name*. It used to be
+        # dropped, so `always @ e x = ~x;` was taken for `@*`.)
+        for child in tree.children:
+            if isinstance(child, Tree) and child.data == "hierarchical_event_identifier":
+                ident = callbacks.build_hierarchical_identifier(child, source_file)
+                return [SensitivityEdge(edge=_LEVEL, signal=ident, loc=_loc_from_tree(tree, source_file))]
         return []
     edges: list[SensitivityEdge] = []
     for expr_tree in event_expr_children:
@@ -1029,7 +1035,8 @@ def _extract_event_trigger(
     for child in tree.children:
         if isinstance(child, Tree) and child.data == "hierarchical_event_identifier":
             ident = callbacks.build_hierarchical_identifier(child, source_file)
-            event = ident.name
+            # (Keep the path: `-> sub.e` used to trigger a top-level `e`.)
+            event = ".".join([*(ident.hierarchy or []), ident.name])
         elif isinstance(child, Token) and "IDENTIFIER" in str(child.type):
             event = str(child)
 

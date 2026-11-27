@@ -730,13 +730,12 @@ class TestCompiledFailFast:
         with pytest.raises(NotImplementedError, match="DisableStatement"):
             self._codegen(_make_module_with_stmt(stmt))
 
-    def test_event_trigger_raises(self):
-        """EventTrigger is unsupported — must raise, not emit pass."""
+    def test_event_trigger_routes_to_reference(self):
+        """A block with `-> e` runs on the reference executor (as a block with a wait does), not compiled."""
         from veriforge.model.statements import EventTrigger
 
-        stmt = EventTrigger("my_event")
-        with pytest.raises(NotImplementedError, match="EventTrigger"):
-            self._codegen(_make_module_with_stmt(stmt))
+        code = CythonCodegen().generate(_make_module_with_stmt(EventTrigger("my_event")))
+        assert "my_event" not in code
 
     def test_unresolved_lhs_identifier_raises(self):
         """BlockingAssign to an unknown identifier must raise, not emit pass."""

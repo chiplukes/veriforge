@@ -58,6 +58,7 @@ from veriforge.model.statements import (
 from ...semantics import const_int as _const_int
 from ...semantics import INTEGER_SYSTEM_FUNCTIONS, has_impure_call, signed_memory_names
 from ..evaluator import evaluate_constant
+from ..event_queue import add_edge
 from ..file_io import FILE_FUNCTIONS as _FILE_FUNCTIONS
 from ..readmem import BASE_ARG
 from ...model.functions import unranged_return_width
@@ -2493,11 +2494,12 @@ class Compiler:  # cm:8c1e4a
 
         # -- Event trigger (-> event) --
         if stype is EventTrigger:
-            # Toggle the event signal
+            # Toggle the event signal: `!(e === 1)`, as the reference
+            # executor does. (`!e` kept an event's starting x, so its first
+            # trigger changed nothing and woke no `@(e)`: ivtest br_gh508a.)
             sid = self._get_signal_id(stmt.event)
-            # Load current value, invert, store
-            program.append(instr(Op.LOAD_SIG, sid))
-            program.append(instr(Op.LOG_NOT))
+            toggle = UnaryOp("!", BinaryOp("===", Identifier(stmt.event), Literal(1, width=1)))
+            self._compile_expr(toggle, program)
             program.append(instr(Op.STORE_SIG, sid))
             return False
 
@@ -2533,7 +2535,9 @@ class Compiler:  # cm:8c1e4a
                 program.append(instr(Op.DUP))  # dup selector for comparison
                 self._compile_expr(val_expr, program)
                 if stmt.case_type == "case":
-                    program.append(instr(Op.CMP_EQ))
+                    # (4-state equality, as `===`: `CMP_EQ` gave x for an
+                    # x/z bit, so `4'bxxxx` never matched an all-x selector.)
+                    program.append(instr(Op.CMP_CASE_EQ))
                 elif stmt.case_type == "casex":
                     program.append(instr(Op.CMP_CASEX))
                 elif stmt.case_type == "casez":
@@ -3658,21 +3662,24 @@ class Compiler:  # cm:8c1e4a
         signals: set[int] = set()
         edges: dict[int, str] = {}
 
-        if block.sensitivity_type == SensitivityType.COMBINATIONAL:
+        if block.sensitivity_type == SensitivityType.COMBINATIONAL and not block.sensitivity_list:
             # @(*) -- every signal read in the body, including one it also
             # writes (see `CompiledProcess.self_sens`); written signals used
             # to be dropped, so another process's change to one was missed.
             self._collect_stmt_signals(block.body, signals)
             return signals, edges
 
-        # Explicit sensitivity list
+        # Explicit sensitivity list (a level-only one too: see the reference
+        # scheduler's `_always_sensitivity`).
         for edge in block.sensitivity_list:
             if isinstance(edge, SensitivityEdge):
                 if isinstance(edge.signal, Identifier):
                     sid = self._get_signal_id(edge.signal.name)
                     signals.add(sid)
                     if edge.edge in ("posedge", "negedge"):
-                        edges[sid] = edge.edge
+                        add_edge(edges, sid, edge.edge)
+                elif edge.signal is not None and edge.edge not in ("posedge", "negedge"):
+                    signals |= self._collect_expr_signals(edge.signal)
 
         return signals, edges
 

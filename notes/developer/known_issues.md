@@ -109,7 +109,8 @@ functions in generate blocks or imported from packages work on every engine
   then `f(x)` works).
 - A task that waits is inlined into each caller with module storage
   (`__task_<t>__<name>`): two processes inside one such task at the same
-  time share its ports and locals, also for an `automatic` task. One that
+  time share its ports and locals, also for an `automatic` task (ivtest
+  automatic_task gives the static output on every engine). One that
   calls itself is rejected.
 - `return`/`break`/`continue` inside a `fork` is rejected.
 
@@ -271,17 +272,27 @@ simulation unless noted:
 output (`--corpus=ivtest`, `gold` in `tests/test_corpus/baselines/ivtest.json`)
 found these; each needs its own fix:
 
-- **`$finish` ends the time step early on vm, vm-fast and compiled**: the
-  events still due at that time are dropped (`vm_scheduler`'s event loop
-  breaks out of the step's events, and `run_step` skips the delta loop), so
-  a process waking at the same time doesn't run and its `$monitor` line is
-  lost. Reference and Icarus finish the step first (pr243:
-  `always #10 state = state + 1;` and `#5110 $finish` at one time; Icarus
-  prints `state` 0 at 5140).
-- **reference: a clocked `always` with `#1` and `$finish` in it never
-  prints** (mem1: vm and compiled match the gold; it used to stop at
-  `$readmemb("ivltests/...")` before ivtest jobs ran from a run directory).
-  contrib/pic also runs now and diverges (pictest, piccpu).
+- **A timed `always @*` body** (`always @* begin #1 b = a; end`) runs
+  alone, repeating after its delay: the model can't tell `@*` from a plain
+  `always` (both are `COMBINATIONAL` with an empty list), so
+  `timed_always_body` can't give it its event control back. An explicit
+  list (`@(posedge clk)`, `@(a or b)`) is fine since 2026-11-27.
+- **compiled: a combinational always block runs twice per change** when
+  its input changes in the seq/NBA phase or earlier in the same delta
+  iteration: the scan engine fires on `trigger[s] or c.dbit[s]`, and the bit
+  dirtied this iteration becomes the next iteration's trigger (the queue
+  engine copies the schedule). Harmless for pure logic, wrong for a block
+  with a `$display`, a counter or `y <= y + 1` (pr2951657, pr2355304b,
+  pr2580730, time7; exposed 2026-11-27 when an explicit level list stopped
+  being read as `@*`). Fix: fire an impure combinational block on the
+  previous iteration's triggers only, in both delta engines.
+- **`disable` of a sibling fork branch's block** is rejected on every
+  engine (pr540c; it passed by accident before 2026-11-27, when its
+  `always @(cmd)` never ran).
+- **x and z share one encoding**, so `case` matches `4'b1x0z` against
+  `4'b1x0x` and `casez` treats x as don't-care too.
+- contrib/pic runs since 2026-11-26 and diverges (pictest, piccpu): not yet
+  investigated.
 - **compiled: `itrig * $time` in a continuous assignment** fails the Cython
   build (ca_time).
 - **t=0 process start order**: Icarus starts t=0 processes in source order;

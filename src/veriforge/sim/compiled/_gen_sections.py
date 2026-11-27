@@ -2093,7 +2093,12 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
         subscribers: list[list[tuple[int, int]]] = [[] for _ in range(max(self._n_sigs, 1))]
         for process_id, (edges, _sens, _body) in enumerate(self._seq_processes):
             for sid, edge_type in edges.items():
-                subscribers[sid].append((process_id, int(edge_type == "posedge")))
+                # (`"edge"`, either: a subscription per polarity -- see
+                # `event_queue.add_edge`.)
+                if edge_type in ("posedge", "edge"):
+                    subscribers[sid].append((process_id, 1))
+                if edge_type in ("negedge", "edge"):
+                    subscribers[sid].append((process_id, 0))
         off, processes, pos = [0], [], []
         sids = [sid for sid, readers in enumerate(subscribers) if readers]
         for readers in subscribers:

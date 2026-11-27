@@ -72,6 +72,11 @@ class CoroutineMixin:  # cm:f1d5b8
     - ``_ref_ctx``: reference ``EvalContext``
     - ``_event_queue``: from ``EventQueueMixin``
     - ``_schedule_event(time, payload)``: from ``EventQueueMixin``
+    - ``_finish_requested: bool``: set when a coroutine runs ``$finish``; the
+      scheduler completes the time step (its other events, the delta loop,
+      NBAs, ``$monitor``) and then clears the queue and stops, as reference
+      and Icarus do (it used to clear the queue at once, dropping the step's
+      other events)
 
     Subclass must implement the following hooks:
 
@@ -110,7 +115,7 @@ class CoroutineMixin:  # cm:f1d5b8
             name = getattr(signal, "full_name", None) or getattr(signal, "name", None)
             if isinstance(name, str):
                 kind_ = getattr(edge, "edge", "level")
-                edges[name] = kind_ if kind_ in ("posedge", "negedge") else "level"
+                add_edge(edges, name, kind_ if kind_ in ("posedge", "negedge") else "level")
         prev = {name: self._coro_read(name) for name in edges}
         prev = {name: value for name, value in prev.items() if value is not None}
         if prev:
@@ -143,15 +148,8 @@ class CoroutineMixin:  # cm:f1d5b8
                 continue
             if edge == "level":
                 return True
-            # (IEEE 1364 9.7.2, on bit 0: 0->1, 0->x, x->1 are posedges; as reference.)
-            old_bit, old_x, new_bit, new_x = old[0] & 1, old[1] & 1, cur[0] & 1, cur[1] & 1
-            if edge == "posedge" and (
-                (not new_x and new_bit and (old_x or not old_bit)) or (new_x and not old_x and not old_bit)
-            ):
-                return True
-            if edge == "negedge" and (
-                (not new_x and not new_bit and (old_x or old_bit)) or (new_x and not old_x and old_bit)
-            ):
+            # (IEEE 1364 9.7.2, on bit 0; as reference.)
+            if edge_matches(edge, old[0] & 1, old[1] & 1, cur[0] & 1, cur[1] & 1):
                 return True
         return False
 
@@ -205,7 +203,7 @@ class CoroutineMixin:  # cm:f1d5b8
             self._coro_flush_nba()
             self._coro_sync_out(names)
             self._coro_post_resume()
-            self._event_queue.clear()
+            self._finish_requested = True
             return True
         return False
 
@@ -233,7 +231,7 @@ class CoroutineMixin:  # cm:f1d5b8
             self._coro_sync_out(names)
             self._coro_post_resume()
             del self._initial_coroutines[proc_id]
-            self._event_queue.clear()
+            self._finish_requested = True
             return True
         return False
 
@@ -258,6 +256,7 @@ class CoroutineMixin:  # cm:f1d5b8
             self._coro_flush_nba()
             self._coro_sync_out(names)
             self._coro_post_resume()
+            self._finish_requested = True
 
     def _resume_always_coro(self, proc_id: int) -> bool:
         """Resume a suspended always block coroutine. Returns True if $finish.
@@ -295,7 +294,7 @@ class CoroutineMixin:  # cm:f1d5b8
             self._coro_sync_out(names)
             self._coro_post_resume()
             del self._always_timing_coroutines[proc_id]
-            self._event_queue.clear()
+            self._finish_requested = True
             return True
         return False
 
@@ -353,6 +352,36 @@ class SignalDictBase:  # cm:6c4a9f
         return self._sig_map().keys()
 
 
+# cm:9e4b27
+def add_edge(edges: dict, key: object, kind: str) -> None:
+    """Record that *key* wakes on *kind* (``posedge``/``negedge``/``level``).
+
+    ``@(posedge a or negedge a)`` wakes on either edge of ``a``: the two make
+    ``"edge"``. (A map entry per signal kept only the last, so every engine
+    woke on the negedges alone.) A level item on the signal wins: any change.
+    """
+    old = edges.get(key)
+    if old is None or old == kind:
+        edges[key] = kind
+    elif "level" in (old, kind):
+        edges[key] = "level"
+    else:
+        edges[key] = "edge"
+
+
+def edge_matches(kind: str, old_bit: int, old_x: int, new_bit: int, new_x: int) -> bool:
+    """Whether bit 0 going from (*old_bit*, *old_x*) to (*new_bit*, *new_x*)
+    is a *kind* edge (IEEE 1364-2005 9.7.2: 0->1, 0->x and x->1 are
+    posedges; 1->0, 1->x and x->0 negedges; ``"edge"`` is either)."""
+    if kind in ("posedge", "edge") and (
+        (not new_x and new_bit and (old_x or not old_bit)) or (new_x and not old_x and not old_bit)
+    ):
+        return True
+    return kind in ("negedge", "edge") and bool(
+        (not new_x and not new_bit and (old_x or old_bit)) or (new_x and not old_x and old_bit)
+    )
+
+
 # cm:c58e21
 def reference_always_body(block: AlwaysBlock) -> Statement:
     """The body of an untimed always block run by the reference executor as a
@@ -377,3 +406,24 @@ def reference_always_body(block: AlwaysBlock) -> Statement:
     if block.keyword == "always_comb":
         return SeqBlock([block.body, wait])
     return EventControl(events, block.body) if events else wait
+
+
+# cm:7b3e0d
+def timed_always_body(block: AlwaysBlock) -> Statement:
+    """What a coroutine runs for an always block whose body has a delay or an
+    event control: the body, after the block's own event control when it has
+    an explicit one (``always @(posedge clk) begin #1; ... end`` runs
+    ``@(posedge clk) begin #1; ... end`` forever).
+
+    Every engine used to run such a body alone -- on vm and compiled from
+    time 0, on reference after the first edge -- so it repeated after its
+    delay without waiting for the next edge (ivtest mem1: one line per time
+    unit, not per clock). ``@*`` can't be told from a plain ``always`` in the
+    model (both have an empty sensitivity list), so a timed ``@*`` body still
+    runs alone.
+    """
+    from veriforge.model.statements import EventControl  # noqa: PLC0415
+
+    if block.sensitivity_list:
+        return EventControl(list(block.sensitivity_list), block.body)
+    return block.body

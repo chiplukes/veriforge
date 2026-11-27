@@ -19,6 +19,7 @@ from veriforge.model.design import Design, Module
 from veriforge.model.ports import PortDirection
 
 from .elaborate import (
+    _resolve_top_references,
     _validate_hierarchical_calls,
     resolve_parameter_signedness,
     check_input_port_init,
@@ -42,6 +43,7 @@ from .timed_tasks import inline_timed_tasks
 from .loops import lower_loops
 from .strings import lower_strings
 from .system_calls import check_system_calls
+from .severity import WRITE_MARK
 from .sv_functions import (
     lower_array_slices,
     is_two_state,
@@ -291,6 +293,7 @@ class Simulator:  # cm:a5c8f4
             resolve_sv_imports(module, design)
             _resolve_typedef_widths(module)
             module = flatten_module(module, design=design)
+        _resolve_top_references(module)
         _validate_hierarchical_calls(module)
         self._module = module
 
@@ -306,12 +309,12 @@ class Simulator:  # cm:a5c8f4
         lower_intra_assignment_timing(module)  # (first: its helpers are ordinary processes for the rest)
         lower_procedural_assign(module)
         lower_disable(module)  # (before lower_fork_join: a branch's disable stays inside its branch)
+        materialize_process_locals(module)  # (before lower_fork_join: a branch moved out of its block keeps its locals)
         lower_fork_join(module)  # (after lower_random: its branches' calls are hoisted already)
         lower_array_slices(module)  # (before lower_memory_bases: declared indices)
         lower_struct_param_fields(module)
         lower_struct_array_fields(module)  # (before lower_packed_dimensions: makes element selects)
         lower_struct_patterns(module)  # (before lower_width_casts: makes casts)
-        materialize_process_locals(module)
         materialize_task_locals(module)
         expand_array_concat_operands(module)
         self._reals: set[str] = set()  # (real signals: `drive(name, 1.5)`, `read_real`)
@@ -386,13 +389,15 @@ class Simulator:  # cm:a5c8f4
             sched._drain_compiled_output()
         # Flush any pending $write buffer from the executor
         executor = getattr(sched, "executor", None) or getattr(sched, "_ref_executor", None)
+        # (A line in progress: WRITE_MARK keeps it open, so later text
+        # continues it -- see scheduler._run_time_step.)
         if executor is not None and executor._write_buffer:
-            sched.display_output.append(executor._write_buffer)
+            sched.display_output.append(executor._write_buffer + WRITE_MARK)
             executor._write_buffer = ""
         # Flush compiled engine write buffer (CompiledScheduler)
         wb = getattr(sched, "_write_buffer", None)
         if wb:
-            sched.display_output.append(wb)
+            sched.display_output.append(wb + WRITE_MARK)
             sched._write_buffer = ""
         return sched.display_output
 
