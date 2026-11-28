@@ -291,6 +291,11 @@ found these; each needs its own fix:
   `always @(cmd)` never ran).
 - **x and z share one encoding**, so `case` matches `4'b1x0z` against
   `4'b1x0x` and `casez` treats x as don't-care too.
+- **A continuous-assignment delay is ignored** on every engine
+  (`assign #(200) out = ...` changes `out` at once; rise/fall delays too:
+  pr2728032). **`` `unconnected_drive pull0/pull1 ``** is not modeled: a
+  floating input reads x (uncon_drive). Both passed by accident before
+  2026-11-27, when an instance's `top.pass = 0` wrote nothing.
 - contrib/pic runs since 2026-11-26 and diverges (pictest, piccpu): not yet
   investigated.
 - **compiled: `itrig * $time` in a continuous assignment** fails the Cython

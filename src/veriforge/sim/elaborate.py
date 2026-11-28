@@ -802,6 +802,17 @@ def _submodule_signal_names(sub: Module) -> set[str]:
 def _create_prefixed_signals(flat: Module, sub: Module, prefix: str) -> None:
     """Add prefixed copies of the submodule's signals to *flat*."""
     seen: set[str] = set()
+    names = _submodule_signal_names(sub)
+
+    def initializer(value: Expression | None) -> Expression | None:
+        # (Renamed as the instance's logic is: `reg [7:0] a = A;` read an
+        # unprefixed `A`, so every instance's initializer naming a parameter
+        # or signal started at x; ivtest pr3409749.)
+        if value is None:
+            return None
+        value = copy.deepcopy(value)
+        _prefix_identifiers(value, prefix, names)
+        return value
 
     for net in sub.nets:
         flat.nets.append(
@@ -813,7 +824,7 @@ def _create_prefixed_signals(flat: Module, sub: Module, prefix: str) -> None:
                 dimensions=net.dimensions,
                 packed_dim_count=net.packed_dim_count,
                 packed_only=net.packed_only,
-                initial_value=net.initial_value,
+                initial_value=initializer(net.initial_value),
             )
         )
         seen.add(net.name)
@@ -828,7 +839,7 @@ def _create_prefixed_signals(flat: Module, sub: Module, prefix: str) -> None:
                 dimensions=var.dimensions,
                 packed_dim_count=var.packed_dim_count,
                 packed_only=var.packed_only,
-                initial_value=var.initial_value,
+                initial_value=initializer(var.initial_value),
                 type_name=var.type_name,
             )
         )
@@ -852,7 +863,7 @@ def _create_prefixed_signals(flat: Module, sub: Module, prefix: str) -> None:
             # leaving it X forever in the compiled engine (reference/vm
             # happened to recover via a different X-convergence path
             # through the surrounding feedback logic, masking the gap).
-            port_initial_value = port.default_value if port.direction != PortDirection.INPUT else None
+            port_initial_value = initializer(port.default_value) if port.direction != PortDirection.INPUT else None
             if port.data_type in _TWO_STATE_PORT_TYPES or port.data_type in ("real", "realtime", "string"):
                 # (`input byte a`: a 2-state variable -- as a plain net it
                 # kept the x/z driven into it and started at x. `input real
@@ -1980,7 +1991,8 @@ _BINARY_OPS: dict[str, object] = {
 def _const_concat_part_width(part: Expression, env: dict[str, int | str]) -> int | None:
     """Width of a part of a constant concatenation, None when unknown: a
     sized literal, a size cast, a nested concatenation of such parts (a
-    parameter array of structs, `lower_parameter_arrays`), a function call."""
+    parameter array of structs, `lower_parameter_arrays`), a function call,
+    a replication of such a part."""
     width = getattr(part, "inferred_width", None)
     if width is None and isinstance(part, Literal):
         width = part.width
@@ -1992,6 +2004,12 @@ def _const_concat_part_width(part: Expression, env: dict[str, int | str]) -> int
         width = None if None in widths else sum(widths)  # type: ignore[arg-type]
     if width is None and isinstance(part, FunctionCall):
         width = _user_func_return_width(part.name, env)
+    if width is None and isinstance(part, Replication):
+        # (`{4'b1000, {wid{1'b0}}}` used to be x: ivtest pr3409749.)
+        count = _eval_const_expr(part.count, env)
+        value_width = _const_concat_part_width(part.value, env)
+        if isinstance(count, int) and count >= 0 and value_width is not None:
+            width = count * value_width
     return width
 
 

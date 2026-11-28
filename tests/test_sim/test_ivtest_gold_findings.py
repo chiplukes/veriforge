@@ -496,3 +496,46 @@ endmodule
 def test_event_control_ignores_a_change_made_before_it_was_armed(engine):
     # (Reference compared with the time step's start, so `r = 0` before `@r` armed woke it.)
     assert _run(_ARMED_AFTER_CHANGE, engine) == ["w=200000000000000001"]
+
+
+_INSTANCE_INITIALIZERS = """\
+module top;
+  test #(1) d1();
+  test #(70) d70();
+  parameter wid = 70;
+  localparam X = {4'b1000, {wid{1'b0}}};
+  localparam L = 74'h200_0000_0000_0000_0001;
+  reg [wid+3:0] x = X;
+  reg [73:0] l = L;
+  initial #100 $display("%h %h %h", x, l, X);
+endmodule
+module test;
+  parameter wid = 62;
+  localparam A = 5;
+  localparam X = {4'b1000, {wid{1'b0}}};
+  localparam Y = {1'b1, {wid{1'b0}}};
+  reg [7:0] a = A;
+  reg [wid:0] y = Y;
+  reg [wid+3:0] x = X;
+  reg [3:0] res;
+  initial begin
+    #wid;
+    res = X/Y; $display("%0d c %b", wid, res);
+    res = x/y; $display("%0d v %b a=%h x=%h y=%h", wid, res, a, x, y);
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_instance_initializers_wide_parameters_and_replicated_localparams(engine):
+    # (ivtest pr3409749: an instance's initializer named an unprefixed parameter,
+    # a concatenation with a replication part was x, and vm/vm-fast/compiled read
+    # a parameter in an initializer at 32 bits.)
+    assert _run(_INSTANCE_INITIALIZERS, engine) == [
+        "1 c 1000",
+        "1 v 1000 a=05 x=10 y=2",
+        "70 c 1000",
+        "70 v 1000 a=05 x=2000000000000000000 y=400000000000000000",
+        "2000000000000000000 2000000000000000001 2000000000000000000",
+    ]

@@ -2382,7 +2382,11 @@ def evaluate_constant(expr: Expression, width: int, params: Mapping[str, object]
     evaluated. The vm/compiled engines' own initializer folding only knows a
     few shapes (literals, unary/binary +/-) -- anything else, e.g. a
     concatenation, used to be silently dropped, leaving the signal x."""
-    ctx = EvalContext({n: Value(v, width=32) for n, v in params.items() if isinstance(v, int)})
+    # (At least 32 bits, and wide enough for the value: at 32 a wide parameter
+    # lost its upper bits, `reg [73:0] x = X;` on vm, vm-fast and compiled.)
+    ctx = EvalContext(
+        {n: Value(v, width=max(32, abs(v).bit_length() + (v < 0))) for n, v in params.items() if isinstance(v, int)}
+    )
     try:
         value = ExpressionEvaluator().eval(expr, ctx, width=width)
     except Exception:  # noqa: BLE001 -- not a constant expression
