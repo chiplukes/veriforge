@@ -1741,6 +1741,9 @@ class TestPhase3Execution:
 
         mid = cg.mem_map["mem"]
         sim.mem_write_wide(mid, 0, (1 << 64) | 0x123456789ABCDEF0, (1 << 64) | (1 << 12))
+        # (An always_comb reading nothing runs once, at the boot the scheduler
+        # requests at time 0 -- it used to rerun on every delta iteration.)
+        sim.request_boot()
         sim.step()
 
         assert sim.mem_read(mid, 0) == (0, 0)

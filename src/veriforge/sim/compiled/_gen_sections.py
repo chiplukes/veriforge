@@ -163,7 +163,7 @@ def _c_const_array_block(arrays: list[tuple[str, str, int]], ctypes: dict[str, s
     return lines
 
 
-def _gen_dirty_helpers(write_log: bool = False, owner: bool = False) -> list[str]:
+def _gen_dirty_helpers(write_log: bool = False, owner: bool = False, stamp: bool = False) -> list[str]:
     """The only code allowed to write ``SimCtx.dbit``/``dlist``/``dcount``
     and ``nba_bit``/``nba_list``/``nba_count``.
 
@@ -205,10 +205,15 @@ def _gen_dirty_helpers(write_log: bool = False, owner: bool = False) -> list[str
         if write_log
         else []
     )
+    # *stamp*: every mark (not just a sid's first per iteration) gets the next
+    # ``mark_seq``, so a combinational block can tell whether an input was
+    # marked after it last finished (``_combo_gate_lines``).
+    stamps = ["    c.mark_seq += 1", "    c.dseq[sid] = c.mark_seq"] if stamp else []
     first = ["        c.downer[sid] = c.cur_proc"] if owner else []
     again = ["    elif c.downer[sid] != c.cur_proc:", "        c.downer[sid] = -1"] if owner else []
     return [
         "cdef inline void mark_dirty_nosnap(SimCtx *c, int sid) noexcept nogil:",
+        *stamps,
         *log,
         "    if not c.dbit[sid]:",
         "        c.dbit[sid] = 1",
@@ -221,6 +226,7 @@ def _gen_dirty_helpers(write_log: bool = False, owner: bool = False) -> list[str
         # Snapshot-dirty: memory snapshots copy a memory only if its marker
         # sid was marked since the last snapshot (_mem_snap_memcpy_lines).
         "    c.sdirty[sid] = 1",
+        *stamps,
         *log,
         "    if not c.dbit[sid]:",
         "        c.dbit[sid] = 1",
@@ -1327,6 +1333,10 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
             "    int       dlist[N_SIGS]",
             "    int       dcount",
             "    int       boot  # (request_boot(): see _delta_start_ranks)",
+            # (see _combo_gate_lines)
+            "    long long mark_seq",
+            "    long long dseq[N_SIGS]",
+            f"    long long combo_ran[{max(len(self._combo_processes), 1)}]",
             # (see _gen_dirty_helpers' owner)
             *(["    int       downer[N_SIGS]", "    int       cur_proc"] if self._owner_tracking() else []),
             # Per sid: marked since the last memory snapshot (see
@@ -1446,7 +1456,13 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
         lines: list[str] = []
         # Emitted first: every later helper (narrow templates, wide/memory
         # helpers) and every process body marks signals dirty through these.
-        lines.extend(_gen_dirty_helpers(write_log=self._delta_engine() == "queue", owner=self._owner_tracking()))
+        lines.extend(
+            _gen_dirty_helpers(
+                write_log=self._delta_engine() == "queue",
+                owner=self._owner_tracking(),
+                stamp=bool(self._combo_processes),
+            )
+        )
         lines.extend(self._mem_snap_helper_lines())
         lines.extend(_gen_narrow_accessor_code())
         lines.extend(_gen_narrow_stage_code())
@@ -1970,10 +1986,51 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
         return any(self._combo_ext)
 
     def _gen_delta_loop(self) -> str:
-        tables = "\n".join(self._signal_snapshot_lines() + self._proc_table_lines())
+        tables = "\n".join(self._combo_gate_lines() + self._signal_snapshot_lines() + self._proc_table_lines())
         if self._delta_engine() == "scan":
             return tables + "\n" + self._gen_delta_loop_scan()
         return tables + "\n" + self._gen_delta_loop_queue()
+
+    def _combo_gate_lines(self) -> list[str]:
+        """``combo_gate_N``: run combinational block N only if one of its inputs
+        was marked after it last finished (``dseq[s] > combo_ran[N]``), or a
+        boot asked for a run (``combo_ran[N] = -1``, ``_combo_boot_lines``).
+
+        Both delta engines fire a block on ``trigger[s] or dbit[s]``: a block
+        that ran on a mark made earlier in an iteration fired again on the same
+        mark as the next iteration's trigger -- harmless for pure logic, a
+        second ``$display`` or ``n = n + 1`` otherwise (ivtest pr2951657,
+        pr2355304b, pr2580730, time7). Its own writes don't wake it: a process
+        isn't waiting while its body runs (IEEE 1364 9.7), and ``combo_ran`` is
+        taken after the body.
+        """
+        lines: list[str] = []
+        for i, (sens, _body) in enumerate(self._combo_processes):
+            ran = f"c.combo_ran[{i}]"
+            lines.append(f"cdef inline void combo_gate_{i}(SimCtx *c) noexcept nogil:")
+            if sens:
+                # (Flat statements, not one `or` chain: Cython's parser
+                # recursion limit, as in _emit_sens_check_lines.)
+                lines.append("    cdef int _hit = 0")
+                lines.append(f"    if {ran} >= 0:")
+                ordered = sorted(sens)
+                for k in range(0, len(ordered), _MAX_INLINE_SENS):
+                    cond = " or ".join(f"c.dseq[{sid}] > {ran}" for sid in ordered[k : k + _MAX_INLINE_SENS])
+                    lines.append(f"        if not _hit and ({cond}):")
+                    lines.append("            _hit = 1")
+                lines.append("        if not _hit:")
+                lines.append("            return")
+            else:
+                lines.append(f"    if {ran} >= 0:")
+                lines.append("        return")
+            lines.append(f"    combo_{i}(c)")
+            lines.append(f"    {ran} = c.mark_seq")
+            lines.append("")
+        return lines
+
+    def _combo_boot_lines(self, indent: str) -> list[str]:
+        """On a boot, let each start block run once whatever its inputs did (``_combo_gate_lines``)."""
+        return [f"{indent}c.combo_ran[{i}] = -1" for i, start in enumerate(self._combo_start) if start]
 
     def _signal_snapshot_lines(self) -> list[str]:
         """Bounded code for selected scalar slots and wide backing words."""
@@ -2083,7 +2140,7 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
             "    pass",
             *(f"    {name}()" for name, _prefix, _index in self._shared_initializers),
             *(f"    DL_CONT_FN[{i}] = cont_{i}" for i in range(n_cont)),
-            # `call` is "cont_N(c)" / "combo_N(c)".
+            # `call` is "cont_N(c)" / "combo_gate_N(c)".
             *(f"    DL_RANK_FN[{r}] = {call.split('(')[0]}" for r, (call, _s, _p) in enumerate(ranked)),
             *(f"    DL_SEQ_FN[{i}] = seq_{i}" for i in range(n_seq)),
             "",
@@ -2168,7 +2225,7 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
         even when the end values don't change)."""
         cont_order, _acyclic = _cont_dependency_order(self._processes)
         ranked = [(f"cont_{i}(c)", self._processes[i][0], i in self._pure_conts) for i in cont_order]
-        ranked.extend((f"combo_{i}(c)", sens, False) for i, (sens, _b) in enumerate(self._combo_processes))
+        ranked.extend((f"combo_gate_{i}(c)", sens, False) for i, (sens, _b) in enumerate(self._combo_processes))
         return ranked
 
     def _delta_interesting_sids(self) -> list[int]:
@@ -2443,6 +2500,7 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
             "            _bootit = 1",
             "            c.boot = 0",
             "            changed = 1",
+            *self._combo_boot_lines("            "),
             "",
             "        if not changed and not c.nba_pending:",
             "            break",
@@ -2677,6 +2735,7 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
             "            _bootstrap = 1",
             "            c.boot = 0",
             "            changed = 1",
+            *self._combo_boot_lines("            "),
             "        if not changed and not c.nba_pending:",
             "            break",
             "",
@@ -2794,8 +2853,11 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
                 # dirtied and has a reader, so it can't be pending here.) A
                 # genuine combinational loop keeps some interesting sid dirty
                 # forever, so this never fires for one -- DELTA_LIMIT and the
-                # value-convergence check remain the safety net.
-                "        _any_int = 0",
+                # value-convergence check remain the safety net. A pending NBA
+                # (`always @* y <= a;`) is committed at the next iteration's
+                # start, as in the scan engine's _emit_no_dirty_check_lines:
+                # without it, a block's only NBA was dropped (y stayed x).
+                "        _any_int = c.nba_pending",
                 "        for _k in range(c.dcount):",
                 "            if DL_IS_INTERESTING[c.dlist[_k]]:",
                 "                _any_int = 1",

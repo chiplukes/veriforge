@@ -140,15 +140,23 @@ endmodule
 # only stops via the value-convergence check (DELTA_CONV_CHECK_START) -- the
 # pattern the convergence check's marker-forcing comment describes. (A block
 # that just writes the same settled value doesn't re-trigger at all.)
+# Two blocks that read the memory and rewrite their own words of it (an
+# intermediate 0 first): each one's writes mark the memory, which wakes the
+# other, though no value changes -- only the value-convergence check stops the
+# loop. (A block's own writes don't wake it, so one block alone settles at once.)
 _COMBO_MEMORY = """
 module t(input clk, input [7:0] a, output reg [7:0] r, output [7:0] y);
   reg [7:0] m [0:3];
   always @(*) begin
     m[0] = 8'd0;
-    m[0] = a;
+    m[0] = a ^ (m[2] & 8'd0);
     m[1] = m[0] + 8'd1;
   end
-  assign y = m[1];
+  always @(*) begin
+    m[2] = 8'd0;
+    m[2] = m[1] + 8'd2;
+  end
+  assign y = m[1] ^ m[2];
   always @(posedge clk) r <= y;
 endmodule
 """
@@ -158,10 +166,14 @@ module t(input clk, input [7:0] a, output reg [7:0] r, output [7:0] y);
   reg [7:0] m [0:3];
   integer i;
   always @(*) begin
-    for (i = 0; i < 4; i = i + 1) m[i] = 8'd0;
-    m[a[1:0]] = a + m[0];
+    for (i = 0; i < 3; i = i + 1) m[i] = 8'd0;
+    m[a[1:0] % 3] = a + m[0] + (m[3] & 8'd0);
   end
-  assign y = m[1] ^ m[2];
+  always @(*) begin
+    m[3] = 8'd0;
+    m[3] = m[1] ^ m[2];
+  end
+  assign y = m[3];
   always @(posedge clk) r <= y;
 endmodule
 """

@@ -70,10 +70,10 @@
    "parse": null,
    "modules": {
     "picalu": "agree",
-    "piccpu": "mismatch",
+    "piccpu": "agree",
     "picidec": "agree",
     "picregs": "agree",
-    "pictest": "mismatch"
+    "pictest": "agree"
    },
    "gold": {
     "reference": false,
@@ -9749,19 +9749,19 @@
   "ivltests/pr1002": {
    "parse": null,
    "modules": {
-    "top": "mismatch"
+    "top": "agree"
    },
    "gold": {
     "reference": true,
     "vm": true,
     "vm-fast": true,
-    "compiled": false
+    "compiled": true
    }
   },
   "ivltests/pr1002a": {
    "parse": null,
    "modules": {
-    "top": "mismatch"
+    "top": "agree"
    },
    "gold": {
     "reference": false,
@@ -9986,7 +9986,7 @@
    "parse": null,
    "modules": {
     "mux": "agree",
-    "test": "mismatch"
+    "test": "agree"
    },
    "gold": {
     "reference": true,
@@ -11295,13 +11295,13 @@
   "ivltests/pr1719055": {
    "parse": null,
    "modules": {
-    "array_assign": "mismatch"
+    "array_assign": "agree"
    },
    "gold": {
     "reference": true,
     "vm": true,
     "vm-fast": true,
-    "compiled": false
+    "compiled": true
    }
   },
   "ivltests/pr1723367": {
@@ -11664,7 +11664,7 @@
    "parse": null,
    "modules": {
     "main": "agree",
-    "sub": "mismatch"
+    "sub": "agree"
    },
    "gold": {
     "reference": true,
@@ -11977,13 +11977,13 @@
    "modules": {
     "drvr": "agree",
     "rcvr": "agree",
-    "top": "mismatch"
+    "top": "agree"
    },
    "gold": {
     "reference": true,
     "vm": true,
     "vm-fast": true,
-    "compiled": false
+    "compiled": true
    }
   },
   "ivltests/pr1861212c": {
@@ -13958,7 +13958,7 @@
   "ivltests/pr2355304b": {
    "parse": null,
    "modules": {
-    "test2": "mismatch"
+    "test2": "agree"
    },
    "gold": {
     "reference": true,
@@ -14295,7 +14295,7 @@
    "parse": null,
    "modules": {
     "gt32b": "error",
-    "ls32b": "mismatch"
+    "ls32b": "agree"
    }
   },
   "ivltests/pr2590274a": {
@@ -14976,7 +14976,7 @@
   "ivltests/pr2901556": {
    "parse": null,
    "modules": {
-    "top": "mismatch"
+    "top": "agree"
    },
    "gold": {
     "reference": true,
@@ -15243,13 +15243,13 @@
   "ivltests/pr2951657": {
    "parse": null,
    "modules": {
-    "m": "mismatch"
+    "m": "agree"
    },
    "gold": {
     "reference": true,
     "vm": true,
     "vm-fast": true,
-    "compiled": false
+    "compiled": true
    }
   },
   "ivltests/pr2969724": {
@@ -19967,7 +19967,7 @@
   "ivltests/stask_sens_null_arg": {
    "parse": null,
    "modules": {
-    "top": "mismatch"
+    "top": "agree"
    },
    "gold": {
     "reference": true,
@@ -21846,7 +21846,7 @@
     "reference": true,
     "vm": true,
     "vm-fast": true,
-    "compiled": false
+    "compiled": true
    }
   },
   "ivltests/time8": {

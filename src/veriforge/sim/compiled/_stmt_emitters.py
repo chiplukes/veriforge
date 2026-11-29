@@ -3719,51 +3719,73 @@ class _StmtEmittersMixin:
             for part in lhs.parts:
                 self._collect_lhs_read_signals(part, sigs)
 
-    def _collect_stmt_writes_targets(self, stmt: Statement, sigs: set[int]) -> None:  # noqa: PLR0911
-        """Remove written LHS targets from inferred combinational sensitivity."""
+    def _collect_stmt_writes_targets(  # noqa: PLR0911, PLR0912
+        self, stmt: Statement, sigs: set[int], blocking_only: bool = False
+    ) -> None:
+        """Remove written LHS targets from inferred combinational sensitivity.
+
+        ``blocking_only``: leave nonblocking targets in. A block's own
+        blocking write lands while it runs, so it must not wake it; an NBA
+        lands after the block suspended and does (`always @* begin y1 <= a;
+        y2 <= y1; end`, ivtest pr1792108). The old compiled delta loop fired
+        a block a second time per change, which hid this."""
         if stmt is None:
             return
 
         stype = type(stmt)
 
-        if stype is BlockingAssign or stype is NonblockingAssign:
+        if stype is BlockingAssign:
             self._remove_lhs_targets(stmt.lhs, sigs)
             return
 
+        if stype is NonblockingAssign:
+            if not blocking_only:
+                self._remove_lhs_targets(stmt.lhs, sigs)
+            return
+
         if stype is TaskEnable:
-            # (An lvalue argument may be an output -- see _collect_stmt_signals.)
-            for arg in stmt.arguments:
+            # (An output/inout argument is written -- see _collect_stmt_signals.
+            # An input one only read: every lvalue-shaped argument used to be
+            # taken for written, so `always_comb tk(d, y);` lost `d` and, with
+            # nothing left, ran only at time 0.)
+            from veriforge.model.ports import PortDirection  # noqa: PLC0415
+
+            task = self._task_map.get(stmt.task_name)
+            ports = task.ports if task is not None else []
+            for i, arg in enumerate(stmt.arguments):
+                if i < len(ports) and ports[i].direction == PortDirection.INPUT:
+                    continue
                 if isinstance(arg, (Identifier, BitSelect, RangeSelect, Concatenation)):
                     self._remove_lhs_targets(arg, sigs)
             return
 
         if stype is IfStatement:
-            self._collect_stmt_writes_targets(stmt.then_body, sigs)
-            self._collect_stmt_writes_targets(stmt.else_body, sigs)
+            self._collect_stmt_writes_targets(stmt.then_body, sigs, blocking_only)
+            self._collect_stmt_writes_targets(stmt.else_body, sigs, blocking_only)
             return
 
         if stype is CaseStatement:
             for item in stmt.items:
-                self._collect_stmt_writes_targets(item.body, sigs)
+                self._collect_stmt_writes_targets(item.body, sigs, blocking_only)
             return
 
         if stype is SeqBlock:
             for s in stmt.statements:
-                self._collect_stmt_writes_targets(s, sigs)
+                self._collect_stmt_writes_targets(s, sigs, blocking_only)
             return
 
         if stype is ForLoop:
-            self._collect_stmt_writes_targets(stmt.init, sigs)
-            self._collect_stmt_writes_targets(stmt.update, sigs)
-            self._collect_stmt_writes_targets(stmt.body, sigs)
+            self._collect_stmt_writes_targets(stmt.init, sigs, blocking_only)
+            self._collect_stmt_writes_targets(stmt.update, sigs, blocking_only)
+            self._collect_stmt_writes_targets(stmt.body, sigs, blocking_only)
             return
 
         if stype is WhileLoop or stype is ForeverLoop or stype is RepeatLoop:
-            self._collect_stmt_writes_targets(stmt.body, sigs)
+            self._collect_stmt_writes_targets(stmt.body, sigs, blocking_only)
             return
 
         if stype is DelayControl or stype is EventControl or stype is WaitStatement:
-            self._collect_stmt_writes_targets(stmt.body, sigs)
+            self._collect_stmt_writes_targets(stmt.body, sigs, blocking_only)
             return
 
     def _remove_lhs_targets(self, lhs: Expression, sigs: set[int]) -> None:

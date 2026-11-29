@@ -1976,7 +1976,7 @@ class _ProcessCompilerMixin:
                 else:
                     self._collect_stmt_signals(block.body, sensitivity)
                 reads = set(sensitivity)
-                self._collect_stmt_writes_targets(block.body, sensitivity)
+                self._collect_stmt_writes_targets(block.body, sensitivity, blocking_only=True)
                 combo_self.append(reads - sensitivity)
             else:
                 for edge in block.sensitivity_list:

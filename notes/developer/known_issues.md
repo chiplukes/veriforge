@@ -277,15 +277,6 @@ found these; each needs its own fix:
   `always` (both are `COMBINATIONAL` with an empty list), so
   `timed_always_body` can't give it its event control back. An explicit
   list (`@(posedge clk)`, `@(a or b)`) is fine since 2026-11-27.
-- **compiled: a combinational always block runs twice per change** when
-  its input changes in the seq/NBA phase or earlier in the same delta
-  iteration: the scan engine fires on `trigger[s] or c.dbit[s]`, and the bit
-  dirtied this iteration becomes the next iteration's trigger (the queue
-  engine copies the schedule). Harmless for pure logic, wrong for a block
-  with a `$display`, a counter or `y <= y + 1` (pr2951657, pr2355304b,
-  pr2580730, time7; exposed 2026-11-27 when an explicit level list stopped
-  being read as `@*`). Fix: fire an impure combinational block on the
-  previous iteration's triggers only, in both delta engines.
 - **`disable` of a sibling fork branch's block** is rejected on every
   engine (pr540c; it passed by accident before 2026-11-27, when its
   `always @(cmd)` never ran).

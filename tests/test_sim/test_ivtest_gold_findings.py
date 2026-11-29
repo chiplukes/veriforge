@@ -539,3 +539,62 @@ def test_instance_initializers_wide_parameters_and_replicated_localparams(engine
         "70 v 1000 a=05 x=2000000000000000000 y=400000000000000000",
         "2000000000000000000 2000000000000000001 2000000000000000000",
     ]
+
+
+_COMBO_RUNS_ONCE = """\
+module top;
+  reg clk = 0; reg [3:0] q = 0; reg a = 0; integer n = 0; reg [69:0] w = 0;
+  always @(posedge clk) q <= q + 1;
+  always @(q or a) begin n = n + 1; w = w + 70'h20_0000_0000_0000_0001; $display("comb q=%0d a=%0d", q, a); end
+  initial begin #1 clk = 1; #1 clk = 0; a = 1; #1 clk = 1; #1 $display("n=%0d w=%h", n, w); end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("delta_engine", ["scan", "queue"])
+def test_combinational_block_runs_once_per_change(engine, delta_engine, monkeypatch):
+    # (Compiled ran it again on the next delta iteration when its input was marked
+    # earlier in the same one -- here by the NBA of `q`: ivtest pr2951657, time7.)
+    if engine != "compiled" and delta_engine == "queue":
+        pytest.skip("the delta engine choice is compiled's")
+    monkeypatch.setenv("VERIFORGE_DELTA_ENGINE", delta_engine)
+    assert _run(_COMBO_RUNS_ONCE, engine) == [
+        "comb q=1 a=0",
+        "comb q=1 a=1",
+        "comb q=2 a=1",
+        "n=3 w=200000000000000003",
+    ]
+
+
+_COMBO_WAKES = """\
+module top;
+  reg [69:0] a = 0; reg [69:0] y1, y2; reg [69:0] d = 0; reg [69:0] r;
+  task automatic tk(input [69:0] n, output [69:0] o);
+    o = n + 70'h1;
+  endtask
+  always @(*) begin y1 <= a; y2 <= y1; end
+  always_comb begin tk(d, r); end
+  initial begin
+    #1 a = 70'h20_0000_0000_0000_0005; d = 70'h30_0000_0000_0000_0000;
+    #1 $display("y1=%h y2=%h r=%h", y1, y2, r);
+    d = 70'h7;
+    #1 $display("r=%h", r);
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("delta_engine", ["scan", "queue"])
+def test_combinational_block_wakes_on_its_nbas_and_task_inputs(engine, delta_engine, monkeypatch):
+    # (Compiled left a block's NBA targets and a task call's input arguments out
+    # of its sensitivity -- the double run used to hide it: ivtest pr1792108 --
+    # and the queue engine dropped an NBA that was a block's only write.)
+    if engine != "compiled" and delta_engine == "queue":
+        pytest.skip("the delta engine choice is compiled's")
+    monkeypatch.setenv("VERIFORGE_DELTA_ENGINE", delta_engine)
+    assert _run(_COMBO_WAKES, engine) == [
+        "y1=200000000000000005 y2=200000000000000005 r=300000000000000001",
+        "r=000000000000000008",
+    ]
