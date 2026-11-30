@@ -555,7 +555,7 @@ def _build_constant_expression(
     if tree.data == "constant_expression":
         return _build_const_expr_inner(tree, source_file, callbacks)
 
-    for child in tree.children:
+    for child in _mintypmax_typical(tree):
         expr = _build_constant_expression_child(child, source_file, callbacks)
         if expr is not None:
             return expr
@@ -843,12 +843,23 @@ def _build_mintypmax_expression(
     source_file: str | None,
     callbacks: _ExpressionCallbacks,
 ) -> Expression:
-    for child in tree.children:
+    for child in _mintypmax_typical(tree):
         if isinstance(child, Tree):
             if child.data == "expression":
                 return _build_expr_inner(child, source_file, callbacks)
             return _build_expression(child, source_file, callbacks)
     return _walk_for_expression(tree, source_file, callbacks)
+
+
+def _mintypmax_typical(tree: Tree) -> list[Tree | Token]:
+    """The children of a (constant_)mintypmax_expression to build from: for
+    ``min:typ:max`` only the typical one, which simulators use by default
+    (IEEE 1364-2005 5.3; Icarus). The minimum was taken: ``#(10:20:30)``
+    waited 10, ``parameter P = (1:2:3)`` was 1."""
+    trees = [c for c in tree.children if isinstance(c, Tree)]
+    if len(trees) == 3 and tree.data in ("mintypmax_expression", "constant_mintypmax_expression"):
+        return [trees[1]]
+    return list(tree.children)
 
 
 def _build_expression_special(

@@ -798,7 +798,11 @@ def _net_decl_assigns(module: Module) -> dict[str, tuple[Net, ContinuousAssign]]
     candidates = {
         ca.lhs.name
         for ca in module.continuous_assigns
-        if isinstance(ca.lhs, Identifier) and not ca.lhs.hierarchy and ca.lhs.name in nets and counts[ca.lhs.name] == 1
+        if isinstance(ca.lhs, Identifier)
+        and not ca.lhs.hierarchy
+        and ca.lhs.name in nets
+        and counts[ca.lhs.name] == 1
+        and not ca.delay  # (kept as `assign #d w = e;`)
     }
     declared = {p.name for p in module.ports} | {p.name for p in module.parameters}
     declared |= {v.name for v in module.variables} | {n.name for n in module.nets if n.name not in candidates}
@@ -909,8 +913,9 @@ def _emit_unpacked_dims(dims) -> str:
 
 
 def _emit_continuous_assign(ca: ContinuousAssign, indent: str) -> str:
-    """Emit a continuous assignment: assign lhs = rhs;"""
-    return f"{indent}assign {emit_lhs(ca.lhs)} = {emit_expression(ca.rhs)};"
+    """Emit a continuous assignment: assign lhs = rhs; (assign #(r, f, t) lhs = rhs;)"""
+    delay = f"#({', '.join(emit_expression(d) for d in ca.delay)}) " if ca.delay else ""
+    return f"{indent}assign {delay}{emit_lhs(ca.lhs)} = {emit_expression(ca.rhs)};"
 
 
 def _emit_defparam(dp: DefParam, indent: str) -> str:
@@ -2196,7 +2201,7 @@ def _block_net_decl_assigns(block: GenerateBlock) -> dict[int, ContinuousAssign]
     assigns = {
         ca.lhs.name: ca
         for ca in items
-        if isinstance(ca, ContinuousAssign) and isinstance(ca.lhs, Identifier) and not ca.lhs.hierarchy
+        if isinstance(ca, ContinuousAssign) and isinstance(ca.lhs, Identifier) and not ca.lhs.hierarchy and not ca.delay
     }
     folded: dict[int, ContinuousAssign] = {}
     declared: set[str] = set()

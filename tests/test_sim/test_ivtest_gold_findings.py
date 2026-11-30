@@ -598,3 +598,68 @@ def test_combinational_block_wakes_on_its_nbas_and_task_inputs(engine, delta_eng
         "y1=200000000000000005 y2=200000000000000005 r=300000000000000001",
         "r=000000000000000008",
     ]
+
+
+_ASSIGN_DELAYS = """\
+module sub #(parameter D = 1) (input [69:0] v, output [69:0] w);
+  assign #(D, 2 * D, 3 * D) w = v;
+endmodule
+module top;
+  parameter P = (1:2:3);
+  reg a = 0, en = 1; reg [69:0] v = 0; time d = 7;
+  wire s3, sz, sp, sv, gy; wire [69:0] w;
+  assign #(10, 20, 30) s3 = a;
+  assign #(10, 20, 30) sz = en ? a : 1'bz;
+  assign #(10) sp = a;
+  assign #(d) sv = a;
+  wire #4 sn = a;
+  wire #(4:5:6) sm = a;
+  sub #(.D(3)) u(v, w);
+  generate if (1) begin : g
+    assign #2 gy = a;
+  end endgenerate
+  always @(s3) $display("%0t s3=%b", $time, s3);
+  always @(sz) if (sz === 1'b0 || sz === 1'b1) $display("%0t sz=%b", $time, sz); else $display("%0t sz off", $time);
+  always @(sp) $display("%0t sp=%b", $time, sp);
+  always @(sv) if ($time > 40) $display("%0t sv=%b", $time, sv);
+  always @(sn) $display("%0t sn=%b", $time, sn);
+  always @(sm) $display("%0t sm=%b", $time, sm);
+  always @(gy) $display("%0t gy=%b", $time, gy);
+  always @(w) $display("%0t w=%h", $time, w);
+  initial begin
+    #50 a = 1; v = 70'h20_0000_0000_0000_0001;
+    #50 a = 0; v = 0;
+    #50 en = 0;
+    #50 en = 1; d = 3;
+    #50 a = 1;
+    #5 a = 0;
+    #(10:20:30) $display("%0t P=%0d", $time, P);
+    #50 $finish;
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_continuous_assignment_delays(engine):
+    # (Every engine ignored the delay of `assign #...` and `wire #d w = e;`, and
+    # `min:typ:max` took the minimum: ivtest pr2728032. Rise/fall/turn-off
+    # select by the new value; a pulse shorter than the delay is filtered out;
+    # an instance's parameter delay and a 70-bit vector. Sorted: updates due at
+    # one time may print in any order.)
+    lines = sorted(_run(_ASSIGN_DELAYS, engine), key=lambda line: (int(line.split()[0]), line))
+    assert lines == [
+        "2 gy=0", "4 sn=0", "5 sm=0", "6 w=000000000000000000", "10 sp=0", "20 s3=0", "20 sz=0",
+        "52 gy=1", "53 w=200000000000000001", "54 sn=1", "55 sm=1", "57 sv=1", "60 s3=1", "60 sp=1", "60 sz=1",
+        "102 gy=0", "104 sn=0", "105 sm=0", "106 w=000000000000000000", "107 sv=0", "110 sp=0", "120 s3=0",
+        "120 sz=0", "180 sz off", "220 sz=0",
+        "252 gy=1", "253 sv=1", "254 sn=1", "255 sm=1", "257 gy=0", "258 sv=0", "259 sn=0", "260 sm=0",
+        "275 P=2",
+    ]  # fmt: skip
+
+
+def test_continuous_assignment_delay_is_emitted():
+    design = parse_text("module top; reg a; wire y; wire #4 w = a; assign #(1, 2, 3) y = a; endmodule")
+    text = emit_module(design.get_module("top"))
+    assert "assign #(4) w = a;" in text
+    assert "assign #(1, 2, 3) y = a;" in text

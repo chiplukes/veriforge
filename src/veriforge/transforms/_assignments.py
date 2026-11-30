@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from lark import Token, Tree
 
 from ..model.assignments import ContinuousAssign
-from ..model.expressions import BitSelect, Concatenation, Expression, Identifier, Range, RangeSelect
+from ..model.expressions import BitSelect, Concatenation, Expression, Identifier, Literal, Range, RangeSelect
 from ._tree_utils import _loc_from_tree
 
 BuildConstantExpressionFn = Callable[[Tree, str | None], Expression]
@@ -36,14 +36,42 @@ def _extract_continuous_assign(
 ) -> list[ContinuousAssign]:
     """Extract ContinuousAssign objects from a continuous_assign subtree."""
     assigns: list[ContinuousAssign] = []
+    delay3 = next((c for c in tree.children if isinstance(c, Tree) and c.data == "delay3"), None)
 
     for child in tree.iter_subtrees():
         if child.data == "net_assignment":
             ca = _extract_net_assignment(child, source_file, callbacks)
             if ca:
+                if delay3 is not None:
+                    # (It was dropped: `assign #(200) y = a;` changed y at once.)
+                    ca.delay = _extract_delay3(delay3, source_file, callbacks.build_expression)
                 assigns.append(ca)
 
     return assigns
+
+
+def _extract_delay3(tree: Tree, source_file: str | None, build_expression: BuildExpressionFn) -> list[Expression]:
+    """The one to three values of a ``delay3`` (``#5``, ``#d``, ``#(r, f, t)``;
+    a ``min:typ:max`` value is its typical one, `_mintypmax_typical`)."""
+    out: list[Expression] = []
+    for child in tree.children:
+        if not isinstance(child, Tree):
+            continue
+        if child.data == "mintypmax_expression":
+            out.append(build_expression(child, source_file))
+        elif child.data == "delay_value":
+            token = next((c for c in child.children if isinstance(c, Token)), None)
+            if token is None:
+                continue
+            text = str(token)
+            loc = _loc_from_tree(child, source_file)
+            digits = text.replace("_", "")
+            if token.type == "DELAY_NUMBER":
+                value: int | float = int(digits) if digits.isdigit() else float(digits)
+                out.append(Literal(value=value, original_text=text, loc=loc))
+            else:
+                out.append(Identifier(text, loc=loc))
+    return out
 
 
 def _extract_net_assignment(

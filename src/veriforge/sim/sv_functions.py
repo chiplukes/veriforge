@@ -1869,6 +1869,173 @@ def lower_intra_assignment_timing(module: Module) -> Module:  # noqa: PLR0915
     return module
 
 
+# cm:7c3d9a
+def lower_assign_delays(module: Module) -> Module:  # noqa: PLR0915
+    """Give each delayed continuous assignment (``assign #(r, f, t) y = e;``,
+    ``wire #d y = e;``) its inertial delay on every engine (IEEE 1364-2005
+    6.1.3), in place; it used to change ``y`` at once.
+
+    ``y = e`` becomes ``assign y = out`` with a copy ``assign rhs = e``, and
+    two processes. A scheduler runs once at time 0 and on every change of
+    ``rhs``: it takes the value and the delay its transition selects, and
+    replaces the pending update, if any (``due``, ``pend``) -- so a pulse
+    shorter than the delay never reaches ``y``. A zero delay assigns at
+    once. A waiter applies the pending value at ``due``, sleeping at most
+    the smallest positive delay at a time: a later change can't fall due
+    sooner than that, so it never wakes late, whichever delay a change
+    selects.
+
+    The delay: one value for every transition. With more, for a scalar
+    (as a gate, 7.14) to 0 is the fall delay, to 1 the rise, to z the
+    turn-off (the smaller of rise and fall when two are given) and to x
+    the smallest. For a vector: to all-0 is the fall delay, to all-z the
+    turn-off, otherwise the rise (6.1.3; Icarus takes the largest per-bit
+    delay instead, known_issues.md).
+    """
+    from veriforge.model.assignments import ContinuousAssign  # noqa: PLC0415
+    from veriforge.model.behavioral import InitialBlock  # noqa: PLC0415
+    from veriforge.model.expressions import TernaryOp  # noqa: PLC0415
+    from veriforge.model.nets import Net, NetKind  # noqa: PLC0415
+    from veriforge.model.statements import (  # noqa: PLC0415
+        DelayControl,
+        EventControl,
+        ForeverLoop,
+        IfStatement,
+        SensitivityEdge,
+        SeqBlock,
+        WaitStatement,
+    )
+    from veriforge.model.variables import Variable, VariableKind  # noqa: PLC0415
+
+    from .elaborate import _build_param_env  # noqa: PLC0415
+
+    delayed = [ca for ca in module.continuous_assigns if ca.delay]
+    if not delayed:
+        return module
+    env = {k: v for k, v in _build_param_env(module).items() if isinstance(v, int)}
+    decls = _declarations(module, env)
+
+    def width_of(name: str) -> int:
+        d = decls.get(name)
+        return d[2] if d is not None else 1
+
+    def lit(value: int, width: int = 32) -> Literal:
+        return Literal(value, width=width)
+
+    def rng(width: int) -> Range:
+        return Range(lit(width - 1), lit(0))
+
+    def ident(name: str) -> Identifier:
+        return Identifier(name)
+
+    def reg(name: str, width: int, init: int | None = None) -> Identifier:
+        module.variables.append(
+            Variable(name, kind=VariableKind.REG, width=rng(width), initial_value=None if init is None else lit(init))
+        )
+        return ident(name)
+
+    def smaller(a: Expression, b: Expression) -> Expression:
+        return TernaryOp(BinaryOp("<", copy.deepcopy(a), copy.deepcopy(b)), copy.deepcopy(a), copy.deepcopy(b))
+
+    def smallest(values: list[Expression]) -> Expression:
+        out = values[0]
+        for v in values[1:]:
+            out = smaller(out, v)
+        return out
+
+    def same(a: Expression, b: Expression) -> Expression:
+        return BinaryOp("===", copy.deepcopy(a), b)
+
+    def select(delay: list[Expression], new: Identifier, width: int) -> Expression:
+        if len(delay) == 1:
+            return copy.deepcopy(delay[0])
+        rise, fall = delay[0], delay[1]
+        turnoff = delay[2] if len(delay) == 3 else smaller(rise, fall)
+        z = Literal("z", width=width, is_z=True, original_text=f"{width}'bz")
+        if width > 1:
+            return TernaryOp(
+                same(new, lit(0, width)),
+                copy.deepcopy(fall),
+                TernaryOp(same(new, z), copy.deepcopy(turnoff), copy.deepcopy(rise)),
+            )
+        return TernaryOp(
+            same(new, lit(0, 1)),
+            copy.deepcopy(fall),
+            TernaryOp(
+                same(new, lit(1, 1)),
+                copy.deepcopy(rise),
+                TernaryOp(same(new, z), copy.deepcopy(turnoff), smallest(delay)),
+            ),
+        )
+
+    used = {v.name for v in module.variables} | {n.name for n in module.nets}
+    k = 0
+    for ca in delayed:
+        while f"__vf_cad{k}_out" in used:
+            k += 1
+        base = f"__vf_cad{k}"
+        k += 1
+        width = max(1, expr_width(ca.lhs, width_of, env))
+        rhs = Identifier(f"{base}_rhs")
+        module.nets.append(Net(rhs.name, NetKind.WIRE, width=rng(width)))
+        out = reg(f"{base}_out", width)
+        new = reg(f"{base}_new", width)
+        due = reg(f"{base}_due", 64)
+        step = reg(f"{base}_step", 64)
+        dly = reg(f"{base}_d", 64)
+        pend = reg(f"{base}_pend", 1, init=0)
+        delay = ca.delay or []
+        module.continuous_assigns.append(ContinuousAssign(copy.deepcopy(rhs), ca.rhs, loc=ca.loc))
+        ca.rhs, ca.delay = copy.deepcopy(out), None
+        now = FunctionCall("$time", [])
+
+        def assign(target: Identifier, value: Expression, loc: Any = ca.loc) -> BlockingAssign:
+            return BlockingAssign(copy.deepcopy(target), value, loc=loc)
+
+        schedule = SeqBlock(
+            [
+                assign(new, copy.deepcopy(rhs)),
+                assign(dly, select(delay, new, width)),
+                IfStatement(
+                    BinaryOp(">", copy.deepcopy(dly), lit(0)),
+                    SeqBlock([assign(due, BinaryOp("+", now, copy.deepcopy(dly))), assign(pend, lit(1, 1))]),
+                    SeqBlock([assign(out, copy.deepcopy(new)), assign(pend, lit(0, 1))]),
+                ),
+                EventControl([SensitivityEdge("level", copy.deepcopy(rhs))], None),
+            ]
+        )
+        clamps = [
+            IfStatement(
+                BinaryOp(
+                    "&&",
+                    BinaryOp(">", copy.deepcopy(d), lit(0)),
+                    BinaryOp("<", copy.deepcopy(d), copy.deepcopy(step)),
+                ),
+                assign(step, copy.deepcopy(d)),
+            )
+            for d in delay
+        ]
+        wait = SeqBlock(
+            [
+                WaitStatement(copy.deepcopy(pend), None),
+                IfStatement(
+                    BinaryOp("<=", copy.deepcopy(due), FunctionCall("$time", [])),
+                    SeqBlock([assign(out, copy.deepcopy(new)), assign(pend, lit(0, 1))]),
+                    SeqBlock(
+                        [
+                            assign(step, BinaryOp("-", copy.deepcopy(due), FunctionCall("$time", []))),
+                            *clamps,
+                            DelayControl(copy.deepcopy(step), None),
+                        ]
+                    ),
+                ),
+            ]
+        )
+        module.initial_blocks.append(InitialBlock(ForeverLoop(schedule), loc=ca.loc))
+        module.initial_blocks.append(InitialBlock(ForeverLoop(wait), loc=ca.loc))
+    return module
+
+
 def _map_statements(stmt: Any, fn: Callable[[Any], Any]) -> Any:
     """Rebuild a statement tree bottom-up: each statement is replaced by
     ``fn(statement)`` after its children are."""

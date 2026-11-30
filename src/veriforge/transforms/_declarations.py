@@ -16,6 +16,7 @@ from ..model.parameters import Parameter
 from ..model.ports import Port, PortDirection
 from ..model.sv_types import EnumMember, EnumType, StructField, StructType, TypedefDecl, UnionType
 from ..model.variables import INTEGER_ATOM_WIDTHS, Variable, VariableKind
+from ._assignments import _extract_delay3
 from ._tree_utils import _collect_text, _loc_from_tree
 
 _DIMENSION_RANGE_EXPR_COUNT = 2
@@ -428,6 +429,7 @@ def _extract_net_declaration(
     signed = False
     net_entries: list[tuple[str, list[Range]]] = []
     loc = _loc_from_tree(tree, source_file)
+    delay3: Tree | None = None
 
     for child in tree.children:
         if isinstance(child, Token):
@@ -448,6 +450,14 @@ def _extract_net_declaration(
                 entries, assigns = _extract_net_decl_assignments(child, source_file, loc, build_expression)
                 net_entries.extend(entries)
                 implicit_assigns.extend(assigns)
+            elif child.data == "delay3":
+                delay3 = child
+
+    if delay3 is not None and implicit_assigns:
+        # (`wire #4 w = a;`: the declaration assignment's delay. A net delay
+        # with no declaration assignment, `wire #4 w;`, is not modeled.)
+        for ca in implicit_assigns:
+            ca.delay = _extract_delay3(delay3, source_file, build_expression)
 
     width = packed_ranges[-1] if packed_ranges else None
     extra_dims = packed_ranges[:-1] if len(packed_ranges) > 1 else []

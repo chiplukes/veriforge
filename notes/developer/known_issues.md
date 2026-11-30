@@ -282,11 +282,18 @@ found these; each needs its own fix:
   `always @(cmd)` never ran).
 - **x and z share one encoding**, so `case` matches `4'b1x0z` against
   `4'b1x0x` and `casez` treats x as don't-care too.
-- **A continuous-assignment delay is ignored** on every engine
-  (`assign #(200) out = ...` changes `out` at once; rise/fall delays too:
-  pr2728032). **`` `unconnected_drive pull0/pull1 ``** is not modeled: a
-  floating input reads x (uncon_drive). Both passed by accident before
-  2026-11-27, when an instance's `top.pass = 0` wrote nothing.
+- **`` `unconnected_drive pull0/pull1 ``** is not modeled: a floating input
+  reads x (uncon_drive; it passed by accident before 2026-11-27, when an
+  instance's `top.pass = 0` wrote nothing).
+- **Delays not modeled:** a net delay without a declaration assignment
+  (`wire #4 w; assign w = a;` changes `w` at once; `wire #4 w = a;` and
+  `assign #4 w = a;` are delayed, `lower_assign_delays`). Gate primitives
+  (`and g(y, a, b);`, with or without `#d`) are not simulated at all: every
+  engine raises "Cannot resolve module 'and'".
+- **A scalar continuous assignment changing to x takes the turn-off delay**,
+  not the smallest one: with x and z in one encoding, `lower_assign_delays`
+  can't tell a change to x from one to z, and takes it for z (the case
+  `en ? a : 1'bz` needs).
 - contrib/pic runs since 2026-11-26 and diverges (pictest, piccpu): not yet
   investigated.
 - **compiled: `itrig * $time` in a continuous assignment** fails the Cython
@@ -623,6 +630,17 @@ sign bit if known-1 (`8'sb1000_00x1` -> -1.00; veriforge reads x bits as
 s;`), and `8'sb1111_110x` gives -0.0; the fuzzer guards a signed input
 feeding a real with `$isunknown(i) ? 0 : i`. Not veriforge bugs -- do not
 replicate.
+
+### Icarus: a vector continuous assignment's rise/fall delay
+
+`assign #(10, 20, 30) w = v;` with a 4-bit `w`: Icarus takes the largest
+delay the changing bits select one by one, so `xxxx -> 0011` waits 20 (the
+fall delay of bits 3:2) and `0x01 -> 0zz0` waits 30. IEEE 1364-2005 6.1.3
+gives a vector the fall delay for a change to 0, the turn-off delay for a
+change to z, and the rise delay otherwise (10 for both), as veriforge does
+(`lower_assign_delays`). They agree when every changing bit goes the same
+way. Found 2026-11-28 (ivtest pr2728032 triage). Not a veriforge bug -- do
+not replicate.
 
 ### Icarus first-activation x-extension artifact (investigated, not a bug — do not replicate)
 

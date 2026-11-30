@@ -46,6 +46,7 @@ from .system_calls import check_system_calls
 from .severity import WRITE_MARK
 from .sv_functions import (
     lower_array_slices,
+    lower_assign_delays,
     is_two_state,
     lower_event_expressions,
     lower_disable,
@@ -306,6 +307,7 @@ class Simulator:  # cm:a5c8f4
         inline_timed_tasks(module)  # (after lower_function_outputs: its tasks too; before the timing passes)
         lower_urandom(module)  # (onto $random and $dist_uniform; before lower_random)
         lower_random(module)  # (after lower_function_outputs: hoists into its tasks too)
+        lower_assign_delays(module)  # (after flattening: an instance's delays are prefixed)
         lower_intra_assignment_timing(module)  # (first: its helpers are ordinary processes for the rest)
         lower_procedural_assign(module)
         lower_disable(module)  # (before lower_fork_join: a branch's disable stays inside its branch)
