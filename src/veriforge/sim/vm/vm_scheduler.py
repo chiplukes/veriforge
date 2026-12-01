@@ -484,6 +484,11 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
         self._ref_executor._function_map = {f.name: f for f in module.functions}
         self._ref_executor._task_map = {t.name: t for t in module.tasks}
         self._ref_ctx = EvalContext()
+        # (As the reference scheduler does: a call's signedness is its
+        # function's declared return type. Without it every call read as
+        # unsigned here -- `r = f(x)` of a `function signed [3:0]` (and a
+        # signed `4'(x)`, a call too) zero-extended in a timed initial block.)
+        self._ref_ctx._functions.update({f.name: f for f in module.functions})
         init_declaration_info(self._ref_ctx, module)
         from ..elaborate import _build_struct_env
 

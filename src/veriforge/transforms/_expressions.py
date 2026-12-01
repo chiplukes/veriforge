@@ -765,6 +765,10 @@ def _build_constant_width_cast(
     width: Expression | None = None
     operand: Expression | None = None
     for child in tree.children:
+        if isinstance(child, Token) and child.type == "IDENTIFIER" and width is None:
+            # (`size'(e)` with a parameter or type name for the size: the cast
+            # was dropped, keeping only e; ivtest size_cast3)
+            width = Identifier(str(child))
         if not isinstance(child, Tree):
             continue
         if child.data == "unsigned_number" and width is None:
@@ -902,6 +906,10 @@ def _build_width_cast(
     width: Expression | None = None
     operand: Expression | None = None
     for child in tree.children:
+        if isinstance(child, Token) and child.type == "IDENTIFIER" and width is None:
+            # (`size'(e)` with a parameter or type name for the size: the cast
+            # was dropped, keeping only e; ivtest size_cast3)
+            width = Identifier(str(child))
         if not isinstance(child, Tree):
             continue
         if child.data == "unsigned_number" and width is None:

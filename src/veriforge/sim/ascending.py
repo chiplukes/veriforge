@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from veriforge.model.design import Module
     from veriforge.model.functions import FunctionDecl, TaskDecl
     from veriforge.model.nets import Net
+    from veriforge.model.parameters import Parameter
     from veriforge.model.ports import Port
     from veriforge.model.variables import Variable
 
@@ -162,7 +163,10 @@ def lower_ascending_ranges(module: Module, *, offsets: bool = False) -> Module:
     from .elaborate import _build_param_env  # noqa: PLC0415
 
     env = {k: v for k, v in _build_param_env(module).items() if isinstance(v, int)}
-    module_decls: list[Port | Net | Variable] = [*module.ports, *module.nets, *module.variables]
+    # (A ranged parameter too: `parameter [4:1] p` read `p[4]` as x, `p[4:3]`
+    # from the wrong bits, on every engine; ivtest pr3054101a.)
+    params = [p for p in module.parameters if p.width is not None and not p.dimensions and p.param_type is None]
+    module_decls: list[Port | Net | Variable | Parameter] = [*module.ports, *module.nets, *module.variables, *params]
     asc = _ascending_decls(module_decls, env, offsets)
     scopes = []
     tfs: list[FunctionDecl | TaskDecl] = [*module.functions, *module.tasks]
@@ -189,6 +193,11 @@ def lower_ascending_ranges(module: Module, *, offsets: bool = False) -> Module:
             new = lower(init)
             if new is not None:
                 setattr(decl, "initial_value", new)  # noqa: B010 (not every declaration kind has one)
+    for param in module.parameters:
+        # (`localparam b = p[4];`: the engines read a parameter's value from
+        # its expression, after this pass.)
+        if param.default_value is not None:
+            _rewrite(param, lower, seen)  # (replaces the value itself too)
     for tf, local, scope_asc in scopes:
         _rewrite(tf, _make_lower(scope_asc), seen)
         _redeclare(local, scope_asc)

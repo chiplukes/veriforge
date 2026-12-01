@@ -1978,6 +1978,10 @@ _BINARY_OPS: dict[str, object] = {
     "||": lambda a, b: int(bool(a) or bool(b)),
     "<<": lambda a, b: _defined(const_shl(a, b), "negative shift count"),
     ">>": lambda a, b: a >> b,
+    # (`>>>` of a signed value is arithmetic, and a signed constant is held
+    # negative; `p = 8'b10101010 >>> 3'b101` was x: ivtest pr2722330a/b.)
+    ">>>": lambda a, b: a >> b,
+    "<<<": lambda a, b: _defined(const_shl(a, b), "negative shift count"),
     "&": lambda a, b: a & b,
     "|": lambda a, b: a | b,
     "^": lambda a, b: a ^ b,
@@ -2002,6 +2006,18 @@ def _const_concat_part_width(part: Expression, env: dict[str, int | str]) -> int
     if width is None and isinstance(part, Concatenation):
         widths = [_const_concat_part_width(sub, env) for sub in part.parts]
         width = None if None in widths else sum(widths)  # type: ignore[arg-type]
+    if width is None and isinstance(part, Identifier):
+        # (A constant function's port or local, `_const_function_widths`.)
+        known = env.get(f"$width:{part.name}")
+        width = known if isinstance(known, int) else None
+    if width is None and isinstance(part, BitSelect):
+        width = 1
+    if width is None and isinstance(part, RangeSelect):
+        msb, lsb = _eval_const_expr(part.msb, env), _eval_const_expr(part.lsb, env)
+        width = abs(msb - lsb) + 1 if isinstance(msb, int) and isinstance(lsb, int) else None
+    if width is None and isinstance(part, PartSelect):
+        sel = _eval_const_expr(part.width, env)
+        width = sel if isinstance(sel, int) and sel > 0 else None
     if width is None and isinstance(part, FunctionCall):
         width = _user_func_return_width(part.name, env)
     if width is None and isinstance(part, Replication):
@@ -2040,6 +2056,11 @@ def _eval_const_expr(expr: Expression, env: dict[str, int | str]) -> int | str:
         fn = _BINARY_OPS.get(expr.op)
         if fn is None:
             raise ValueError(f"Unsupported binary operator '{expr.op}' in constant expression")
+        lit = expr.left
+        if expr.op == ">>>" and isinstance(lit, Literal) and lit.signed and lit.width and isinstance(left, int):
+            # (a signed literal's value is held unsigned: `8'sb1010_1010 >>> 6`)
+            if left >> (lit.width - 1) & 1:
+                left -= 1 << lit.width
         return fn(left, right)
     if isinstance(expr, TernaryOp):
         cond = _eval_const_expr(expr.condition, env)
@@ -2047,7 +2068,13 @@ def _eval_const_expr(expr: Expression, env: dict[str, int | str]) -> int | str:
     if isinstance(expr, WidthCast):
         # `N'(e)`: e at N bits (it raised "unsupported", leaving a parameter
         # such as ibex's `32'(!RV32E) << 8` unresolved on every engine).
-        width = _eval_const_expr(expr.width, env)
+        if isinstance(expr.width, Identifier) and expr.width.name not in env:
+            # (a type name: its width, or the operand alone without one)
+            width = env.get(f"$bits:{expr.width.name}")
+            if not isinstance(width, int):
+                return _eval_const_expr(expr.operand, env)
+        else:
+            width = _eval_const_expr(expr.width, env)
         val = _eval_const_expr(expr.operand, env)
         if not isinstance(width, int) or not isinstance(val, int) or width <= 0:
             raise ValueError("Cannot evaluate WidthCast as constant expression")
@@ -2072,19 +2099,7 @@ def _eval_const_expr(expr: Expression, env: dict[str, int | str]) -> int | str:
         value = _eval_const_expr(expr.value, env)
         if not isinstance(count, int) or not isinstance(value, int):
             raise ValueError("Cannot evaluate non-integer Replication")
-        value_width = getattr(expr.value, "inferred_width", None)
-        if value_width is None and isinstance(expr.value, Literal):
-            value_width = expr.value.width
-        if value_width is None and isinstance(expr.value, Concatenation):
-            part_widths: list[int] = []
-            for part in expr.value.parts:
-                part_width = getattr(part, "inferred_width", None)
-                if part_width is None and isinstance(part, Literal):
-                    part_width = part.width
-                if part_width is None:
-                    raise ValueError("Cannot evaluate Replication without value width info")
-                part_widths.append(part_width)
-            value_width = sum(part_widths)
+        value_width = _const_concat_part_width(expr.value, env)
         if value_width is None:
             raise ValueError("Cannot evaluate Replication without value width info")
         mask = (1 << value_width) - 1
@@ -2093,26 +2108,33 @@ def _eval_const_expr(expr: Expression, env: dict[str, int | str]) -> int | str:
             result = (result << value_width) | (value & mask)
         return result
     if isinstance(expr, BitSelect):
-        target_val = _eval_const_expr(expr.target, env)
-        index_val = _eval_const_expr(expr.index, env)
+        target_val = _const_string_bits(_eval_const_expr(expr.target, env))
+        index_val = _const_position(expr.target, _eval_const_expr(expr.index, env), env)
         if isinstance(target_val, int) and isinstance(index_val, int) and index_val >= 0:
             return (target_val >> index_val) & 1
         raise ValueError("Cannot evaluate BitSelect as constant expression")
     if isinstance(expr, RangeSelect):
-        base = _eval_const_expr(expr.target, env)
+        base = _const_string_bits(_eval_const_expr(expr.target, env))
         if isinstance(base, int):
-            msb = _eval_const_expr(expr.msb, env)
-            lsb = _eval_const_expr(expr.lsb, env)
+            msb = _const_position(expr.target, _eval_const_expr(expr.msb, env), env)
+            lsb = _const_position(expr.target, _eval_const_expr(expr.lsb, env), env)
             if isinstance(msb, int) and isinstance(lsb, int):
                 width = msb - lsb + 1
                 return (base >> lsb) & ((1 << width) - 1)
         raise ValueError("Cannot evaluate RangeSelect as constant expression")
     if isinstance(expr, PartSelect):
-        target_val = _eval_const_expr(expr.target, env)
+        target_val = _const_string_bits(_eval_const_expr(expr.target, env))
         if isinstance(target_val, int):
             base_val = _eval_const_expr(expr.base, env)
             width_val = _eval_const_expr(expr.width, env)
             if isinstance(base_val, int) and isinstance(width_val, int):
+                pos = _const_position(expr.target, base_val, env)
+                if pos != base_val and _const_ascending(expr.target, env):
+                    # (ascending: `p[b +: w]` has b leftmost, the highest position)
+                    return (target_val >> (pos - width_val + 1 if expr.direction == "+:" else pos)) & (
+                        (1 << width_val) - 1
+                    )
+                base_val = pos
                 if expr.direction == "+:":
                     return (target_val >> base_val) & ((1 << width_val) - 1)
                 # "-:" direction: bits[base : base - width + 1]
@@ -2147,12 +2169,49 @@ def _eval_const_expr(expr: Expression, env: dict[str, int | str]) -> int | str:
             # Function arguments and the return variable take precedence over the outer scope.
             local_env: dict[str, int | str] = {**env, "__functions__": user_funcs}
             local_env[func.name] = 0  # initialise return variable
+            widths = _const_function_widths(func, env)
+            local_env.update({f"$width:{name}": w for name, w in widths.items()})
+            signed = [p.name for p in func.ports if p.signed] + [v.name for v in func.locals if v.signed]
+            local_env.update({f"$signed:{name}": 1 for name in signed + ([func.name] if func.signed else [])})
+            local_env.update({f"$array:{v.name}": 1 for v in func.locals if getattr(v, "dimensions", None)})
             for port, val in zip(func.ports, arg_vals):
+                w = widths.get(port.name)
+                if isinstance(val, int) and w is not None and not port.signed:
+                    val &= (1 << w) - 1  # (an argument is assigned to its input port)
                 local_env[port.name] = val
             if func.body is not None:
                 return _eval_user_function_body(func.name, func.body, local_env)
         raise ValueError(f"Cannot evaluate user function '{expr.name}' as constant expression")
     raise ValueError(f"Cannot evaluate {type(expr).__name__} as constant expression")
+
+
+def _const_function_widths(func: FunctionDecl, env: dict[str, int | str]) -> dict[str, int]:
+    """The widths of a constant function's ports, locals and return variable
+    that are known (``{a, b}`` of them read x: a concatenation needs its
+    parts' widths; ivtest constfunc5, constfunc14, constfunc15)."""
+
+    def width(rng, kind: str | None) -> int | None:
+        if rng is not None:
+            try:
+                msb, lsb = _eval_const_expr(rng.msb, env), _eval_const_expr(rng.lsb, env)
+            except (ValueError, TypeError):
+                return None
+            return abs(msb - lsb) + 1 if isinstance(msb, int) and isinstance(lsb, int) else None
+        if kind in INTEGER_ATOM_WIDTHS:
+            return INTEGER_ATOM_WIDTHS[kind]
+        return 1 if kind in (None, "reg", "logic", "bit", "wire") else None
+
+    out: dict[str, int] = {}
+    for port in func.ports:
+        if (w := width(port.width, port.data_type)) is not None:
+            out[port.name] = w
+    for var in func.locals:
+        kind = var.kind.value if isinstance(var.kind, VariableKind) else None
+        if not getattr(var, "dimensions", None) and (w := width(var.width, kind)) is not None:
+            out[var.name] = w
+    if (w := _user_func_return_width(func.name, env)) is not None:
+        out[func.name] = w
+    return out
 
 
 def _user_func_return_width(func_name: str, env: dict[str, int | str]) -> int | None:
@@ -2208,18 +2267,7 @@ def _exec_const_stmt(stmt: object, env: dict[str, int | str], func_name: str) ->
         return
 
     if isinstance(stmt, BlockingAssign):
-        rhs_val = _eval_const_expr(stmt.rhs, env)
-        if isinstance(stmt.lhs, Identifier):
-            env[stmt.lhs.name] = rhs_val
-        elif isinstance(stmt.lhs, PartSelect) and isinstance(stmt.lhs.target, Identifier):
-            # Handle: target[base +: width] = rhs  (part-select write)
-            target_name = stmt.lhs.target.name
-            base_val = _eval_const_expr(stmt.lhs.base, env)
-            width_val = _eval_const_expr(stmt.lhs.width, env)
-            current = env.get(target_name, 0)
-            if isinstance(current, int) and isinstance(base_val, int) and isinstance(width_val, int):
-                mask = (1 << width_val) - 1
-                env[target_name] = (current & ~(mask << base_val)) | ((rhs_val & mask) << base_val)
+        _const_store(stmt.lhs, _eval_const_expr(stmt.rhs, env), env, func_name)
         return
 
     if isinstance(stmt, IfStatement):
@@ -2255,6 +2303,83 @@ def _exec_const_stmt(stmt: object, env: dict[str, int | str], func_name: str) ->
         return
 
     raise ValueError(f"Cannot evaluate {type(stmt).__name__} in constant function body '{func_name}'")
+
+
+def _const_position(target: Expression, index: int | str, env: dict[str, int | str]) -> int | str:
+    """Where bit *index* of a ranged parameter (`$left:`/`$right:`, recorded
+    when it is not ``[w-1:0]``) sits in its value (``parameter [4:1] p``:
+    ``p[4]`` read bit 4, past the value; ivtest pr3054101a)."""
+    if not isinstance(target, Identifier) or not isinstance(index, int):
+        return index
+    left, right = env.get(f"$left:{target.name}"), env.get(f"$right:{target.name}")
+    if not isinstance(left, int) or not isinstance(right, int):
+        return index
+    return right - index if left < right else index - right
+
+
+def _const_ascending(target: Expression, env: dict[str, int | str]) -> bool:
+    if not isinstance(target, Identifier):
+        return False
+    left, right = env.get(f"$left:{target.name}"), env.get(f"$right:{target.name}")
+    return isinstance(left, int) and isinstance(right, int) and left < right
+
+
+def _const_string_bits(val: int | str) -> int | str:
+    """A string constant's bits (8 per character, the first one highest) for
+    a select of it or a store into a vector (ivtest function8, function9)."""
+    return int.from_bytes(val.encode("latin-1", "replace"), "big") if isinstance(val, str) else val
+
+
+def _const_store(lhs: Expression, val: int | str, env: dict[str, int | str], func_name: str) -> None:
+    """Assign *val* to *lhs* in a constant function: the value is cut to the
+    target's width (`$width:`; a signed one is sign-extended back), and a
+    bit, range, part or concatenation target writes its bits. (Only a whole
+    variable and a ``+:`` part were written: ``f[0] = ...``, ``f[7:4] = ...``
+    and ``{a, b} = ...`` were skipped, and ``f = l + r`` kept its carry;
+    ivtest constfunc3, constfunc14.)"""
+    width = env.get(f"$width:{lhs.name}") if isinstance(lhs, Identifier) else None
+    if isinstance(val, str) and (width is not None or not isinstance(lhs, Identifier)):
+        val = _const_string_bits(val)  # (a string literal into a vector: function8)
+    if isinstance(lhs, Identifier):
+        if isinstance(val, int) and isinstance(width, int):
+            val &= (1 << width) - 1
+            if env.get(f"$signed:{lhs.name}") and val >> (width - 1):
+                val -= 1 << width
+        env[lhs.name] = val
+        return
+    if isinstance(lhs, Concatenation):
+        if not isinstance(val, int):
+            raise ValueError(f"Cannot assign a non-integer to a concatenation in function '{func_name}'")
+        widths = [_const_concat_part_width(part, env) for part in lhs.parts]
+        if None in widths:
+            raise ValueError(f"Cannot assign to a concatenation of unknown widths in function '{func_name}'")
+        shift = 0
+        for part, width in zip(reversed(lhs.parts), reversed(widths)):
+            _const_store(part, (val >> shift) & ((1 << width) - 1), env, func_name)  # type: ignore[operator]
+            shift += width  # type: ignore[operator]
+        return
+    target = getattr(lhs, "target", None)
+    if not isinstance(target, Identifier) or not isinstance(val, int):
+        raise ValueError(f"Cannot assign to {type(lhs).__name__} in constant function '{func_name}'")
+    if isinstance(lhs, BitSelect):
+        lsb, width = _eval_const_expr(lhs.index, env), 1
+    elif isinstance(lhs, RangeSelect):
+        msb, low = _eval_const_expr(lhs.msb, env), _eval_const_expr(lhs.lsb, env)
+        if not isinstance(msb, int) or not isinstance(low, int):
+            raise ValueError(f"Cannot evaluate a range-select target in function '{func_name}'")
+        lsb, width = min(msb, low), abs(msb - low) + 1
+    elif isinstance(lhs, PartSelect):
+        base, width = _eval_const_expr(lhs.base, env), _eval_const_expr(lhs.width, env)
+        if not isinstance(base, int) or not isinstance(width, int):
+            raise ValueError(f"Cannot evaluate a part-select target in function '{func_name}'")
+        lsb = base if lhs.direction == "+:" else base - width + 1
+    else:
+        raise ValueError(f"Cannot assign to {type(lhs).__name__} in constant function '{func_name}'")
+    current = env.get(target.name, 0)
+    if env.get(f"$array:{target.name}") or not isinstance(current, int) or not isinstance(lsb, int) or lsb < 0:
+        raise ValueError(f"Cannot write a select of '{target.name}' in constant function '{func_name}'")
+    mask = ((1 << width) - 1) << lsb
+    _const_store(target, (current & ~mask) | ((val << lsb) & mask), env, func_name)
 
 
 def _eval_user_function_body(
@@ -2541,6 +2666,22 @@ def _eval_assignment_pattern(
     return result
 
 
+def _record_param_range(param: Parameter, scope: dict[str, int | str], env: dict[str, int | str]) -> None:
+    """``$left:``/``$right:`` of a parameter whose range is not ``[w-1:0]``,
+    for a select of it in a constant expression (`_const_position`)."""
+    if param.width is None or param.dimensions or param.param_type is not None:
+        return
+    try:
+        left, right = _eval_const_expr(param.width.msb, scope), _eval_const_expr(param.width.lsb, scope)
+    except (ValueError, TypeError):
+        return
+    if isinstance(left, int) and isinstance(right, int) and (left < right or right != 0):
+        env[f"$left:{param.name}"], env[f"$right:{param.name}"] = left, right
+        if scope is not env:
+            short = param.name.rsplit(".", 1)[-1]
+            scope[f"$left:{short}"], scope[f"$right:{short}"] = left, right
+
+
 def _build_param_env(module: Module, overrides: dict[str, int] | None = None) -> dict[str, int | str]:
     """Build an environment mapping parameter names to integer (or string) values."""
     env: dict[str, int | str] = {}
@@ -2579,11 +2720,14 @@ def _build_param_env(module: Module, overrides: dict[str, int] | None = None) ->
                 for k, v in env.items():
                     if k.startswith(prefix):
                         local_env[k[len(prefix) :]] = v
-                    elif k.startswith(f"$bits:{prefix}"):
-                        local_env[f"$bits:{k[len('$bits:') + len(prefix) :]}"] = v
+                    else:
+                        for tag in ("$bits:", "$left:", "$right:"):
+                            if k.startswith(f"{tag}{prefix}"):
+                                local_env[f"{tag}{k[len(tag) + len(prefix) :]}"] = v
             else:
                 local_env = env
             width = _resolved_param_literal_width(p, env)
+            _record_param_range(p, local_env, env)
             if width is not None and env.get(f"$bits:{p.name}") != width:
                 env[f"$bits:{p.name}"] = width
                 local_env[f"$bits:{p.name.rsplit('.', 1)[-1]}"] = width

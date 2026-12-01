@@ -663,3 +663,136 @@ def test_continuous_assignment_delay_is_emitted():
     text = emit_module(design.get_module("top"))
     assert "assign #(4) w = a;" in text
     assert "assign #(1, 2, 3) y = a;" in text
+
+
+# (2026-11-29, from the ivtest files that print FAILED on every engine.)
+_CONST_AND_CASTS = """\
+module sub #(parameter [8:1] Q = 8'h81) (output [1:0] o);
+  assign o = {Q[8], Q[1]};
+endmodule
+module top;
+  // Constant functions
+  function [11:0] cat(input [3:0] a, input [3:0] b);
+    cat = {a, 4'hf, b};
+  endfunction
+  function [23:0] rep(input [3:0] a, input [3:0] b);
+    rep = {2{a, 4'hf, b}};
+  endfunction
+  function [7:0] swap(input [7:0] v);
+    reg [3:0] lo, hi;
+    begin
+      {hi, lo} = {v[3:0], v[7:4]};
+      {swap[3:0], swap[7:4]} = {lo, hi};
+    end
+  endfunction
+  function [7:0] add(input [7:0] l, input [7:0] r);
+    add = l + r;
+  endfunction
+  function [7:0] bits(input [3:0] v);
+    integer i;
+    begin
+      bits = 0;
+      for (i = 0; i < 4; i = i + 1) bits[i] = !v[i];
+      bits[7:5] = 3'b101;
+    end
+  endfunction
+  function [31:0] text(input [3:0] m);
+    integer i;
+    begin
+      for (i = 0; i < 4; i = i + 1) text[i*8 +: 8] = m[i] ? "1" : "0";
+    end
+  endfunction
+  localparam [15:0] CH = "01";
+  function [7:0] pick(input b);
+    pick = CH[b*8 +: 8];
+  endfunction
+  function [71:0] wide(input [69:0] v);
+    wide = {v, 2'b11};
+  endfunction
+  localparam [11:0] F1 = cat(4'h5, 4'ha);
+  localparam [23:0] F2 = rep(4'h5, 4'ha);
+  localparam [7:0] F3 = swap(8'h5a);
+  localparam [7:0] F4 = add(8'hf0, 8'h20);
+  localparam [7:0] F5 = bits(4'b0110);
+  localparam [31:0] F6 = text(4'b0010);
+  localparam [7:0] F7 = pick(1'b1);
+  localparam [71:0] F8 = wide(70'h20_0000_0000_0000_0001);
+  // Ranged parameters
+  parameter [4:1] ap = 4'h8;
+  parameter [0:3] asc = 4'b1000;
+  parameter [70:1] wp = 70'h20_0000_0000_0000_0001;
+  localparam R1 = ap[4];
+  localparam [1:0] R2 = ap[4:3];
+  localparam R3 = asc[0];
+  localparam [1:0] R4 = ap[4-:2];
+  localparam R5 = wp[70];
+  wire [3:0] g;
+  generate if (ap[4]) assign g = 4'h1; else assign g = 4'h2; endgenerate
+  wire [0:0] s0 = 0;
+  wire [1:0] o;
+  sub #(.Q(8'h80)) u (.o(o));
+  // Casts
+  localparam size1 = 4;
+  localparam [5:0] v1 = 6'h3f;
+  localparam signed [5:0] v2 = 6'h3f;
+  typedef logic [2:0] t3;
+  localparam [7:0] C1 = size1'(v1);
+  localparam [7:0] C2 = t3'(8'hff);
+  // Shifts
+  parameter S1 = 8'b10101010 >>> 3'b101;
+  parameter S2 = 8'sb10101010 >>> 3'sb110;
+  parameter S3 = 8'b00000101 <<< 2;
+  // Signed function results
+  function automatic signed [3:0] sf(input signed [3:0] v);
+    sf = v;
+  endfunction
+  reg signed [5:0] rv = 6'h3f;
+  reg [31:0] r;
+  reg [69:0] w;
+  initial begin
+    #1;
+    $display("f %h %h %h %h %b %h %h %h", F1, F2, F3, F4, F5, F6, F7, F8);
+    $display("p %b %b %b %b %b %h %b %b", R1, R2, R3, R4, R5, g, ap[s0], o);
+    $display("q %b %b %b %b %b", ap[4], ap[4:3], asc[0], wp[70], wp[70-:2]);
+    r = size1'(v1) + 'd0; $display("c1 %h", r);
+    r = size1'(v2) + 'sd0; $display("c2 %h", r);
+    r = t3'(8'hff); $display("c3 %h", r);
+    w = size1'(70'h3f_ffff_ffff_ffff_fff7); $display("c4 %h %h %h", w, C1, C2);
+    $display("s %b %b %b", S1, S2, S3);
+    r = sf(rv); w = sf(rv); $display("sf %h %h", r, w);
+    r = 4'(rv) + 'sd0; $display("sc %h", r);
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_constant_functions_ranged_parameters_and_casts(engine):
+    # Every engine: a concatenation in a constant function read x (its ports'
+    # and locals' widths were unknown: constfunc5); a bit, range or
+    # concatenation target was skipped and `f = l + r` kept its carry
+    # (constfunc3, constfunc14); a string literal into a vector or a select of
+    # a string parameter read x (function8, function9). A parameter with a
+    # range not `[w-1:0]` was selected as if it were, at run time and in
+    # constant expressions (pr3054101a, pr2835632a). `size'(e)` and `t'(e)`
+    # with a parameter or type name dropped the cast (size_cast3). `>>>` and
+    # `<<<` in a parameter read x (pr2722330a/b). vm, vm-fast and compiled
+    # read a signed function's (and a signed cast's) result as unsigned in a
+    # block run on the reference executor (a timed initial block).
+    assert _run(_CONST_AND_CASTS, engine) == [
+        "f 5fa 5fa5fa a5 10 10101001 30303130 30 800000000000000007",
+        "p 1 10 1 10 1 1 x 10",
+        "q 1 10 1 1 10",
+        "c1 0000000f",
+        "c2 ffffffff",
+        "c3 00000007",
+        "c4 000000000000000007 0f 07",
+        "s 00000101 11111110 00010100",
+        "sf ffffffff 3fffffffffffffffff",
+        "sc ffffffff",
+    ]
+
+
+def test_named_size_cast_is_kept():
+    design = parse_text("module top; localparam N = 4; reg [7:0] a, y; initial y = N'(a); endmodule")
+    assert "y = N'(a);" in emit_module(design.get_module("top"))

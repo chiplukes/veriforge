@@ -289,7 +289,10 @@ found these; each needs its own fix:
   (`wire #4 w; assign w = a;` changes `w` at once; `wire #4 w = a;` and
   `assign #4 w = a;` are delayed, `lower_assign_delays`). Gate primitives
   (`and g(y, a, b);`, with or without `#d`) are not simulated at all: every
-  engine raises "Cannot resolve module 'and'".
+  engine raises "Cannot resolve module 'and'". Deprioritized (2026-11-29):
+  rare outside netlists; the basic gates would lower onto continuous assigns
+  with delays, but instance arrays, strengths, `pullup`/`pulldown` and
+  switches would stay out.
 - **A scalar continuous assignment changing to x takes the turn-off delay**,
   not the smallest one: with x and z in one encoding, `lower_assign_delays`
   can't tell a change to x from one to z, and takes it for z (the case
@@ -307,15 +310,37 @@ found these; each needs its own fix:
   pr1898983, pr985).
 - **Reals**: `$itor` of a wide value, `-0`, `inf`, `%G` (several gold diffs).
 - **Range-expression widths** are computed in unbounded integers, not at the
-  operands' width (pr3149494); a mintypmax parameter value (pr1792152).
+  operands' width (pr3149494).
 - **compiled only**: wrong values in signed12 and pr1793749b; `disable`,
   `->` and hierarchical targets in some compiled-only contexts.
 - **vm**: the 100,000-iteration loop limit (array4, array_size, pow_reg_*),
   the delta-cycle limit (br1000), a timeout (pr2994193).
 - **reference and compiled**: task3.14D/E, task_omemw2, concat3, `$bits` of
   a ternary (tern3), time1, time3, tri2, inout4, pr1444055.
-- 54 tests print `FAILED` on every engine and are not yet investigated
-  (big_int, br1006, constfunc*, size_cast3-5, ...).
+- **Files that fail on every engine alike** (triaged 2026-11-29: 193 files
+  fail their gold check on every engine with the engines agreeing; 121
+  print a failure). Fixed then: constant functions, ranged parameters,
+  named-size casts, constant `>>>`, signed calls on the reference executor
+  (reliability plan). Still open, by family:
+  - net kinds and strengths: `tri0`/`tri1`/`triand`/`trior`/`supply0/1`,
+    `wreal`, drive strengths, `` `unconnected_drive `` (tri0, tri1, triand,
+    trior, supply1, supply2, tri3, con_tri, drive_strength, uncon_drive,
+    wreal);
+  - `force`/`assign` of a bit or part select (assign_deassign_pv,
+    force_release_reg_pv, pr1832097b, pr529, force2);
+  - a delayed nonblocking assignment to an array word or a real
+    (array_lval_select6, real_array_nb, nb_delay);
+  - `$fscanf`/`$sscanf` `%u`/`%z` (fscanf_u, fscanf_z, sscanf_u, sscanf_z,
+    pr2824189); `$value$plusargs` (cmdline_parm1, pr2202706, pr2202706b);
+  - keyword casts `byte'(e)`, `shortint'(e)`, `int'(e)` of a real
+    (sv_cast_integer), size_cast5, cast_int;
+  - a local array in a constant function (constfunc15);
+  - a ternary whose other branch is unsigned keeps a signed `/` signed
+    (br919);
+  - an unsized `'d` literal over 32 bits is cut to 32 (big_int);
+  - specparams, timescales (specparam1/2, sv_timeunit_prec1/2, timescale1);
+  - not yet looked at: always3.1.6C, br_gh*, pr17xx-pr35xx and the rest of
+    the list (rerun `--corpus=ivtest` and filter the baseline's `gold`).
 
 ## Reference notes (not defects)
 

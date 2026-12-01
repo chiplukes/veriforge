@@ -1130,7 +1130,9 @@ def lower_width_casts(module: Module) -> Module:
     nodes = list(iter_nodes(module, set()))
     if not any(isinstance(node, WidthCast) or _cast_call_shape(node) for node in nodes):
         return module
-    env = {k: v for k, v in _build_param_env(module).items() if isinstance(v, int)}
+    full_env = _build_param_env(module)
+    env = {k: v for k, v in full_env.items() if isinstance(v, int)}
+    type_bits = {k: v for k, v in full_env.items() if k.startswith("$bits:")}
     all_decls: list[Port | Net | Variable] = [*module.ports, *module.nets, *module.variables]
     signed_names = {d.name for d in all_decls if d.signed}
     # Parameters too: `12'(p)` of a signed parameter is signed (it used to
@@ -1144,6 +1146,13 @@ def lower_width_casts(module: Module) -> Module:
             if not isinstance(expr, WidthCast):
                 return None
             n = const_int(expr.width, env)
+            if n is None and isinstance(expr.width, Identifier):
+                # A type name (`t'(e)`): its width, or e alone (as before
+                # `size'(e)` was a cast) when it has none.
+                bits = type_bits.get(f"$bits:{expr.width.name}")
+                if not isinstance(bits, int) or bits <= 0:
+                    return expr.operand
+                n = bits
             if n is None or n <= 0:
                 return None
             # (A nested cast was already lowered to one of the generated
