@@ -2077,8 +2077,14 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
     procedural write of ``q`` is skipped while either is active. ``deassign``/``release`` keep
     the value until the next write. For a net driven by a continuous
     assignment, ``force`` overrides it through ``__vf_forceval_n`` and
-    ``release`` restores the driver. Other targets (a select, a
-    concatenation, an undriven net) keep the old one-time assignment.
+    ``release`` restores the driver. A constant bit, range or part select
+    of a variable (``assign q[0] = 1;``, ``force q[3:2] = e;``) is a target
+    of its own: other writes of ``q`` still happen, and each is followed by
+    re-applying its active selects, so the selected bits keep the assigned
+    value at once (they used to take the one-time assignment, which the
+    next write of ``q`` overwrote); a ``deassign``/``release`` of ``q`` or
+    of a select also ends each select it overlaps. Other targets (a concatenation, a
+    select of a net, an undriven net) keep the old one-time assignment.
     """
     from veriforge.model.behavioral import AlwaysBlock, SensitivityType  # noqa: PLC0415
     from veriforge.model.expressions import TernaryOp  # noqa: PLC0415
@@ -2089,6 +2095,7 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
         NonblockingAssign,
         ProceduralContinuousAssign,
         SeqBlock,
+        Statement,
     )
     from veriforge.model.nets import NetKind  # noqa: PLC0415
     from veriforge.model.variables import Variable, VariableKind  # noqa: PLC0415
@@ -2104,8 +2111,49 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
     nets = {n.name: n for n in module.nets if n.name not in variables}
     int32 = Range(Literal(31, width=32), Literal(0, width=32))
 
+    from veriforge.codegen.verilog_emitter import emit_expression  # noqa: PLC0415
+
+    params = {prm.name for prm in module.parameters}
+    from .elaborate import _build_param_env  # noqa: PLC0415
+
+    env = {k: v for k, v in _build_param_env(module).items() if isinstance(v, int)}
+    net_selects: dict[str, tuple[str, int, int, int]] = {}  # key -> (net, net width, low position, width)
+    parts: dict[str, list[str]] = {}  # variable -> its select targets' keys
+    templates: dict[str, Expression] = {}  # select key -> its target
+    owners: dict[str, str] = {}  # select key -> its variable
+
+    def constant_select(lhs: Expression) -> str | None:
+        """The selected name when *lhs* is a constant select of a plain identifier."""
+        indices = {
+            BitSelect: lambda e: [e.index],
+            RangeSelect: lambda e: [e.msb, e.lsb],
+            PartSelect: lambda e: [e.base, e.width],
+        }.get(type(lhs))
+        selected = getattr(lhs, "target", None)
+        if indices is None or not isinstance(selected, Identifier) or selected.hierarchy:
+            return None
+        if all(not isinstance(n, Identifier) or n.name in params for i in indices(lhs) for n in iter_nodes(i, set())):
+            return selected.name
+        return None
+
     def target(stmt: ProceduralContinuousAssign) -> str | None:
         lhs = stmt.lhs
+        selected = constant_select(lhs)
+        if selected is not None and selected in variables:
+            key = f"{selected}#{emit_expression(lhs)}"
+            if key not in templates:
+                templates[key] = copy.deepcopy(lhs)
+                owners[key] = selected
+                parts.setdefault(selected, []).append(key)
+            return key
+        if selected is not None and selected in nets and selected in driven and stmt.kind in ("force", "release"):
+            key = f"{selected}#{emit_expression(lhs)}"
+            if key not in net_selects:
+                span = _select_span(lhs, nets[selected].width, env)
+                if span is None:
+                    return None
+                net_selects[key] = (selected, *span)
+            return key
         if not isinstance(lhs, Identifier) or lhs.hierarchy:
             return None
         if lhs.name in variables or (lhs.name in nets and lhs.name in driven and stmt.kind in ("force", "release")):
@@ -2148,6 +2196,47 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
             cond = BinaryOp("&&", cond, eq(sel[name, "assign"], 0))
         return cond
 
+    def reapply(var: str) -> list[Any]:
+        """Write each active select of *var* again (force over assign)."""
+        out: list[Any] = []
+        for key in parts[var]:
+            kinds = exprs[key]
+
+            def cases(kind: str, key: str = key, kinds: dict = kinds) -> Any:
+                items = [
+                    CaseItem([Literal(k, width=32)], BlockingAssign(copy.deepcopy(templates[key]), copy.deepcopy(e)))
+                    for k, e in enumerate(kinds[kind], 1)
+                ]
+                return CaseStatement("case", Identifier(sel[key, kind]), items)
+
+            body: Any = cases("assign") if kinds["assign"] else None
+            if kinds["force"]:
+                body = IfStatement(eq(sel[key, "force"], 0, "!="), cases("force"), body)
+            if body is not None:
+                out.append(body)
+        return out
+
+    def span(key: str) -> tuple[int, int] | None:
+        found = _select_span(templates[key], getattr(variables[owners[key]], "width", None), env)
+        return None if found is None else (found[1], found[2])
+
+    def overlapping(name: str) -> list[str]:
+        """The other select targets of *name*'s variable whose bits overlap it."""
+        var = owners.get(name, name)
+        if var not in parts:
+            return []
+        if name not in templates:
+            return list(parts[var])  # (the whole variable)
+        mine = span(name)
+        out = []
+        for key in parts[var]:
+            other = span(key) if key != name else None
+            if key != name and (
+                mine is None or other is None or (mine[0] < other[0] + other[1] and other[0] < mine[0] + mine[1])
+            ):
+                out.append(key)
+        return out
+
     numbered: dict[int, int] = {}
     for kinds in exprs.values():
         for kind in ("assign", "force"):
@@ -2163,16 +2252,27 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
                 return BlockingAssign(stmt.lhs, stmt.rhs, loc=stmt.loc)
             kind = "assign" if stmt.kind in ("assign", "deassign") else "force"
             if stmt.rhs is None:
-                return BlockingAssign(Identifier(sel[name, kind]), Literal(0, width=32), loc=stmt.loc)
+                # (also ends each overlapping select of the same variable:
+                # `force q[1] = 1; release q[2:0];`, or `release q;`)
+                clears: list[Statement] = [
+                    BlockingAssign(Identifier(sel[key, kind]), Literal(0, width=32))
+                    for key in [name, *overlapping(name)]
+                    if (key, kind) in sel
+                ]
+                return SeqBlock(clears, loc=stmt.loc) if len(clears) > 1 else clears[0]
             out: list[Any] = [BlockingAssign(Identifier(sel[name, kind]), Literal(numbered[id(stmt.rhs)], width=32))]
-            if name in variables:
-                write = BlockingAssign(Identifier(name), copy.deepcopy(stmt.rhs))
+            if name in variables or name in templates:
+                write = BlockingAssign(copy.deepcopy(templates.get(name, Identifier(name))), copy.deepcopy(stmt.rhs))
                 out.append(write if kind == "force" else IfStatement(eq(sel[name, "force"], 0), write))
             return SeqBlock(out, loc=stmt.loc)
         if isinstance(stmt, (BlockingAssign, NonblockingAssign)):
             written = _written_name(stmt.lhs)
             if written in exprs and written in variables:
-                return IfStatement(free(written), stmt)
+                stmt = IfStatement(free(written), stmt)
+            if written in parts and _blocking(stmt):
+                # (the selected bits keep their assigned value at once; a
+                # nonblocking write wakes the re-applying block instead)
+                return SeqBlock([stmt, *reapply(written)], loc=stmt.loc)
         return stmt
 
     for proc in _processes(module):
@@ -2181,8 +2281,23 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
         task.body = _map_statements(task.body, rewrite)
 
     for name, kinds in exprs.items():
+        if name in templates:
+            continue  # (re-applied with its variable's other selects, below)
         holder = name
-        if name not in variables:  # (a forced net: its driver selects this value)
+        if name in net_selects:
+            # (a forced select of a net: its driver takes these bits from the
+            # holder -- `force bus[0] = 0;` of `wire [1:0] bus = b;`)
+            net_name, full, low, width = net_selects[name]
+            holder = f"__vf_forceval_{safe(name)}"
+            module.variables.append(Variable(holder, kind=VariableKind.REG, width=_range(width)))
+            mask = ((1 << width) - 1) << low
+            keep = Literal(((1 << full) - 1) & ~mask, width=full)
+            placed = BinaryOp("<<", Identifier(holder), Literal(low, width=32))
+            for assign in module.continuous_assigns:
+                if isinstance(assign.lhs, Identifier) and assign.lhs.name == net_name and not assign.lhs.hierarchy:
+                    merged = BinaryOp("|", BinaryOp("&", assign.rhs, keep), placed)
+                    assign.rhs = TernaryOp(eq(sel[name, "force"], 0, "!="), merged, assign.rhs)
+        elif name not in variables:  # (a forced net: its driver selects this value)
             holder = f"__vf_forceval_{safe(name)}"
             net = nets[name]
             module.variables.append(
@@ -2213,7 +2328,55 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
             module.always_blocks.append(
                 AlwaysBlock(body, sensitivity_list=[], sensitivity_type=SensitivityType.COMBINATIONAL)
             )
+    for var in parts:
+        # (Reads the variable, so another process's write wakes it.)
+        guard = BinaryOp("===", Identifier(var), Identifier(var))
+        module.always_blocks.append(
+            AlwaysBlock(
+                IfStatement(guard, SeqBlock(reapply(var))),
+                sensitivity_list=[],
+                sensitivity_type=SensitivityType.COMBINATIONAL,
+            )
+        )
     return module
+
+
+def _range(width: int) -> Range:
+    return Range(Literal(width - 1, width=32), Literal(0, width=32))
+
+
+def _select_span(lhs: Expression, declared: Range | None, env: dict[str, int]) -> tuple[int, int, int] | None:
+    """(vector width, low bit position, width) of a constant select of a
+    vector declared *declared* (``[7:0]``, ``[1:8]``), None if not constant."""
+    left, right = (0, 0) if declared is None else (const_int(declared.msb, env), const_int(declared.lsb, env))
+    if left is None or right is None:
+        return None
+    if isinstance(lhs, BitSelect):
+        hi = lo = const_int(lhs.index, env)
+    elif isinstance(lhs, RangeSelect):
+        a, b = const_int(lhs.msb, env), const_int(lhs.lsb, env)
+        if a is None or b is None:
+            return None
+        hi, lo = max(a, b), min(a, b)
+    elif isinstance(lhs, PartSelect):
+        base, width = const_int(lhs.base, env), const_int(lhs.width, env)
+        if base is None or width is None or width <= 0:
+            return None
+        lo, hi = (base, base + width - 1) if lhs.direction == "+:" else (base - width + 1, base)
+    else:
+        return None
+    if hi is None or lo is None or min(lo, hi) < min(left, right) or max(lo, hi) > max(left, right):
+        return None
+    full = abs(left - right) + 1
+    low = lo - right if left >= right else right - hi
+    return full, low, hi - lo + 1
+
+
+def _blocking(stmt: Any) -> bool:
+    """A blocking assignment, or an ``if`` guarding one."""
+    while type(stmt).__name__ == "IfStatement" and stmt.else_body is None:
+        stmt = stmt.then_body
+    return isinstance(stmt, BlockingAssign)
 
 
 def _written_name(lhs: Expression) -> str | None:

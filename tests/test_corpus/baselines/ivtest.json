@@ -1071,10 +1071,10 @@
     "test": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/assign_delay": {
@@ -6781,34 +6781,34 @@
     "test": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/force_release_wire8_pv": {
    "parse": null,
    "modules": {
-    "test": "mismatch"
+    "test": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/force_release_wire_pv": {
    "parse": null,
    "modules": {
-    "test": "mismatch"
+    "test": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/fork1": {
@@ -11899,7 +11899,7 @@
   "ivltests/pr1832097a": {
    "parse": null,
    "modules": {
-    "test": "mismatch"
+    "test": "agree"
    },
    "gold": {
     "reference": false,
@@ -11914,10 +11914,10 @@
     "test": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/pr1841300": {
@@ -16415,7 +16415,7 @@
   "ivltests/pr527": {
    "parse": null,
    "modules": {
-    "top": "mismatch"
+    "top": "agree"
    },
    "gold": {
     "reference": false,
@@ -16456,10 +16456,10 @@
     "top": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/pr530a": {

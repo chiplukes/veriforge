@@ -326,8 +326,12 @@ found these; each needs its own fix:
     `wreal`, drive strengths, `` `unconnected_drive `` (tri0, tri1, triand,
     trior, supply1, supply2, tri3, con_tri, drive_strength, uncon_drive,
     wreal);
-  - `force`/`assign` of a bit or part select (assign_deassign_pv,
-    force_release_reg_pv, pr1832097b, pr529, force2);
+  - a net read in the step its driver changes sees its old value until the
+    writing process waits: Icarus updates a net at once (force2's
+    `force val = ...` then `val !==` with no delay between). `force`/`assign`
+    of a constant select works since 2026-11-29 (`lower_procedural_assign`);
+    a select with a variable index, and one of an undriven net, still run
+    once;
   - a delayed nonblocking assignment to an array word or a real
     (array_lval_select6, real_array_nb, nb_delay);
   - `$fscanf`/`$sscanf` `%u`/`%z` (fscanf_u, fscanf_z, sscanf_u, sscanf_z,

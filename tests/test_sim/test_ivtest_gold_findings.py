@@ -796,3 +796,84 @@ def test_constant_functions_ranged_parameters_and_casts(engine):
 def test_named_size_cast_is_kept():
     design = parse_text("module top; localparam N = 4; reg [7:0] a, y; initial y = N'(a); endmodule")
     assert "y = N'(a);" in emit_module(design.get_module("top"))
+
+
+_PART_ASSIGN_FORCE = """\
+module top;
+  parameter P = 2;
+  reg [3:0] bus = 4'b0;
+  reg [69:0] wide = 70'h0;
+  reg [8:1] ob = 8'h00;
+  reg [7:0] b = 8'h00;
+  wire [8:1] onet = {b[6:0], 1'b1};
+  wire [0:3] anet = b[3:0];
+  reg clk = 0;
+  reg [3:0] q = 0;
+  always @(posedge clk) q <= q + 1;
+  initial begin
+    #1 assign bus[0] = 1'b1;
+    bus = 4'b0110;
+    $display("1 %b", bus);
+    #1 force bus[3:2] = 2'b10;
+    bus[3] = 1'b0;
+    $display("2 %b", bus);
+    #1 deassign bus[0];
+    bus = 4'b0000;
+    $display("3 %b", bus);
+    #1 release bus[3:2];
+    bus[2] = 1'b1;
+    $display("4 %b", bus);
+    #1 force wide[69 -: 4] = 4'hf;
+    wide = 70'h1;
+    $display("5 %h", wide);
+    force wide[P +: 3] = 3'b111;
+    wide = 70'h0;
+    $display("6 %h", wide);
+    release wide[69 -: 4];
+    release wide[P +: 3];
+    wide = 70'h2;
+    $display("7 %h", wide);
+    #1 assign ob[8:7] = 2'b11;
+    ob = 8'h01;
+    $display("8 %h", ob);
+    #1 force onet[8] = 1'b0;
+    force anet[0] = 1'b1;
+    b = 8'hff;
+    #1 $display("9 %b %b", onet, anet);
+    release onet[8];
+    release anet[0];
+    b = 8'h00;
+    #1 $display("10 %b %b", onet, anet);
+    assign q[3] = 1'b1;
+    clk = 1; #1 clk = 0;
+    $display("11 %b", q);
+    #1 deassign q[3];
+    clk = 1; #1 clk = 0;
+    $display("12 %b", q);
+    #1 force wide[65] = 1'b1;
+    release wide[69:60];
+    wide = 70'h0;
+    $display("13 %h", wide);
+    force bus[1] = 1'b1;
+    release bus;
+    bus = 4'b0000;
+    $display("14 %b", bus);
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_assign_and_force_of_a_select(engine):
+    # (Every engine ran `assign q[0] = e;` and `force q[3:2] = e;` once, as a
+    # blocking assignment, so the next write of `q` overwrote the bits, and
+    # `force n[0] = e;` of a driven net did nothing: ivtest assign_deassign_pv,
+    # force_release_reg_pv, pr1832097b, pr529. A 70-bit variable, a parameter
+    # index, an offset- and an ascending-ranged net, a clocked nonblocking
+    # write while a bit is assigned. A release of a wider select, or of the
+    # whole variable, ends the forces it covers: ivtest pr2943394.)
+    assert _run(_PART_ASSIGN_FORCE, engine) == [
+        "1 0111", "2 1011", "3 1000", "4 1100", "5 3c0000000000000001", "6 3c000000000000001c",
+        "7 000000000000000002", "8 c1", "9 01111111 1111", "10 00000001 0000", "11 1001", "12 1010",
+        "13 000000000000000000", "14 0000",
+    ]  # fmt: skip
