@@ -42,7 +42,7 @@ from veriforge.sim.compiled._codegen_utils import (
     _UNARY_PREFIX,
     _REDUCTION_OPS,
 )
-from veriforge.semantics import INTEGER_SYSTEM_FUNCTIONS
+from veriforge.semantics import INTEGER_SYSTEM_FUNCTIONS, literal_width
 from veriforge.sim.value import Value, signed_literal_width
 
 if TYPE_CHECKING:
@@ -3566,12 +3566,9 @@ class _ExprEmitterMixin:
                 return elem_w * depth
             return 1
         if etype is Literal:
-            if expr.width is None and expr.signed and isinstance(expr.value, int):
-                # An unsized decimal >= 2**31 needs a sign-guard bit (see
-                # `signed_literal_width`); as 32 bits, `4294967295` read as
-                # -1 and sign-extended into a wide signed target.
-                return signed_literal_width(int(expr.value))
-            return expr.width or 32
+            # (an unsized decimal >= 2**31 has a sign-guard bit; an unsized based
+            # literal keeps every digit: `literal_width`)
+            return literal_width(expr)
         if etype is BitSelect:
             mem_access = self._resolve_memory_element_expr(expr)
             if mem_access is not None:

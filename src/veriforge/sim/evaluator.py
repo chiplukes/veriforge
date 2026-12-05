@@ -44,7 +44,7 @@ from .strings import STRING_FUNCTIONS as _STRING_FUNCTIONS
 from .strings import STRING_WIDTH as _STRING_WIDTH
 from .strings import eval_string_function as _eval_string_function
 from .strings import string_value as _string_value
-from veriforge.semantics import INTEGER_SYSTEM_FUNCTIONS
+from veriforge.semantics import INTEGER_SYSTEM_FUNCTIONS, const_div, const_mod, literal_width
 
 from .value import Value, _verilog_pow, signed_literal_width
 
@@ -863,7 +863,13 @@ class ExpressionEvaluator:  # cm:7e8b5d
             if op in ("<", "<=", ">", ">=") and _expr_signed(expr.left, ctx) and _expr_signed(expr.right, ctx):
                 result = _eval_signed_cmp(op, left, right)
             # Signed division / modulus: interpret operands as 2's-complement
-            elif op in ("/", "%") and _expr_signed(expr.left, ctx) and _expr_signed(expr.right, ctx):
+            elif op in ("/", "%") and (
+                signed_override
+                if signed_override is not None
+                else _expr_signed(expr.left, ctx) and _expr_signed(expr.right, ctx)
+            ):
+                # (an unsigned context makes it unsigned: `we ? -$signed(c) / 8'sd2 : 8'd1`
+                # is 126, not -1, as an unsigned branch makes the ternary unsigned; br919)
                 result = _eval_signed_divmod(op, left, right)
             # Signed power: IEEE 1364-2005 §5.5.1 ("if all operands are
             # signed, the result will be signed") plus Table 5-6's
@@ -1436,7 +1442,7 @@ class ExpressionEvaluator:  # cm:7e8b5d
 
     def _eval_literal(self, lit: Literal) -> Value:
         """Convert a model Literal to a simulation Value."""
-        width = lit.width or 32
+        width = literal_width(lit)
 
         # If original_text is available, it preserves per-bit x/z info
         # (e.g. 4'b1xxx -> val=8, mask=7). Check it first.
@@ -1453,15 +1459,8 @@ class ExpressionEvaluator:  # cm:7e8b5d
         # Numeric value
         if isinstance(lit.value, (int, float)):
             n = int(lit.value)
-            # Same "unsized signed decimal literal needs a sign-guard bit"
-            # gap as `Value.from_verilog`'s own fix (see
-            # `signed_literal_width`'s docstring) -- only relevant here
-            # when `lit.width` wasn't already explicitly set (an unsized,
-            # signed decimal per IEEE 1800-2017 SS5.7.1; an explicitly
-            # SIZED literal's width is authoritative and must not be
-            # widened here).
-            if lit.width is None and lit.signed:
-                width = signed_literal_width(n)
+            # (`literal_width`: an unsized signed decimal has a sign-guard
+            # bit, an unsized based literal keeps every digit)
             return Value(n, width=width)
 
         # String value in Literal (rare — some parsed number strings)
@@ -1910,9 +1909,7 @@ def _expr_self_width(expr: Expression, ctx: EvalContext) -> int:
             return elem_width * len(_mem_data)
         return 32
     if etype is Literal:
-        if expr.width is None and expr.signed and isinstance(expr.value, int):
-            return signed_literal_width(int(expr.value))  # >= 2**31: 33+ bits
-        return expr.width or 32
+        return literal_width(expr)  # (an unsized decimal >= 2**31: 33+ bits)
     if etype is BitSelect:
         # BitSelect also represents unpacked-array ELEMENT access (e.g.
         # `arr[4]` where `arr` is `logic [31:0] arr[5]`) -- that reads a
@@ -2186,8 +2183,9 @@ def _eval_signed_cmp(op: str, left: Value, right: Value) -> Value:
 def _eval_signed_divmod(op: str, left: Value, right: Value) -> Value:
     """Signed division or modulus, interpreting values as two's-complement.
 
-    Verilog (like C) truncates toward zero; Python's // truncates toward
-    negative infinity, so we use int(a / b) for truncating-toward-zero.
+    Verilog (like C) truncates toward zero: `const_div`/`const_mod`, exact
+    at any width (`int(a / b)` divided in floating point, so a quotient over
+    2**53 lost its low bits).
     """
     if left.mask or right.mask:
         return Value.x(left.width)
@@ -2197,10 +2195,9 @@ def _eval_signed_divmod(op: str, left: Value, right: Value) -> Value:
     b = right.as_signed()
     w = max(left.width, right.width)
     if op == "/":
-        return Value(int(a / b), width=w)
+        return Value(const_div(a, b) or 0, width=w)
     if op == "%":
-        # Verilog: a % b = a - b * int(a / b)  (remainder matches trunc-div)
-        return Value(a - b * int(a / b), width=w)
+        return Value(const_mod(a, b) or 0, width=w)
     raise ValueError(f"Unknown div/mod operator: {op!r}")
 
 

@@ -1046,6 +1046,54 @@ class _GenWideSectionsMixin:
             "",
         ]
 
+        # ── wide_sdivmod: signed / and % (truncating toward zero) ─────────────
+        # Divides the magnitudes with wide_div/wide_mod and negates the result
+        # (the quotient when the signs differ, the remainder when the dividend
+        # is negative). Signed wide / and % used to divide unsigned.
+        L += [
+            "cdef inline void wide_sdivmod(",
+            "    unsigned long long *dv, unsigned long long *dm,",
+            "    unsigned long long *av, unsigned long long *am,",
+            "    unsigned long long *bv, unsigned long long *bm,",
+            "    int n, int dst_width, int is_div) noexcept nogil:",
+            "    cdef unsigned long long Av[MAX_VALUE_WORDS + 2]",
+            "    cdef unsigned long long Bv[MAX_VALUE_WORDS + 2]",
+            "    cdef unsigned long long Zm[MAX_VALUE_WORDS + 2]",
+            "    cdef int i, a_neg, b_neg, eff_n, top",
+            "    eff_n = (dst_width + 63) // 64",
+            "    if eff_n > n:",
+            "        eff_n = n",
+            "    if eff_n > MAX_VALUE_WORDS:",
+            "        for i in range(n):",
+            "            dv[i] = 0",
+            "            dm[i] = _word_mask64(dst_width - i * 64)",
+            "        return",
+            "    top = dst_width - 1",
+            "    a_neg = <int>((av[top >> 6] >> (top & 63)) & 1)",
+            "    b_neg = <int>((bv[top >> 6] >> (top & 63)) & 1)",
+            "    for i in range(eff_n):",
+            "        Av[i] = av[i] & _word_mask64(dst_width - i * 64)",
+            "        Bv[i] = bv[i] & _word_mask64(dst_width - i * 64)",
+            "        Zm[i] = 0",
+            "    if a_neg:",
+            "        wide_neg(Av, Zm, Av, Zm, eff_n, dst_width)",
+            "    if b_neg:",
+            "        wide_neg(Bv, Zm, Bv, Zm, eff_n, dst_width)",
+            "    if is_div:",
+            "        wide_div(dv, dm, Av, am, Bv, bm, eff_n, dst_width)",
+            "    else:",
+            "        wide_mod(dv, dm, Av, am, Bv, bm, eff_n, dst_width)",
+            "    for i in range(eff_n, n):",
+            "        dv[i] = 0",
+            "        dm[i] = 0",
+            "    for i in range(eff_n):",
+            "        if dm[i] != 0:",
+            "            return",
+            "    if (is_div and a_neg != b_neg) or (not is_div and a_neg):",
+            "        wide_neg(dv, dm, dv, dm, eff_n, dst_width)",
+            "",
+        ]
+
         # ── wide_cmp_lt_signed: signed a < b ──────────────────────────────────
         # Sign bit at position src_width-1. Same-sign case reduces to unsigned cmp.
         # Words are masked to src_width before comparing: callers (e.g. a

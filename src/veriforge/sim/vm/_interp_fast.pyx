@@ -667,6 +667,45 @@ cdef void _wide_mod_py(
         dst_m[wi] = 0
 
 
+cdef void _wide_sdivmod_py(
+    unsigned long long *dst_v, unsigned long long *dst_m,
+    unsigned long long *a_v, int a_width, int a_is_wide, long long a_narrow,
+    unsigned long long *b_v, int b_width, int b_is_wide, long long b_narrow,
+    int width, int is_div,
+) noexcept:
+    # Signed `/` and `%` wider than 64 bits (truncating toward zero; the
+    # remainder takes the dividend's sign). OP_SDIV used to divide the empty
+    # narrow fields of wide operands: a SIGFPE, or a wrong value.
+    cdef object a_py, b_py, q_py, result_py
+    cdef int wi
+    if a_is_wide:
+        a_py = <object>0
+        for wi in range(WIDE_WORDS):
+            a_py = a_py | ((<object>a_v[wi]) << (wi * 64))
+    else:
+        a_py = <object>(<unsigned long long>a_narrow)
+    a_py = a_py & (((<object>1) << a_width) - 1)
+    if (a_py >> (a_width - 1)) & 1:
+        a_py = a_py - ((<object>1) << a_width)
+    if b_is_wide:
+        b_py = <object>0
+        for wi in range(WIDE_WORDS):
+            b_py = b_py | ((<object>b_v[wi]) << (wi * 64))
+    else:
+        b_py = <object>(<unsigned long long>b_narrow)
+    b_py = b_py & (((<object>1) << b_width) - 1)
+    if (b_py >> (b_width - 1)) & 1:
+        b_py = b_py - ((<object>1) << b_width)
+    q_py = abs(a_py) // abs(b_py)
+    if (a_py < 0) != (b_py < 0):
+        q_py = -q_py
+    result_py = q_py if is_div else a_py - q_py * b_py
+    result_py = result_py & (((<object>1) << width) - 1)
+    for wi in range(WIDE_WORDS):
+        dst_v[wi] = <unsigned long long>((result_py >> (wi * 64)) & <object>0xFFFFFFFFFFFFFFFF)
+        dst_m[wi] = 0
+
+
 cdef int _wide_signed_cmp_py(
     unsigned long long *a_v, int a_width, int a_is_wide, long long a_narrow,
     unsigned long long *b_v, int b_width, int b_is_wide, long long b_narrow,
@@ -2052,6 +2091,17 @@ cdef int _execute_core(
                 else:
                     wflag[sp] = 0
                 stack[sp].val = 0; stack[sp].mask = wmask; stack[sp].width = w
+            elif a_wide or b_wide or w > 64:
+                with gil:
+                    _wide_sdivmod_py(
+                        &wv[sp * WIDE_WORDS], &wm[sp * WIDE_WORDS],
+                        &wv[sp * WIDE_WORDS], a.width, a_wide, a.val,
+                        &wv[(sp+1) * WIDE_WORDS], b.width, b_wide, b.val,
+                        w, 1 if op == OP_SDIV else 0,
+                    )
+                wflag[sp] = 1 if w > 64 else 0
+                stack[sp].val = <long long>wv[sp * WIDE_WORDS]
+                stack[sp].mask = 0; stack[sp].width = w
             else:
                 # Convert to signed values (2's-complement)
                 new_val = a.val

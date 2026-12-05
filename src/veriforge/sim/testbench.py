@@ -29,6 +29,7 @@ from .elaborate import (
     materialize_process_locals,
     declare_implicit_nets,
     resolve_sv_imports,
+    _resolve_parameterized_widths,
     _resolve_typedef_widths,
 )
 from .ascending import flatten_unpacked_arrays, lower_ascending_ranges, lower_memory_bases, lower_signed_indices
@@ -294,6 +295,8 @@ class Simulator:  # cm:a5c8f4
             resolve_sv_imports(module, design)
             _resolve_typedef_widths(module)
             module = flatten_module(module, design=design)
+        else:
+            _resolve_parameterized_widths(module, only_calls=True)  # (`reg [f(3)-1:0] v` was 1 bit wide)
         _resolve_top_references(module)
         _validate_hierarchical_calls(module)
         self._module = module

@@ -25,7 +25,7 @@ from ..display_format import (
 )
 from .. import readmem
 from ..value import Value, _mask_for_width, _verilog_pow
-from ...semantics import ieee_random
+from ...semantics import const_div, const_mod, ieee_random
 from .opcodes import Op
 
 import random as _random
@@ -438,7 +438,7 @@ class Interpreter:  # cm:e3f1b4
                     continue
                 sa = a.as_signed()
                 sb = b.as_signed()
-                s_append(Value(int(sa / sb), width=a.width))
+                s_append(Value(const_div(sa, sb) or 0, width=a.width))  # (exact; `int(sa / sb)` was a float)
                 continue
 
             if op == Op.SMOD:
@@ -449,7 +449,7 @@ class Interpreter:  # cm:e3f1b4
                     continue
                 sa = a.as_signed()
                 sb = b.as_signed()
-                s_append(Value(sa - sb * int(sa / sb), width=a.width))
+                s_append(Value(const_mod(sa, sb) or 0, width=a.width))
                 continue
 
             if op == Op.POW:

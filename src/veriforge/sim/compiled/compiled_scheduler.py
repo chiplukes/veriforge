@@ -1120,9 +1120,11 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
             # (A `$finish` stops only its own process: the step's other events
             # and the delta loop below still run.)
             events = self._pop_events_at(self._time)
+            self._coro_hold_nba()  # (the step's NBAs after all of its events)
             for event in events:
                 if self._execute_event(event):
                     self._stopped = True
+            self._coro_commit_held_nba()
 
             # The events' drive_signal() calls (e.g. the clock toggle) took
             # this step's pre-edge snapshot; the delta loop below consumes
@@ -1184,9 +1186,11 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
         # (A `$finish` stops only its own process: the step's other events
         # and the delta loop still run, then the simulation stops.)
         events = self._pop_events_at(self._time)
+        self._coro_hold_nba()
         for event in events:
             if self._execute_event(event):
                 self._finish_requested = True
+        self._coro_commit_held_nba()
 
         # Consume the snapshot: clear flag before the delta loop runs
         self._has_drive_snapshot = False

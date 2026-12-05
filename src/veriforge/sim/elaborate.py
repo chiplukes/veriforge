@@ -560,6 +560,9 @@ def flatten_module(top: Module, design: Design | None = None) -> Module:  # cm:9
         _resolve_parameterized_widths(top)
     else:
         top = _resolve_module_hierarchy_indices(top, _build_param_env(top))
+        # (as for an instance: a range calling a function, `reg [f(3)-1:0] v`,
+        # was 1 bit wide in the top module on every engine)
+        _resolve_parameterized_widths(top, only_calls=True)
 
     has_interfaces = bool(getattr(top, "interface_instances", None))
     defparams = _route_defparams(top, top.instances, top.defparams)
@@ -730,7 +733,7 @@ def _try_resolve_range(r: Range, env: dict[str, int | str]) -> Range:
     return r
 
 
-def _resolve_parameterized_widths(sub: Module) -> None:
+def _resolve_parameterized_widths(sub: Module, *, only_calls: bool = False) -> None:
     """Resolve symbolic width/dimension expressions in *sub* to concrete Literals.
 
     After ``_pre_apply_param_overrides`` updates parameter default values,
@@ -738,51 +741,61 @@ def _resolve_parameterized_widths(sub: Module) -> None:
     so they become ``Range(Literal, Literal)``.  This ensures downstream code
     (signal registration, codegen, VCD) never needs to interpret symbolic
     width expressions.
+
+    *only_calls* resolves only ranges that call a function (`reg [f(3)-1:0]
+    v`), which the engines can't evaluate themselves; the top module's other
+    ranges are left to them (this evaluator reads a real parameter as an
+    integer: `W = GAIN * 4` with `GAIN = 1.5`).
     """
     env = _build_param_env(sub)
     if not env:
         return
 
+    def resolve(r: Range, env: dict[str, int | str]) -> Range:
+        if only_calls and not any(isinstance(n, FunctionCall) for n in (*r.msb.walk(), *r.lsb.walk())):
+            return r
+        return _try_resolve_range(r, env)
+
     for port in sub.ports:
         if port.width is not None and not (isinstance(port.width.msb, Literal) and isinstance(port.width.lsb, Literal)):
-            port.width = _try_resolve_range(port.width, env)
+            port.width = resolve(port.width, env)
         if getattr(port, "dimensions", None):
-            port.dimensions = [_try_resolve_range(d, env) for d in port.dimensions]
+            port.dimensions = [resolve(d, env) for d in port.dimensions]
 
     for net in sub.nets:
         if net.width is not None and not (isinstance(net.width.msb, Literal) and isinstance(net.width.lsb, Literal)):
-            net.width = _try_resolve_range(net.width, env)
+            net.width = resolve(net.width, env)
         if net.dimensions:
-            net.dimensions = [_try_resolve_range(d, env) for d in net.dimensions]
+            net.dimensions = [resolve(d, env) for d in net.dimensions]
 
     for var in sub.variables:
         if var.width is not None and not (isinstance(var.width.msb, Literal) and isinstance(var.width.lsb, Literal)):
-            var.width = _try_resolve_range(var.width, env)
+            var.width = resolve(var.width, env)
         if var.dimensions:
-            var.dimensions = [_try_resolve_range(d, env) for d in var.dimensions]
+            var.dimensions = [resolve(d, env) for d in var.dimensions]
 
     for func in getattr(sub, "functions", []):
         if func.return_range is not None and not (
             isinstance(func.return_range.msb, Literal) and isinstance(func.return_range.lsb, Literal)
         ):
-            func.return_range = _try_resolve_range(func.return_range, env)
+            func.return_range = resolve(func.return_range, env)
         for port in func.ports:
             if port.width is not None and not (
                 isinstance(port.width.msb, Literal) and isinstance(port.width.lsb, Literal)
             ):
-                port.width = _try_resolve_range(port.width, env)
+                port.width = resolve(port.width, env)
         for local_var in func.locals:
             if local_var.width is not None and not (
                 isinstance(local_var.width.msb, Literal) and isinstance(local_var.width.lsb, Literal)
             ):
-                local_var.width = _try_resolve_range(local_var.width, env)
+                local_var.width = resolve(local_var.width, env)
 
     for task in getattr(sub, "tasks", []):
         for port in task.ports:
             if port.width is not None and not (
                 isinstance(port.width.msb, Literal) and isinstance(port.width.lsb, Literal)
             ):
-                port.width = _try_resolve_range(port.width, env)
+                port.width = resolve(port.width, env)
 
 
 def _submodule_signal_names(sub: Module) -> set[str]:
@@ -2010,6 +2023,10 @@ def _const_concat_part_width(part: Expression, env: dict[str, int | str]) -> int
         # (A constant function's port or local, `_const_function_widths`.)
         known = env.get(f"$width:{part.name}")
         width = known if isinstance(known, int) else None
+    if width is None and isinstance(part, BitSelect) and isinstance(part.target, Identifier):
+        if env.get(f"$array:{part.target.name}"):
+            known = env.get(f"$width:{part.target.name}")
+            return known if isinstance(known, int) else None
     if width is None and isinstance(part, BitSelect):
         width = 1
     if width is None and isinstance(part, RangeSelect):
@@ -2107,6 +2124,11 @@ def _eval_const_expr(expr: Expression, env: dict[str, int | str]) -> int | str:
         for _ in range(count):
             result = (result << value_width) | (value & mask)
         return result
+    if isinstance(expr, BitSelect) and _const_array_word(expr, env) is not None:
+        key = _const_array_word(expr, env)
+        if key not in env:  # (never written, or out of range: x, which has no integer value)
+            raise ValueError(f"Cannot read {key} as a constant")
+        return env[key]
     if isinstance(expr, BitSelect):
         target_val = _const_string_bits(_eval_const_expr(expr.target, env))
         index_val = _const_position(expr.target, _eval_const_expr(expr.index, env), env)
@@ -2173,7 +2195,9 @@ def _eval_const_expr(expr: Expression, env: dict[str, int | str]) -> int | str:
             local_env.update({f"$width:{name}": w for name, w in widths.items()})
             signed = [p.name for p in func.ports if p.signed] + [v.name for v in func.locals if v.signed]
             local_env.update({f"$signed:{name}": 1 for name in signed + ([func.name] if func.signed else [])})
-            local_env.update({f"$array:{v.name}": 1 for v in func.locals if getattr(v, "dimensions", None)})
+            for v in func.locals:
+                if getattr(v, "dimensions", None):
+                    local_env.update(_const_array_bounds(v, env))
             for port, val in zip(func.ports, arg_vals):
                 w = widths.get(port.name)
                 if isinstance(val, int) and w is not None and not port.signed:
@@ -2207,8 +2231,8 @@ def _const_function_widths(func: FunctionDecl, env: dict[str, int | str]) -> dic
             out[port.name] = w
     for var in func.locals:
         kind = var.kind.value if isinstance(var.kind, VariableKind) else None
-        if not getattr(var, "dimensions", None) and (w := width(var.width, kind)) is not None:
-            out[var.name] = w
+        if len(getattr(var, "dimensions", None) or []) <= 1 and (w := width(var.width, kind)) is not None:
+            out[var.name] = w  # (an array's: its word width)
     if (w := _user_func_return_width(func.name, env)) is not None:
         out[func.name] = w
     return out
@@ -2305,6 +2329,41 @@ def _exec_const_stmt(stmt: object, env: dict[str, int | str], func_name: str) ->
     raise ValueError(f"Cannot evaluate {type(stmt).__name__} in constant function body '{func_name}'")
 
 
+def _const_array_bounds(var: object, env: dict[str, int | str]) -> dict[str, int | str]:
+    """Env entries for a constant function's local array: `$array:` and, for
+    one dimension, its index bounds (`$alo:`/`$ahi:`); each word is stored
+    under ``name[index]`` (`_const_array_word`). (A local array made any
+    write raise, so the function read x; ivtest constfunc15.)"""
+    name = var.name  # type: ignore[attr-defined]
+    out: dict[str, int | str] = {f"$array:{name}": 1}
+    dims = var.dimensions  # type: ignore[attr-defined]
+    if len(dims) == 1:
+        try:
+            a, b = _eval_const_expr(dims[0].msb, env), _eval_const_expr(dims[0].lsb, env)
+        except (ValueError, TypeError):
+            return out
+        if isinstance(a, int) and isinstance(b, int):
+            out[f"$alo:{name}"], out[f"$ahi:{name}"] = min(a, b), max(a, b)
+    return out
+
+
+def _const_array_word(expr: BitSelect, env: dict[str, int | str]) -> str | None:
+    """The env key of the word of a one-dimension local array that *expr*
+    selects, ``""`` for an index out of range or x, None when *expr* isn't a
+    word of such an array."""
+    if not isinstance(expr.target, Identifier) or not env.get(f"$array:{expr.target.name}"):
+        return None
+    name = expr.target.name
+    lo, hi = env.get(f"$alo:{name}"), env.get(f"$ahi:{name}")
+    if not isinstance(lo, int) or not isinstance(hi, int):
+        return None
+    try:
+        index = _eval_const_expr(expr.index, env)
+    except (ValueError, TypeError):
+        return ""
+    return f"{name}[{index}]" if isinstance(index, int) and lo <= index <= hi else ""
+
+
 def _const_position(target: Expression, index: int | str, env: dict[str, int | str]) -> int | str:
     """Where bit *index* of a ranged parameter (`$left:`/`$right:`, recorded
     when it is not ``[w-1:0]``) sits in its value (``parameter [4:1] p``:
@@ -2359,6 +2418,18 @@ def _const_store(lhs: Expression, val: int | str, env: dict[str, int | str], fun
             shift += width  # type: ignore[operator]
         return
     target = getattr(lhs, "target", None)
+    if isinstance(lhs, BitSelect) and isinstance(target, Identifier) and env.get(f"$array:{target.name}"):
+        key = _const_array_word(lhs, env)
+        if key is None or not isinstance(val, int):
+            raise ValueError(f"Cannot write a word of '{target.name}' in constant function '{func_name}'")
+        if key:  # (a write out of range does nothing: IEEE 1364-2005 5.2.1)
+            word = env.get(f"$width:{target.name}")
+            if isinstance(word, int):
+                val &= (1 << word) - 1
+                if env.get(f"$signed:{target.name}") and val >> (word - 1):
+                    val -= 1 << word
+            env[key] = val
+        return
     if not isinstance(target, Identifier) or not isinstance(val, int):
         raise ValueError(f"Cannot assign to {type(lhs).__name__} in constant function '{func_name}'")
     if isinstance(lhs, BitSelect):

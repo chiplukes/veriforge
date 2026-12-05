@@ -172,9 +172,37 @@ class CoroutineMixin:  # cm:f1d5b8
         """Hook called after successful coroutine resume (e.g. VCD wiring). Default no-op."""
 
     def _coro_flush_nba(self) -> None:
-        """Commit pending fallback NBAs before syncing state back to the engine."""
-        if self._ref_executor.nba_queue:
-            self._ref_executor.apply_nba(self._ref_ctx)
+        """Commit pending fallback NBAs before syncing state back to the engine,
+        or, while a time step's events run (`_coro_hold_nba`), hold them for
+        `_coro_commit_held_nba`."""
+        queue = self._ref_executor.nba_queue
+        if not queue:
+            return
+        held = getattr(self, "_coro_held_nba", None)
+        if held is not None:
+            held.extend(queue)
+            queue.clear()
+            return
+        self._ref_executor.apply_nba(self._ref_ctx)
+
+    def _coro_hold_nba(self) -> None:
+        """Hold the NBAs of coroutines resumed from here on until
+        `_coro_commit_held_nba`: the NBA region follows every process the
+        step's events wake (IEEE 1364 5.4). Applied at each coroutine's
+        suspension, `#2 b <= 9;` in one `initial` was seen by another's
+        `#2 $display(b)` on vm and compiled (not on reference or Icarus)."""
+        self._coro_held_nba: list | None = []
+
+    def _coro_commit_held_nba(self) -> None:
+        """Apply the NBAs held since `_coro_hold_nba`, in order, and stop holding."""
+        held = getattr(self, "_coro_held_nba", None)
+        self._coro_held_nba = None
+        if not held:
+            return
+        self._coro_sync_in(None)
+        self._ref_executor.nba_queue.extend(held)
+        self._ref_executor.apply_nba(self._ref_ctx)
+        self._coro_sync_out(None)
 
     def _coro_get_sync_names(self, proc_id: int) -> set[str] | None:
         """Return signal names for targeted sync, or None for full sync. Default: None."""

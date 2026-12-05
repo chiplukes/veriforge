@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import re
 
+from veriforge.semantics import unsized_based_width
+
 # Width mask helper — produces an int with `width` 1-bits.
 _WIDTH_CACHE: dict[int, int] = {}
 
@@ -198,7 +200,8 @@ class Value:  # cm:c8a1e6
             raise ValueError(f"Cannot parse Verilog literal: {text!r}")
 
         width_str, _, base_ch, digits = m.groups()
-        width = int(width_str) if width_str else 32
+        # (an unsized one keeps every digit, as Icarus: `'d17179869184` was cut to 0)
+        width = int(width_str) if width_str else unsized_based_width(base_ch, digits)
         base_ch = base_ch.lower()
 
         if base_ch == "b":

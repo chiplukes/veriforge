@@ -877,3 +877,290 @@ def test_assign_and_force_of_a_select(engine):
         "7 000000000000000002", "8 c1", "9 01111111 1111", "10 00000001 0000", "11 1001", "12 1010",
         "13 000000000000000000", "14 0000",
     ]  # fmt: skip
+
+
+_UNSIZED = """\
+module top;
+  reg [34:0] r;
+  reg [69:0] w;
+  initial begin
+    r = 'd17179869184;                       $display("1 %0d", r);
+    r = 'h7_ffffffff;                        $display("2 %h", r);
+    r = 'o377777777777;                      $display("3 %o", r);
+    r = 'b11111111111111111111111111111111111; $display("4 %b", r);
+    w = 'h3f_0000_0000_0000_0001;            $display("5 %h", w);
+    w = 17179869185;                         $display("6 %0d", w);
+    $display("7 %0d %0d %0d %0d %0d", $bits('h0_00000000), $bits('d17179869184), $bits(17179869184), $bits('d4294967295), $bits('b0));
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_unsized_based_literals_keep_every_digit(engine):
+    # (An unsized based literal was cut to 32 bits on every engine (`'d17179869184` read 0): it keeps
+    # every digit, sized as Icarus sizes it (`semantics.literal_width`); ivtest big_int.)
+    assert _run(_UNSIZED, engine) == [
+        "1 17179869184",
+        "2 7ffffffff",
+        "3 377777777777",
+        "4 11111111111111111111111111111111111",
+        "5 3f0000000000000001",
+        "6 17179869185",
+        "7 36 35 36 32 32",
+    ]
+
+
+_SIGNED_DIV = """\
+module top;
+  reg we;
+  reg [7:0] c;
+  reg [69:0] cw;
+  reg signed [7:0] res;
+  wire signed [7:0] r1 = we ? (-$signed(c)) / 8'sd2 : 8'd1;
+  wire signed [7:0] r2 = (-$signed(c)) / 8'sd2 + 8'd0;
+  wire signed [7:0] r3 = we ? (-$signed(c)) % 8'sd2 : 8'd1;
+  wire signed [7:0] r4 = we ? 8'd1 : (-$signed(c)) / 8'sd2;
+  wire [69:0] r5 = we ? (-$signed(cw)) / 70'sd2 : 70'd1;
+  wire signed [69:0] r6 = we ? (-$signed(cw)) / 70'sd2 : 70'sd1;
+  wire [69:0] r7 = (-$signed(cw)) % 70'sd2 + 70'd0;
+  wire signed [7:0] r8 = $signed((-$signed(c)) / 8'sd2) + 8'sd0;
+  initial begin
+    c = 8'd3; cw = 70'd3; we = 1;
+    res = we ? (-$signed(c)) / 8'sd2 : 8'd1;
+    $display("1 %0d", res);
+    res = 1'b0 ? 8'd1 : (-$signed(c)) / 8'sd2;
+    $display("2 %0d", res);
+    #1 $display("3 %0d %0d %0d %0d", r1, r2, r3, r4);
+    $display("4 %h %h %h %0d", r5, r6, r7, r8);
+    we = 0;
+    #1 $display("5 %0d %0d %0d %0d", r1, r2, r3, r4);
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_signed_divide_takes_an_unsigned_context(engine):
+    # (A signed `/` or `%` stayed signed in an unsigned context (a ternary with an unsigned branch, an
+    # unsigned operand of `+`) on reference and vm: -1, not 126 (ivtest br919). With it, vm-fast's
+    # 70-bit signed division died with SIGFPE and compiled's divided unsigned.)
+    assert _run(_SIGNED_DIV, engine) == [
+        "1 126",
+        "2 126",
+        "3 126 126 1 1",
+        "4 1ffffffffffffffffe 3fffffffffffffffff 000000000000000001 -1",
+        "5 1 126 1 126",
+    ]
+
+
+_WIDE_SDIV = """\
+module top;
+  reg signed [69:0] a, b;
+  reg signed [129:0] c, d;
+  wire signed [69:0] q = a / b, r = a % b;
+  wire signed [129:0] q2 = c / d, r2 = c % d;
+  reg signed [69:0] qa, ra;
+  always @* begin qa = a / b; ra = a % b; end
+  initial begin
+    a = -70'sd100000000000000000007; b = 70'sd3;
+    #1 $display("%0d %0d %0d %0d", q, r, qa, ra);
+    a = 70'sd100000000000000000007; b = -70'sd3;
+    #1 $display("%0d %0d %0d %0d", q, r, qa, ra);
+    a = -70'sd100000000000000000007; b = -70'sd1000000000000000;
+    #1 $display("%0d %0d %0d %0d", q, r, qa, ra);
+    a = -70'sd7; b = 70'sd0;
+    #1 $display("%0d %0d %0d %0d", q, r, qa, ra);
+    a = 70'sbx; b = 70'sd2;
+    #1 $display("%0d %0d %0d %0d", q, r, qa, ra);
+    a = {1'b1, 69'd0}; b = -70'sd1;
+    #1 $display("%0d %0d %0d %0d", q, r, qa, ra);
+    c = -130'sd123456789012345678901234567890123; d = 130'sd987654321987;
+    #1 $display("%0d %0d", q2, r2);
+    c = 130'sd123456789012345678901234567890123; d = -130'sd987654321987;
+    #1 $display("%0d %0d", q2, r2);
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_wide_signed_divide_and_modulus(engine):
+    # (Signed `/` and `%` over 64 bits: reference and vm divided in floating point (low digits lost),
+    # vm-fast read its wide operands' empty narrow fields (SIGFPE), compiled divided unsigned. Truncating
+    # toward zero, the remainder taking the dividend's sign; by zero and x give x.)
+    assert _run(_WIDE_SDIV, engine) == [
+        "-33333333333333333335 -2 -33333333333333333335 -2",
+        "-33333333333333333335 2 -33333333333333333335 2",
+        "100000 -7 100000 -7",
+        "x x x x",
+        "x x x x",
+        "-590295810358705651712 0 -590295810358705651712 0",
+        "-124999998748520313653 -784273701612",
+        "-124999998748520313653 784273701612",
+    ]
+
+
+_CONSTFUNC = """\
+module top;
+  function [7:0] swap(input [7:0] value);
+    reg [3:0] tmp[1:2];
+    begin
+      {tmp[1], tmp[2]} = {value[3:0], value[7:4]};
+      {swap[3:0], swap[7:4]} = {tmp[2], tmp[1]};
+    end
+  endfunction
+  function integer sum_table(input integer n);
+    integer t[0:7];
+    integer i;
+    begin
+      for (i = 0; i < 8; i = i + 1) t[i] = i * i;
+      sum_table = 0;
+      for (i = 0; i < n; i = i + 1) sum_table = sum_table + t[i];
+    end
+  endfunction
+  function [69:0] wide(input integer k);
+    reg [69:0] w[3:0];
+    begin
+      w[0] = 70'h3f_0000_0000_0000_0001; w[3] = {35'h7_ffff_ffff, 35'd5};
+      wide = w[k] ^ w[0];
+    end
+  endfunction
+  function signed [7:0] neg(input integer k);
+    reg signed [3:0] s[0:1];
+    begin s[0] = -4'sd3; s[1] = 4'sd7; neg = s[k]; end
+  endfunction
+  function integer f(input integer n); f = n + 2; endfunction
+  localparam P1 = swap(8'ha5);
+  localparam P2 = sum_table(5);
+  localparam [69:0] P3 = wide(3);
+  localparam signed [7:0] P4 = neg(0);
+  wire [7:0] arr [0:sum_table(3) - 1];
+  reg [f(3)-1:0] v;
+  reg [7:0] m [0:f(1)];
+  initial $display("%h %0d %h %0d %0d %0d %0d", P1, P2, P3, P4, $size(arr), $bits(v), $size(m));
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_constant_function_local_arrays_and_function_ranges(engine):
+    # (A local array in a constant function made it read x (ivtest constfunc15); a declaration range
+    # calling a function (`reg [f(3)-1:0] v`) was 1 bit wide in a module that isn't flattened.)
+    assert _run(_CONSTFUNC, engine) == [
+        "5a 30 00fffffff800000004 -3 5 5 4",
+    ]
+
+
+_CASTS = """\
+module top;
+  byte b; shortint s; int i; reg [69:0] w; real r;
+  reg [3:0] u4 = 4'hf; reg signed [3:0] s4 = -4'sd1; reg [15:0] h = 16'h8f0f;
+  wire [15:0] cw = byte'(s4) + 'd0;
+  wire [69:0] cw2 = longint'(s4) + 'd0;
+  initial begin
+    b = byte'(16'h0f0f);       $display("1 %h", b);
+    s = byte'(4'shf) + 'd0;    $display("2 %h", s);
+    s = byte'(u4) + 'd0;       $display("3 %h", s);
+    w = longint'(s4);          $display("4 %h", w);
+    w = longint'(s4) + 70'd0;  $display("5 %h", w);
+    w = int'(u4) + 70'd0;      $display("6 %h", w);
+    i = shortint'(h);          $display("7 %h", i);
+    r = -15.6; i = int'(r);    $display("8 %0d", i);
+    r = 14.5; b = byte'(r);    $display("9 %0d", b);
+    w = time'(s4) + 70'd0;     $display("10 %h", w);
+    #1 $display("11 %h %h", cw, cw2);
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_integer_type_casts(engine):
+    # (`byte'(e)`, `shortint'(e)`, `int'(e)`, `longint'(e)`, `time'(e)` were dropped, keeping e alone:
+    # `byte'(16'h0f0f)` kept 16 bits, `byte'(4'shf)` wasn't sign-extended (ivtest sv_cast_integer).)
+    assert _run(_CASTS, engine) == [
+        "1 0f",
+        "2 00ff",
+        "3 000f",
+        "4 3fffffffffffffffff",
+        "5 00ffffffffffffffff",
+        "6 00000000000000000f",
+        "7 ffff8f0f",
+        "8 -16",
+        "9 15",
+        "10 00ffffffffffffffff",
+        "11 00ff 00ffffffffffffffff",
+    ]
+
+
+_NB_REAL = """\
+module top;
+  reg out; real rout; reg [69:0] w; reg [7:0] mem [0:3]; real rarr [0:1]; integer d, cnt;
+  event e;
+  initial begin
+    out <= #1 1'b1; out <= #3 1'b0; out <= #5 1'b1;
+    rout <= #1 1.0; rout <= #3 3.0; rout <= #5 5.0;
+    w <= #1 70'h1; w <= #3 {1'b1, 69'h2}; w <= #5 70'h3;
+    mem[1] <= #1 8'd1; mem[1] <= #3 8'd3; mem[2] <= #2 8'd22; mem[1] <= #5 8'd5;
+    rarr[1] <= #1 1.5; rarr[1] <= #3 3.5;
+    #2 $display("2 %b %0.1f %h %0d %0d %0.1f", out, rout, w, mem[1], mem[2], rarr[1]);
+    #2 $display("4 %b %0.1f %h %0d %0d %0.1f", out, rout, w, mem[1], mem[2], rarr[1]);
+    #2 $display("6 %b %0.1f %h %0d %0d %0.1f", out, rout, w, mem[1], mem[2], rarr[1]);
+    d = 2; rarr[0] <= #(d) 7.5;
+    #1 $display("7 %0.1f", rarr[0]);
+    #2 $display("9 %0.1f", rarr[0]);
+    rarr[0] <= repeat (cnt) @(e) 2.5;
+    #1 $display("10 %0.1f", rarr[0]);
+    rarr[0] <= @(e) 6.5;
+    #1 $display("11 %0.1f", rarr[0]);
+    -> e;
+    #1 $display("12 %0.1f", rarr[0]);
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_delayed_nonblocking_assignments_to_reals(engine):
+    # (`r <= #d v;` of a real waited out the delay like a blocking assignment (ivtest nb_delay), a real
+    # array word took integer bits, and an x `repeat` count never assigned (real_array_nb).)
+    assert _run(_NB_REAL, engine) == [
+        "2 1 1.0 000000000000000001 1 x 1.5",
+        "4 0 3.0 200000000000000002 3 22 3.5",
+        "6 1 5.0 000000000000000003 5 22 3.5",
+        "7 0.0",
+        "9 7.5",
+        "10 2.5",
+        "11 2.5",
+        "12 6.5",
+    ]
+
+
+_NBA_ORDER = """\
+module top;
+  reg [7:0] b = 0, c = 0;
+  reg [69:0] w = 0;
+  reg [7:0] mem [0:3];
+  initial begin mem[1] = 0; #2 b <= 8'd9; w <= {1'b1, 69'h5}; end
+  initial begin #2 $display("A %0d %0d %h %0d", b, c, w, mem[1]); end
+  initial begin #1; #1 $display("B %0d %0d %h %0d", b, c, w, mem[1]); end
+  initial begin c <= #2 8'd5; mem[1] <= #2 8'd7; end
+  initial begin #1; #1 $display("C %0d %0d %h %0d", b, c, w, mem[1]); end
+  initial begin #3 $display("D %0d %0d %h %0d", b, c, w, mem[1]); end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_delayed_nba_lands_after_the_steps_other_processes(engine):
+    # (vm, vm-fast and compiled applied an `initial` block's NBA as soon as it
+    # suspended, so another block waking in the same step (`#2 $display(b)`
+    # beside `#2 b <= 9;`) saw the new value; the NBA region follows every
+    # process the step's events wake, as on reference and Icarus.)
+    assert _run(_NBA_ORDER, engine) == [
+        "A 0 0 000000000000000000 0",
+        "B 0 0 000000000000000000 0",
+        "C 0 0 000000000000000000 0",
+        "D 9 5 200000000000000005 7",
+    ]

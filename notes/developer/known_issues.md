@@ -332,17 +332,22 @@ found these; each needs its own fix:
     of a constant select works since 2026-11-29 (`lower_procedural_assign`);
     a select with a variable index, and one of an undriven net, still run
     once;
-  - a delayed nonblocking assignment to an array word or a real
-    (array_lval_select6, real_array_nb, nb_delay);
   - `$fscanf`/`$sscanf` `%u`/`%z` (fscanf_u, fscanf_z, sscanf_u, sscanf_z,
     pr2824189); `$value$plusargs` (cmdline_parm1, pr2202706, pr2202706b);
-  - keyword casts `byte'(e)`, `shortint'(e)`, `int'(e)` of a real
-    (sv_cast_integer), size_cast5, cast_int;
-  - a local array in a constant function (constfunc15);
-  - a ternary whose other branch is unsigned keeps a signed `/` signed
-    (br919);
-  - an unsized `'d` literal over 32 bits is cut to 32 (big_int);
-  - specparams, timescales (specparam1/2, sv_timeunit_prec1/2, timescale1);
+  - the constant evaluator holds plain integers: no x (constfunc15's
+    out-of-range array word reads `x`, so the whole constant does) and no
+    width or signedness context (size_cast5: `4'(v) + 'd0` of a signed `v`
+    inside a constant function);
+  - a real converted to a vector is 0 for an infinity or NaN; Icarus gives
+    x (cast_int);
+  - fixed 2026-12-03: an unsized based literal over 32 bits (big_int),
+    signed `/`/`%` in an unsigned context and over 64 bits (br919), local
+    arrays in a constant function (constfunc15's first case), keyword casts
+    (sv_cast_integer), delayed nonblocking assignments to reals and real
+    array words (nb_delay; real_array_nb and array_lval_select6 still fail
+    on their fractional delays, below);
+  - specparams, timescales and fractional delays (specparam1/2,
+    sv_timeunit_prec1/2, timescale1, real_array_nb, array_lval_select6);
   - not yet looked at: always3.1.6C, br_gh*, pr17xx-pr35xx and the rest of
     the list (rerun `--corpus=ivtest` and filter the baseline's `gold`).
 

@@ -4538,11 +4538,20 @@ class _WideEmitterMixin:
                 # that are simply never read, no separate narrowing step
                 # needed here.
                 prim_width = op_width if op in ("/", "%") else min(bitwise_op_width, dst_width)
-                lines.append(
-                    f"{pad}{prim}(_sc{slot}_v, _sc{slot}_m,"
-                    f" _sc{lslot}_v, _sc{lslot}_m,"
-                    f" _sc{rslot}_v, _sc{rslot}_m, {n_words}, {prim_width})"
-                )
+                if op in ("/", "%") and combined_override:
+                    # (signed: the operands were sign-extended to prim_width;
+                    # wide_div/wide_mod alone divided them unsigned)
+                    lines.append(
+                        f"{pad}wide_sdivmod(_sc{slot}_v, _sc{slot}_m,"
+                        f" _sc{lslot}_v, _sc{lslot}_m,"
+                        f" _sc{rslot}_v, _sc{rslot}_m, {n_words}, {prim_width}, {int(op == '/')})"
+                    )
+                else:
+                    lines.append(
+                        f"{pad}{prim}(_sc{slot}_v, _sc{slot}_m,"
+                        f" _sc{lslot}_v, _sc{lslot}_m,"
+                        f" _sc{rslot}_v, _sc{rslot}_m, {n_words}, {prim_width})"
+                    )
                 if op in ("~^", "^~"):
                     # XNOR = inverted XOR on the known bits (the table maps
                     # both to wide_xor; the inversion used to be missing, so

@@ -1146,6 +1146,17 @@ def lower_width_casts(module: Module) -> Module:
             if not isinstance(expr, WidthCast):
                 return None
             n = const_int(expr.width, env)
+            atom = expr.width.name if isinstance(expr.width, Identifier) else ""
+            if n is None and atom in {**INTEGER_ATOM_WIDTHS, "time": 64} and f"$bits:{atom}" not in type_bits:
+                # `byte'(e)`, `int'(e)`, ...: e at the type's width, then of
+                # its signedness (all signed but `time`). The cast was
+                # dropped: `byte'(16'h0f0f)` kept 16 bits and `byte'(4'shf)`
+                # wasn't sign-extended (ivtest sv_cast_integer).
+                n = {**INTEGER_ATOM_WIDTHS, "time": 64}[atom]
+                name = f"__vf_cast_{n}_{'u' if atom == 'time' else 's'}"
+                if name not in made:
+                    made[name] = _cast_function(name, n, atom != "time")
+                return FunctionCall(name=name, arguments=[expr.operand], loc=expr.loc)
             if n is None and isinstance(expr.width, Identifier):
                 # A type name (`t'(e)`): its width, or e alone (as before
                 # `size'(e)` was a cast) when it has none.
@@ -1777,7 +1788,15 @@ def lower_intra_assignment_timing(module: Module) -> Module:  # noqa: PLR0915
         return max(1, expr_width(lhs, width_of, env))
 
     def is_real(lhs: Expression) -> bool:
-        return isinstance(lhs, Identifier) and kinds.get(lhs.name) in reals
+        """A real variable, or a word of a real array (`rarr[1]`: its value
+        was held as integer bits; ivtest real_array_nb)."""
+        base, depth = lhs, 0
+        while isinstance(base, BitSelect):
+            base, depth = base.target, depth + 1
+        if not isinstance(base, Identifier) or kinds.get(base.name) not in reals:
+            return False
+        d = decls.get(base.name)
+        return depth == (d[1] if d is not None else 0)
 
     def lit(value: int) -> Literal:
         return Literal(value, width=32, signed=True)  # (`-3 > 0` must compare signed)
@@ -1798,8 +1817,11 @@ def lower_intra_assignment_timing(module: Module) -> Module:  # noqa: PLR0915
         )
         return Identifier(name)
 
-    def positive(count: Expression) -> Expression:  # (`repeat (-3) @(...)`: assigns at once)
-        return TernaryOp(BinaryOp(">", count, lit(0)), copy.deepcopy(count), lit(0))
+    def positive(count: Expression) -> Expression:
+        # (`repeat (-3) @(...)`, or an x count, assigns at once; an x count
+        # made the condition x: ivtest real_array_nb)
+        more = BinaryOp("===", BinaryOp(">", count, lit(0)), Literal(1, width=1))
+        return TernaryOp(more, copy.deepcopy(count), lit(0))
 
     counter = [sum(1 for v in module.variables if v.name.startswith("__vf_intra") and v.name.endswith("_wr"))]
     new_blocks: list[InitialBlock] = []
@@ -1813,7 +1835,7 @@ def lower_intra_assignment_timing(module: Module) -> Module:  # noqa: PLR0915
         width, real = lhs_width(stmt.lhs), is_real(stmt.lhs)
         event = intra.body if isinstance(intra, RepeatLoop) else intra
         events = event.events if isinstance(event, EventControl) else []
-        if isinstance(stmt, BlockingAssign) or real:
+        if isinstance(stmt, BlockingAssign):
             tmp = declare(f"__vf_intra{k}", width, real=real)
             hold = BlockingAssign(copy.deepcopy(tmp), stmt.rhs, loc=stmt.loc)
             cls = BlockingAssign if isinstance(stmt, BlockingAssign) else NonblockingAssign
@@ -1829,7 +1851,9 @@ def lower_intra_assignment_timing(module: Module) -> Module:  # noqa: PLR0915
         n = _INTRA_FIFO_DEPTH
         wr = declare(f"__vf_intra{k}_wr", 32, init=True)
         rd = declare(f"__vf_intra{k}_rd", 32, init=True)
-        val = declare(f"__vf_intra{k}_val", width, depth=n)
+        # (A real target's values are reals: `rout <= #1 1.0;` used to wait
+        # out the delay as a blocking `#1 rout <= tmp`; ivtest nb_delay.)
+        val = declare(f"__vf_intra{k}_val", width, real=real, depth=n)
 
         def slot(ptr: Identifier) -> Expression:
             return BinaryOp("%", copy.deepcopy(ptr), lit(n))

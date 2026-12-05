@@ -428,6 +428,40 @@ _LEFT_WIDTH_BINARY = frozenset({"<<", ">>", "<<<", ">>>"})
 
 
 # cm:e7ddf7
+# cm:b7e41d
+def unsized_based_width(base: str, digits: str) -> int:
+    """Width of an unsized based literal (``'h1_00000000``, ``'d17179869184``)
+    with digits *digits*, as Icarus sizes it: every digit's bits for
+    ``'b``/``'o``/``'h`` (``'h0_00000000`` is 36 bits), the value's bit length
+    for ``'d``, never under 32. A fixed 32 cut the value (``'d17179869184``
+    was 0)."""
+    digits = digits.replace("_", "").strip()
+    per_digit = {"b": 1, "o": 3, "h": 4}.get(base.lower())
+    if per_digit is not None:
+        return max(32, len(digits) * per_digit)
+    return max(32, int(digits).bit_length()) if digits.isdigit() else 32
+
+
+def literal_width(lit: Literal) -> int:
+    """Self-determined width of *lit* (IEEE 1364-2005 3.5.1, sized as Icarus
+    sizes an unsized literal). An unsized, unbased decimal is signed and gets
+    a sign-guard bit (``4294967295`` is 33 bits, so it doesn't read as -1);
+    an unsized based literal keeps every digit (`unsized_based_width`)."""
+    if lit.width is not None:
+        return lit.width
+    if lit.base is None or lit.base.lower() not in "bodh":
+        if lit.signed and isinstance(lit.value, int) and not isinstance(lit.value, bool):
+            n = lit.value
+            return max(32, (n if n >= 0 else -n - 1).bit_length() + 1) if n else 32
+        return 32
+    text = lit.original_text or ""
+    quote = text.find("'")
+    if quote < 0:
+        return max(32, lit.value.bit_length()) if isinstance(lit.value, int) else 32
+    rest = text[quote + 1 :].lstrip("sS")
+    return unsized_based_width(lit.base, rest[1:])
+
+
 def expr_width(
     expr: Expression,
     width_of: Callable[[str], int],
@@ -449,11 +483,7 @@ def expr_width(
         return expr_width(operand, width_of, env, function_width_of=function_width_of)
 
     if isinstance(expr, Literal):
-        if expr.width is None and expr.signed and isinstance(expr.value, int) and expr.value > 0:
-            # An unsized decimal >= 2**31 needs a sign-guard bit (see
-            # sim/value.py:signed_literal_width).
-            return max(32, int(expr.value).bit_length() + 1)
-        return expr.width if expr.width is not None else 32
+        return literal_width(expr)
     if isinstance(expr, StringLiteral):
         return 8 * len(expr.value)
     if isinstance(expr, Identifier):

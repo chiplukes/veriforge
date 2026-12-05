@@ -947,9 +947,11 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
             # step's other events, delta cycles and NBAs still run, and the
             # loop then stops -- see `_finish_requested`.)
             stopped = False
+            self._coro_hold_nba()
             for event in events:
                 if self._execute_event(event):
                     self._finish_requested = True
+            self._coro_commit_held_nba()
 
             # Signals changed by events (interpreter.dirty tracks actual changes)
             changed = set(self.interpreter.dirty)
@@ -1065,9 +1067,11 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
 
         # Execute events (see `_run_event_loop`: a `$finish` completes the step).
         stopped = False
+        self._coro_hold_nba()
         for event in events:
             if self._execute_event(event):
                 self._finish_requested = True
+        self._coro_commit_held_nba()
 
         # Signals changed by events
         changed = set(self.interpreter.dirty)

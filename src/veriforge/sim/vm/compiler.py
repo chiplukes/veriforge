@@ -56,7 +56,7 @@ from veriforge.model.statements import (
 )
 
 from ...semantics import const_int as _const_int
-from ...semantics import INTEGER_SYSTEM_FUNCTIONS, has_impure_call, signed_memory_names
+from ...semantics import INTEGER_SYSTEM_FUNCTIONS, has_impure_call, literal_width, signed_memory_names
 from ..evaluator import evaluate_constant
 from ..event_queue import add_edge
 from ..file_io import FILE_FUNCTIONS as _FILE_FUNCTIONS
@@ -1391,7 +1391,12 @@ class Compiler:  # cm:8c1e4a
             # Detect signed comparison: both operands must be signed
             if expr.op in _SIGNED_CMP_MAP and self._expr_signed(expr.left) and self._expr_signed(expr.right):
                 program.append(instr(_SIGNED_CMP_MAP[expr.op]))
-            elif expr.op in _SIGNED_DIVMOD_MAP and self._expr_signed(expr.left) and self._expr_signed(expr.right):
+            elif expr.op in _SIGNED_DIVMOD_MAP and (
+                signed_override
+                if signed_override is not None
+                else self._expr_signed(expr.left) and self._expr_signed(expr.right)
+            ):
+                # (an unsigned context makes it unsigned; see sim/evaluator.py)
                 program.append(instr(_SIGNED_DIVMOD_MAP[expr.op]))
             # Signed power: IEEE 1364-2005 §5.5.1 ("if all operands are
             # signed, the result will be signed") plus Table 5-6's
@@ -1938,7 +1943,7 @@ class Compiler:  # cm:8c1e4a
 
     def _compile_literal(self, lit: Literal) -> Value:
         """Convert a model Literal to a Value for the constant pool."""
-        width = lit.width or 32
+        width = literal_width(lit)
 
         # If original_text is available, it preserves per-bit x/z info
         # (e.g. 4'b1xxx → val=8, mask=7).  Check it first.
@@ -2738,12 +2743,9 @@ class Compiler:  # cm:8c1e4a
             return self.sig_width[sid]
 
         if etype is Literal:
-            if expr.width is None and expr.signed and isinstance(expr.value, int):
-                # An unsized decimal >= 2**31 needs a sign-guard bit (see
-                # `signed_literal_width`); as 32 bits, `4294967295` read as
-                # -1 and sign-extended into a wide signed target.
-                return signed_literal_width(int(expr.value))
-            return expr.width or 32
+            # (an unsized decimal >= 2**31 has a sign-guard bit; an unsized based
+            # literal keeps every digit: `literal_width`)
+            return literal_width(expr)
 
         if etype is BitSelect:
             if type(expr.target) is Identifier and self._is_memory(self._resolve_id_name(expr.target)):
