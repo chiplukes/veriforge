@@ -992,6 +992,8 @@ def _extract_task_enable(
             if child.data in ("hierarchical_task_identifier", "hierarchical_identifier"):
                 ident = callbacks.build_hierarchical_identifier(child, source_file)
                 task_name = ident.full_name
+            elif child.data == "scoped_task_identifier":  # (`pk::t(x);`: resolved by resolve_sv_imports)
+                task_name = "::".join(str(t) for t in child.children if isinstance(t, Token))
             elif child.data == "expression":
                 arguments.append(callbacks.build_expression(child, source_file))
         elif isinstance(child, Token) and "IDENTIFIER" in str(child.type):

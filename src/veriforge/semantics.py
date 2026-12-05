@@ -48,7 +48,7 @@ from .model.expressions import (
 )
 from .model.nets import Net
 from .model.parameters import Parameter
-from .model.variables import Variable, VariableKind
+from .model.variables import INTEGER_ATOM_WIDTHS, Variable, VariableKind
 
 __all__ = [
     "const_int",
@@ -553,6 +553,19 @@ def expr_width(
 # ── Signedness (IEEE 1364-2005 §5.5) ────────────────────────────────────────
 
 
+def typedef_signed(td: object) -> bool | None:
+    """The signedness of a type-alias typedef (``typedef logic signed [3:0]
+    t;``, ``typedef int t;``), None for an enum, struct or union or one with
+    no base type text."""
+    type_ref = getattr(td, "type_ref", None)
+    if not type_ref or any(getattr(td, k, None) is not None for k in ("enum_type", "struct_type", "union_type")):
+        return None
+    words = type_ref.replace("[", " [").split()
+    if "unsigned" in words:
+        return False
+    return "signed" in words or words[0] in INTEGER_ATOM_WIDTHS
+
+
 def expr_signed(
     expr: Expression,
     signed_of: Callable[[str], bool],
@@ -615,6 +628,15 @@ def expr_signed(
             return name == "$signed" or name in INTEGER_SYSTEM_FUNCTIONS
         return function_signed(expr.name) if function_signed is not None else False
     if isinstance(expr, WidthCast):
+        # A type's cast has the type's signedness (`byte'(e)` is signed,
+        # `time'(e)` not; a typedef's via `signed_of("$type_signed:t")` /
+        # `"$type_unsigned:t"`); a size cast, its operand's.
+        width = expr.width
+        if isinstance(width, Identifier) and not width.hierarchy:
+            if width.name in INTEGER_ATOM_WIDTHS or signed_of(f"$type_signed:{width.name}"):
+                return True
+            if width.name == "time" or signed_of(f"$type_unsigned:{width.name}"):
+                return False
         return expr_signed(expr.operand, signed_of, function_signed, signed_memories)
     return False
 

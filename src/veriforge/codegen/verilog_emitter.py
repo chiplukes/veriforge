@@ -59,7 +59,7 @@ from ..model.instances import WILDCARD_PORT, DefParam, Instance, ParameterBindin
 from ..model.specify import SpecifyBlock
 from ..model.sv_types import EnumType, StructType, TypedefDecl, UnionType
 from ..model.interface import Interface, Modport
-from ..model.package import ImportDecl, Package
+from ..model.package import UNIT_PACKAGE, ImportDecl, Package
 from ..model.nets import Net
 from ..model.parameters import Parameter
 from ..model.ports import Port, PortDirection
@@ -595,7 +595,10 @@ def _emit_modport(mp: Modport, indent: str) -> str:
 
 
 def emit_package(pkg: Package, *, indent: str = "    ") -> str:
-    """Emit a Package as Verilog source text."""
+    """Emit a Package as Verilog source text (the compilation-unit
+    `UNIT_PACKAGE`: its items alone, at the top level)."""
+    unit = pkg.name == UNIT_PACKAGE
+    item_indent = "" if unit else indent
     lines: list[str] = []
     lines.append(f"package {pkg.name};")
 
@@ -606,19 +609,21 @@ def emit_package(pkg: Package, *, indent: str = "    ") -> str:
     # localparams, typedefs, functions, tasks.
     items: list[tuple[int, int, list[str]]] = []
     for imp in pkg.imports:
-        items.append((_source_line(imp), len(items), [_emit_import(imp, indent)]))
+        items.append((_source_line(imp), len(items), [_emit_import(imp, item_indent)]))
     for prm in (*(q for q in pkg.parameters if not q.is_local), *(q for q in pkg.parameters if q.is_local)):
-        text = _emit_localparam(prm, indent) if prm.is_local else _emit_parameter_body(prm, indent)
+        text = _emit_localparam(prm, item_indent) if prm.is_local else _emit_parameter_body(prm, item_indent)
         items.append((_source_line(prm), len(items), [text]))
     for td in pkg.typedefs:
-        items.append((_source_line(td), len(items), [_emit_typedef(td, indent)]))
+        items.append((_source_line(td), len(items), [_emit_typedef(td, item_indent)]))
     for fn in pkg.functions:
-        items.append((_source_line(fn), len(items), ["", _emit_function_decl(fn, indent, indent)]))
+        items.append((_source_line(fn), len(items), ["", _emit_function_decl(fn, indent, item_indent)]))
     for tk in pkg.tasks:
-        items.append((_source_line(tk), len(items), ["", _emit_task_decl(tk, indent, indent)]))
+        items.append((_source_line(tk), len(items), ["", _emit_task_decl(tk, indent, item_indent)]))
     if all(line for line, _, _ in items):
         items.sort()
     body = [text for _, _, texts in items for text in texts]
+    if unit:
+        return "\n".join(body).strip("\n")
 
     if body:
         lines.append("")

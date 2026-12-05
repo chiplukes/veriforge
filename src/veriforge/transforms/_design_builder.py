@@ -273,6 +273,9 @@ def _build_design(
             interfaces.append(_build_interface(node, source_file, callbacks))
         elif node.data == "package_declaration":
             packages.append(_build_package(node, source_file, callbacks))
+    unit = _build_unit_package(tree, source_file, callbacks)
+    if unit is not None:
+        packages.insert(0, unit)
 
     source_files = [source_file] if source_file else []
     return Design(
@@ -282,6 +285,35 @@ def _build_design(
         packages=packages,
         loc=_loc_from_tree(tree, source_file),
     )
+
+
+def _build_unit_package(tree: Tree, source_file: str | None, callbacks: _DesignBuilderCallbacks) -> Package | None:
+    """The compilation-unit declarations (outside every module, package and
+    interface) as the implicit `UNIT_PACKAGE`, None when there are none."""
+    from veriforge.model.package import UNIT_PACKAGE  # noqa: PLC0415
+
+    ctx = _PackageContext()
+    found = False
+    for node in tree.iter_subtrees_topdown():
+        if node.data != "description":
+            continue
+        for child in node.children:
+            if isinstance(child, Tree) and child.data == "package_item":
+                _extract_package_item(child, source_file, ctx, callbacks)
+                found = True
+    if not found:
+        return None
+    pkg = Package(
+        name=UNIT_PACKAGE,
+        parameters=ctx.parameters,
+        typedefs=ctx.typedefs,
+        functions=ctx.functions,
+        tasks=ctx.tasks,
+        imports=ctx.imports,
+        loc=_loc_from_tree(tree, source_file),
+    )
+    _attach_package_children(pkg, ctx)
+    return pkg
 
 
 def _iter_design_declarations(tree: Tree) -> Iterable[Tree]:

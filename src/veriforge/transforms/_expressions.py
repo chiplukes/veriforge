@@ -701,6 +701,8 @@ def _build_const_function_call(
                 args.append(_build_const_expr_inner(child, source_file, callbacks))
             elif child.data in ("hierarchical_identifier", "hierarchical_function_identifier"):
                 name = _build_hierarchical_identifier(child, source_file).full_name
+            elif child.data == "scoped_function_identifier":  # (`pk::f(x)`: resolved by resolve_sv_imports)
+                name = "::".join(str(t) for t in child.children if isinstance(t, Token))
     loc = _loc_from_tree(tree, source_file)
     return FunctionCall(name=name, arguments=args, loc=loc)
 
@@ -765,10 +767,14 @@ def _build_constant_width_cast(
     width: Expression | None = None
     operand: Expression | None = None
     for child in tree.children:
-        if isinstance(child, Token) and child.type == "IDENTIFIER" and width is None:
+        if isinstance(child, Token) and child.type == "IDENTIFIER":
             # (`size'(e)` with a parameter or type name for the size: the cast
-            # was dropped, keeping only e; ivtest size_cast3)
-            width = Identifier(str(child))
+            # was dropped, keeping only e; ivtest size_cast3. `pk::t'(e)`: a
+            # package's type, resolved by resolve_sv_imports.)
+            if width is None:
+                width = Identifier(str(child))
+            elif isinstance(width, Identifier) and not width.hierarchy:
+                width = Identifier(str(child), hierarchy=[width.name], package_scoped=True)
         if not isinstance(child, Tree):
             continue
         if child.data == "unsigned_number" and width is None:
@@ -906,10 +912,14 @@ def _build_width_cast(
     width: Expression | None = None
     operand: Expression | None = None
     for child in tree.children:
-        if isinstance(child, Token) and child.type == "IDENTIFIER" and width is None:
+        if isinstance(child, Token) and child.type == "IDENTIFIER":
             # (`size'(e)` with a parameter or type name for the size: the cast
-            # was dropped, keeping only e; ivtest size_cast3)
-            width = Identifier(str(child))
+            # was dropped, keeping only e; ivtest size_cast3. `pk::t'(e)`: a
+            # package's type, resolved by resolve_sv_imports.)
+            if width is None:
+                width = Identifier(str(child))
+            elif isinstance(width, Identifier) and not width.hierarchy:
+                width = Identifier(str(child), hierarchy=[width.name], package_scoped=True)
         if not isinstance(child, Tree):
             continue
         if child.data == "unsigned_number" and width is None:
@@ -1485,6 +1495,8 @@ def _build_function_call(tree: Tree, source_file: str | None, callbacks: _Expres
         elif isinstance(child, Tree):
             if child.data in ("hierarchical_identifier", "hierarchical_function_identifier"):
                 name = _build_hierarchical_identifier(child, source_file).full_name
+            elif child.data == "scoped_function_identifier":  # (`pk::f(x)`: resolved by resolve_sv_imports)
+                name = "::".join(str(t) for t in child.children if isinstance(t, Token))
             elif child.data == "expression":
                 args.append(callbacks.build_expr_inner(child, source_file))
             elif child.data in ("list_of_arguments",):

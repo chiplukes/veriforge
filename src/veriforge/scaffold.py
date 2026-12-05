@@ -80,7 +80,7 @@ def export_dsl_project(  # cm:6e4b9a
 
     # Packages first (dependencies)
     for pkg in design.packages:
-        out = output_dir / f"pkg_{pkg.name}.py"
+        out = output_dir / f"pkg_{pkg.name.lstrip('$')}.py"  # (`$unit`: pkg_unit.py)
         out.write_text(package_to_dsl(pkg, module_var=module_var), encoding="utf-8")
         written.append(out)
 

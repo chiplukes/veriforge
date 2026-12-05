@@ -58,6 +58,13 @@ class ImportDecl(VerilogNode):
         return d
 
 
+# The implicit package holding declarations outside every module, package
+# and interface (IEEE 1800 3.12.1, the compilation-unit scope): every module
+# imports it (`resolve_sv_imports`); the emitter writes its items at the top
+# level.
+UNIT_PACKAGE = "$unit"
+
+
 class Package(VerilogNode):
     """A SystemVerilog package declaration.
 

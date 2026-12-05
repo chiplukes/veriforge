@@ -16,7 +16,7 @@ from .ports import Port, PortDirection
 from .specify import SpecifyBlock
 from .sv_types import TypedefDecl
 from .interface import Interface
-from .package import ImportDecl, Package
+from .package import UNIT_PACKAGE, ImportDecl, Package
 from .variables import Variable
 
 
@@ -258,6 +258,11 @@ class Design(VerilogNode):  # cm:5c8e7a
             if p.name not in existing_pkgs:
                 self.packages.append(p)
                 existing_pkgs.add(p.name)
+            elif p.name == UNIT_PACKAGE:
+                # (each file's compilation-unit declarations: one scope)
+                unit = next(q for q in self.packages if q.name == UNIT_PACKAGE)
+                for field in ("parameters", "typedefs", "functions", "tasks", "imports"):
+                    getattr(unit, field).extend(getattr(p, field))
 
         existing_files = set(self.source_files)
         for f in other.source_files:

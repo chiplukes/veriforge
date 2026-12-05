@@ -41,7 +41,7 @@ from __future__ import annotations
 
 import pytest
 
-from veriforge.codegen.verilog_emitter import emit_module
+from veriforge.codegen.verilog_emitter import emit_design, emit_module
 from veriforge.model import EmptyArgument
 from veriforge.model.statements import SystemTaskCall
 from veriforge.reduce import parse_text
@@ -1164,3 +1164,69 @@ def test_delayed_nba_lands_after_the_steps_other_processes(engine):
         "C 0 0 000000000000000000 0",
         "D 9 5 200000000000000005 7",
     ]
+
+
+_PKG_CALLS = """\
+parameter int UNIT_W = 3;
+typedef logic [UNIT_W-1:0] unit_t;
+function automatic int unit_sq(input int x); return x * x; endfunction
+package pk;
+  parameter int W = 70;
+  typedef logic [W-1:0] wide_t;
+  typedef logic signed [3:0] nib_t;
+  function automatic int add1(input int x); return x + 1; endfunction
+  function automatic wide_t flip(input wide_t x); return ~x + add1(0); endfunction
+endpackage
+module child(input logic [7:0] i, output logic [7:0] o);
+  assign o = pk::add1(i) + unit_sq(2);
+endmodule
+module top;
+  localparam int P = pk::add1(41);
+  logic [7:0] i = 8'd10, o;
+  logic [69:0] w = 70'h1;
+  unit_t u = '1;
+  child c(.i(i), .o(o));
+  initial begin
+    #1;
+    $display("%0d %0d %0d %0d", P, o, unit_sq(UNIT_W), $bits(u));
+    $display("%h", pk::flip(w));
+    $display("%0d %0d", pk::nib_t'(4'hc), pk::nib_t'(4'h3));
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_package_qualified_calls_casts_and_unit_scope(engine):
+    # (`pk::f(x)`, `pk::t'(e)` and declarations outside every module did not
+    # parse. A qualified call copies the package function in, with the
+    # package parameters, types and functions it uses; a cast to a signed
+    # typedef is signed; the compilation-unit scope is the implicit `$unit`
+    # package every module imports, written back at the top level.)
+    expected = [
+        "42 15 9 3",
+        "3fffffffffffffffff",
+        "-4 3",
+    ]
+    assert _run(_PKG_CALLS, engine) == expected
+    assert _run(emit_design(parse_text(_PKG_CALLS)), engine) == expected
+
+
+_PKG_TASK = """\
+package pk;
+  parameter int W = 70;
+  function automatic int add1(input int x); return x + 1; endfunction
+  task automatic show(input logic [W-1:0] x, output int n); $display("show %h", x); n = add1(W); endtask
+endpackage
+module top;
+  int n;
+  initial begin pk::show({1'b1, 69'hab}, n); $display("%0d", n); end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_package_qualified_task_call(engine):
+    # (`pk::t(x);` -- IEEE 1800 13.4's ps_or_hierarchical_tf_identifier; Icarus
+    # rejects it, so this one is checked by hand.)
+    assert _run(_PKG_TASK, engine) == ["show 2000000000000000ab", "71"]

@@ -37,7 +37,7 @@ from veriforge.model.functions import FunctionDecl, TaskDecl
 from veriforge.model.base import VerilogNode
 from veriforge.model.statements import ParBlock, SeqBlock, SystemTaskCall
 from veriforge.model.variables import Variable
-from veriforge.semantics import expr_signed, signed_memory_names
+from veriforge.semantics import expr_signed, signed_memory_names, typedef_signed
 
 from .sv_functions import iter_nodes
 
@@ -335,6 +335,11 @@ def _signed_names(scope: Module | FunctionDecl | TaskDecl) -> set[str]:
         # `int unsigned` not).
         if getattr(decl, "signed", False):
             names.add(decl.name)
+    for td in getattr(scope, "typedefs", None) or ():
+        # (a cast to the type takes its signedness: `semantics.expr_signed`)
+        signed = typedef_signed(td)
+        if signed is not None:
+            names.add(f"$type_{'signed' if signed else 'unsigned'}:{td.name}")
     return names
 
 

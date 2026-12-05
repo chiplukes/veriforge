@@ -58,6 +58,7 @@ description: module_declaration
      | config_declaration
      | interface_declaration
      | package_declaration
+     | package_item  // (compilation-unit scope: `function f ...` outside a module; did not parse)
 // BNF:module_declaration ::=
 //     { attribute_instance } module_keyword module_identifier [ module_parameter_port_list ]
 //         list_of_ports ; { module_item }
@@ -3003,6 +3004,8 @@ PATTERN_INDEX_KEY: /[0-9][0-9_]*/
 // EXAMPLE: clog2(WIDTH)
 // SUPPORT: YES
 constant_function_call: FUNCTION_IDENTIFIER attribute_instance* "(" constant_expression ( "," constant_expression )* ")"
+    | scoped_function_identifier attribute_instance* "(" constant_expression ( "," constant_expression )* ")"
+scoped_function_identifier: IDENTIFIER "::" FUNCTION_NAME_IDENTIFIER
 // BNF: constant_system_function_call ::= system_function_identifier
 //     ( constant_expression { , constant_expression } )
 // PRIORITY: MEDIUM
@@ -3535,6 +3538,7 @@ SV_FILL_LITERAL: "'" /[01xXzZ]/
 // SUPPORT: YES
 sv_width_cast: unsigned_number "'" "(" expression ")"
     | IDENTIFIER "'" "(" expression ")"
+    | IDENTIFIER "::" IDENTIFIER "'" "(" expression ")"  // `pk::t'(e)` (did not parse)
 
 // BNF: real_number ::=
 //     unsigned_number . unsigned_number
@@ -3761,6 +3765,7 @@ hierarchical_block_identifier: hierarchical_identifier
 hierarchical_event_identifier: hierarchical_identifier
 // SUPPORT: YES
 hierarchical_function_identifier: (IDENTIFIER ( "[" constant_expression "]" )? "." )* FUNCTION_NAME_IDENTIFIER
+    | IDENTIFIER "::" FUNCTION_NAME_IDENTIFIER -> scoped_function_identifier  // `pk::f(x)` (did not parse)
 // (Not `posedge`/`negedge`: `@(posedge (a & b))` parsed as a level-sensitive
 // call of a function named `posedge`, losing the edge.)
 FUNCTION_NAME_IDENTIFIER: /(?!(?:posedge|negedge)(?![a-zA-Z0-9_$]))[a-zA-Z_][a-zA-Z0-9_$]*/
@@ -3789,6 +3794,7 @@ hierarchical_variable_identifier: hierarchical_identifier
 // SUPPORT: YES
 // (The last name excludes keywords: `wait (c);` -- a wait with a null body -- read as a call to a task `wait`.)
 hierarchical_task_identifier: (IDENTIFIER ( "[" constant_expression "]" )? "." )* (TYPE_IDENTIFIER | ESCAPED_IDENTIFIER)
+    | IDENTIFIER "::" TYPE_IDENTIFIER -> scoped_task_identifier  // `pk::t(x);`
 IDENTIFIER: SIMPLE_IDENTIFIER
           | ESCAPED_IDENTIFIER
 IDENTIFIER_DOT: SIMPLE_IDENTIFIER "."

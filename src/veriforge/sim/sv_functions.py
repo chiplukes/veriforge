@@ -46,7 +46,7 @@ from veriforge.model.parameters import Parameter
 from veriforge.model.ports import Port, PortDirection
 from veriforge.model.statements import BlockingAssign, EventTrigger
 from veriforge.model.variables import INTEGER_ATOM_WIDTHS
-from veriforge.semantics import const_int, expr_signed, expr_width
+from veriforge.semantics import const_int, expr_signed, expr_width, typedef_signed
 
 if TYPE_CHECKING:
     from veriforge.model.behavioral import AlwaysBlock, InitialBlock
@@ -1140,6 +1140,7 @@ def lower_width_casts(module: Module) -> Module:
     signed_names |= {p.name for p in module.parameters if getattr(p, "signed", False)}
     made: dict[str, FunctionDecl] = {}
     func_signed = {f.name: bool(f.signed) for f in module.functions}
+    typedef_signs = {td.name: typedef_signed(td) for td in getattr(module, "typedefs", ())}
 
     def make_lower(scope_signed: set[str]) -> Callable[[Expression], Expression | None]:
         def lower(expr: Expression) -> Expression | None:
@@ -1164,6 +1165,14 @@ def lower_width_casts(module: Module) -> Module:
                 if not isinstance(bits, int) or bits <= 0:
                     return expr.operand
                 n = bits
+                type_signed = typedef_signs.get(expr.width.name)
+                if type_signed is not None:
+                    # (a typedef's own signedness: `nib_t'(4'hf)` of a
+                    # `logic signed [3:0]` type is -1; it took the operand's)
+                    name = f"__vf_cast_{n}_{'s' if type_signed else 'u'}"
+                    if name not in made:
+                        made[name] = _cast_function(name, n, type_signed)
+                    return FunctionCall(name=name, arguments=[expr.operand], loc=expr.loc)
             if n is None or n <= 0:
                 return None
             # (A nested cast was already lowered to one of the generated

@@ -28,6 +28,7 @@ from ..model.assignments import ContinuousAssign
 from ..model.base import VerilogNode
 from ..model.behavioral import AlwaysBlock, InitialBlock
 from ..model.design import Design, Module
+from ..model.package import UNIT_PACKAGE, ImportDecl
 from ..model.functions import FunctionDecl, TaskDecl
 from ..model.expressions import (
     AssignmentPattern,
@@ -3069,6 +3070,9 @@ def resolve_sv_imports(module: Module, design: Design | None) -> None:  # noqa: 
     if not packages:
         return
     pkg_map = {p.name: p for p in packages}
+    if UNIT_PACKAGE in pkg_map and not any(imp.package_name == UNIT_PACKAGE for imp in imports):
+        # (declarations outside every module: each module sees them)
+        imports = [ImportDecl(UNIT_PACKAGE, "*"), *imports]
     existing_params = {p.name for p in module.parameters}
     existing_typedefs = {td.name for td in getattr(module, "typedefs", [])}
     existing_subprograms = {sub.name for sub in [*module.functions, *module.tasks]}
@@ -3175,6 +3179,7 @@ def _resolve_qualified_values(
     from .sv_functions import iter_nodes  # noqa: PLC0415
 
     own = {s.name for s in module.all_signals()} | {p.name for p in module.ports}
+    _resolve_qualified_subprograms(module, pkg_map, existing_params, existing_typedefs)
     refs: list[Identifier] = []
     for node in iter_nodes(module, set()):
         if (
@@ -3208,12 +3213,98 @@ def _resolve_qualified_values(
             if enum_td.name not in existing_typedefs:
                 module.typedefs.append(enum_td)
                 existing_typedefs.add(enum_td.name)
+        elif any(td.name == name for td in pkg.typedefs):
+            # (a package type in a cast, `pk::t'(e)`: did not parse)
+            if name not in existing_typedefs:
+                _copy_package_typedef(module, pkg, name, existing_params, existing_typedefs)
+            elif not any(td.name == name and td in pkg.typedefs for td in module.typedefs):
+                continue  # (the module's own `name`)
         else:
             continue
         if name in own:
             continue
         ident.hierarchy = None
         ident.package_scoped = False
+
+
+def _copy_package_typedef(
+    module: Module, pkg: object, name: str, existing_params: set[str], existing_typedefs: set[str]
+) -> None:
+    """Copy package typedef *name* into *module*, with the package parameters
+    its declaration names (`typedef logic [W-1:0] word_t;`)."""
+    from .sv_functions import iter_nodes  # noqa: PLC0415
+
+    td = next(t for t in pkg.typedefs if t.name == name)  # type: ignore[attr-defined]
+    module.typedefs.append(td)
+    existing_typedefs.add(name)
+    for root in (td, td.width):  # (`_child_nodes` leaves the width out)
+        for node in iter_nodes(root, set()) if root is not None else ():
+            if isinstance(node, Identifier) and not node.hierarchy:
+                _copy_package_parameter(module, pkg, node.name, existing_params)
+
+
+def _copy_package_parameter(module: Module, pkg: object, name: str, existing_params: set[str]) -> None:
+    param = next((p for p in pkg.parameters if p.name == name), None)  # type: ignore[attr-defined]
+    if param is not None and name not in existing_params:
+        module.parameters.append(param)
+        existing_params.add(name)
+
+
+def _resolve_qualified_subprograms(
+    module: Module, pkg_map: dict, existing_params: set[str], existing_typedefs: set[str]
+) -> None:
+    """Package-qualified calls (``pk::f(x)``, ``pk::t(x);``) with no
+    ``import``: copy the function or task in, with the package parameters,
+    types and subprograms it uses unqualified, and call it by its plain name.
+    (They did not parse.) A name the module declares itself is left
+    qualified, and its call then fails as an undeclared one."""
+    from .sv_functions import iter_nodes  # noqa: PLC0415
+
+    copied: dict[str, str] = {}  # subprogram -> the package it was copied from
+    declared = {sub.name for sub in [*module.functions, *module.tasks]}
+
+    def copy_in(pkg: object, name: str) -> bool:
+        if name in copied:
+            return copied[name] == pkg.name  # type: ignore[attr-defined]
+        if name in declared:
+            return False
+        subs = [*pkg.functions, *pkg.tasks]  # type: ignore[attr-defined]
+        sub = next((s for s in subs if s.name == name), None)
+        if sub is None:
+            return False
+        sub = copy.deepcopy(sub)
+        (module.functions if isinstance(sub, FunctionDecl) else module.tasks).append(sub)
+        copied[name] = pkg.name  # type: ignore[attr-defined]
+        declared.add(name)
+        scope = {d.name for d in [*sub.ports, *getattr(sub, "locals", ())]} | {name}
+        pkg_subs = {s.name for s in subs}
+        type_names = [getattr(sub, "return_type", None)]
+        for decl in [*sub.ports, *getattr(sub, "locals", ())]:
+            type_names += [getattr(decl, "data_type", None), getattr(decl, "type_name", None)]
+        for type_name in type_names:
+            if isinstance(type_name, str) and type_name not in existing_typedefs:
+                if any(td.name == type_name for td in pkg.typedefs):  # type: ignore[attr-defined]
+                    _copy_package_typedef(module, pkg, type_name, existing_params, existing_typedefs)
+        for node in iter_nodes(sub, set()):
+            if isinstance(node, Identifier) and not node.hierarchy and node.name not in scope:
+                _copy_package_parameter(module, pkg, node.name, existing_params)
+            elif isinstance(node, (FunctionCall, TaskEnable)):
+                called = node.task_name if isinstance(node, TaskEnable) else node.name
+                if called in pkg_subs:
+                    copy_in(pkg, called)
+        return True
+
+    calls = [n for n in iter_nodes(module, set()) if isinstance(n, (FunctionCall, TaskEnable))]
+    for call in calls:
+        name = call.task_name if isinstance(call, TaskEnable) else call.name
+        pkg_name, sep, item = name.partition("::")
+        pkg = pkg_map.get(pkg_name)
+        if not sep or pkg is None or not copy_in(pkg, item):
+            continue
+        if isinstance(call, TaskEnable):
+            call.task_name = item
+        else:
+            call.name = item
 
 
 _ENUM_BASE_KINDS = {
