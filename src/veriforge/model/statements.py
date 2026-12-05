@@ -41,9 +41,15 @@ class BlockingAssign(Statement):
     ``intra`` is that control: a body-less ``DelayControl`` or
     ``EventControl``, or a ``RepeatLoop`` around one (``sv_functions.
     lower_intra_assignment_timing`` lowers it for simulation).
+
+    An operator assignment (``cnt += v``) or ``cnt++`` is parsed as ``cnt =
+    cnt + v``. ``op`` keeps the operator (``"+="`` ..., ``"++"``, ``"--"``)
+    only when ``lhs`` has a side effect (``x[i++] += 2``): the expanded form
+    would evaluate it twice. ``rhs`` is then the expanded form, its left
+    operand a copy of ``lhs``.
     """
 
-    __slots__ = ("intra", "lhs", "rhs")
+    __slots__ = ("intra", "lhs", "op", "rhs")
 
     def __init__(
         self,
@@ -51,12 +57,14 @@ class BlockingAssign(Statement):
         rhs: Expression,
         *,
         intra: Statement | None = None,
+        op: str | None = None,
         loc: SourceLocation | None = None,
     ):
         super().__init__(loc=loc)
         self.lhs = lhs
         self.rhs = rhs
         self.intra = intra
+        self.op = op
 
     def __repr__(self) -> str:
         return f"BlockingAssign({self.lhs!r} = {self.rhs!r})"
@@ -71,6 +79,8 @@ class BlockingAssign(Statement):
         d["rhs"] = self.rhs.to_dict()
         if self.intra is not None:
             d["intra"] = self.intra.to_dict()
+        if self.op is not None:
+            d["op"] = self.op
         return d
 
 

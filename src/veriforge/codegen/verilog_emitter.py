@@ -26,6 +26,7 @@ from ..model.base import Comment, VerilogNode
 from ..model.behavioral import AlwaysBlock, InitialBlock, SensitivityType
 from ..model.design import Design, Module
 from ..model.expressions import (
+    AssignExpr,
     AssignmentPattern,
     BinaryOp,
     BitSelect,
@@ -1285,6 +1286,16 @@ def emit_name(name: str) -> str:
     return f"{name} " if name.startswith("\\") else name
 
 
+def _emit_blocking_assign(stmt: BlockingAssign) -> str:
+    """``lhs = rhs`` without the semicolon; ``x[i++] += 2`` as written (its
+    ``op``: the expanded form would evaluate the side effect twice)."""
+    if stmt.op in ("++", "--"):
+        return f"{emit_lhs(stmt.lhs)}{stmt.op}"
+    if stmt.op is not None and isinstance(stmt.rhs, BinaryOp):
+        return f"{emit_lhs(stmt.lhs)} {stmt.op} {emit_intra_timing(stmt)}{emit_expression(stmt.rhs.right)}"
+    return f"{emit_lhs(stmt.lhs)} = {emit_intra_timing(stmt)}{emit_expression(stmt.rhs)}"
+
+
 def emit_expression(expr: Expression) -> str:  # noqa: PLR0911, PLR0912
     """Emit an Expression as Verilog text."""
     if isinstance(expr, Literal):
@@ -1309,7 +1320,7 @@ def emit_expression(expr: Expression) -> str:  # noqa: PLR0911, PLR0912
         # and `^foo(a)` all parse fine unparenthesized).
         # A negative literal (the DSL's `lnot(-255)`) is no primary either:
         # `!-255` didn't parse.
-        if isinstance(expr.operand, (BinaryOp, TernaryOp, UnaryOp)) or operand_str.startswith("-"):
+        if isinstance(expr.operand, (BinaryOp, TernaryOp, UnaryOp, AssignExpr)) or operand_str.startswith("-"):
             operand_str = f"({operand_str})"
         return f"{expr.op}{operand_str}"
     if isinstance(expr, BinaryOp):
@@ -1330,6 +1341,11 @@ def emit_expression(expr: Expression) -> str:  # noqa: PLR0911, PLR0912
         ):
             right_str = f"({right_str})"
         return f"{left_str} {expr.op} {right_str}"
+    if isinstance(expr, AssignExpr):
+        target = emit_expression(expr.target)
+        if expr.value is None:  # (`i++`, `--i`)
+            return f"{expr.op}{target}" if expr.prefix else f"{target}{expr.op}"
+        return f"({target} {expr.op} {emit_expression(expr.value)})"
     if isinstance(expr, TernaryOp):
         cond_str = emit_expression(expr.condition)
         # Nested ternary as condition is ambiguous (right-associative in Verilog).
@@ -1526,7 +1542,7 @@ def _emit_statement(  # noqa: PLR0911, PLR0912
     elif isinstance(stmt, ParBlock):
         return _emit_par_block(stmt, indent, current_indent, prefix)
     elif isinstance(stmt, BlockingAssign):
-        return f"{prefix}{emit_lhs(stmt.lhs)} = {emit_intra_timing(stmt)}{emit_expression(stmt.rhs)};"
+        return f"{prefix}{_emit_blocking_assign(stmt)};"
     elif isinstance(stmt, NonblockingAssign):
         return f"{prefix}{emit_lhs(stmt.lhs)} <= {emit_intra_timing(stmt)}{emit_expression(stmt.rhs)};"
     elif isinstance(stmt, IfStatement):
@@ -1754,7 +1770,7 @@ def _emit_for_loop(stmt: ForLoop, indent: str, current_indent: str, prefix: str)
         # so the loop used an outer `i` (or an undeclared one).
         init = f"{'int' if stmt.signed_var else 'int unsigned'} {init}"
     cond = emit_expression(stmt.condition)
-    update = f"{emit_lhs(stmt.update.lhs)} = {emit_expression(stmt.update.rhs)}"
+    update = _emit_blocking_assign(stmt.update)
     inner_indent = current_indent + indent
 
     lines = [f"{prefix}for ({init}; {cond}; {update})"]

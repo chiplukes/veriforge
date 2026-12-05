@@ -59,6 +59,7 @@ from .expressions import (
     StreamingConcatenation,
     StringLiteral,
     TernaryOp,
+    AssignExpr,
     UnaryOp,
     WidthCast,
 )
@@ -122,6 +123,7 @@ from .variables import Variable, VariableKind
 
 __all__ = [
     "AlwaysBlock",
+    "AssignExpr",
     "BinaryOp",
     "BitSelect",
     "BlockingAssign",

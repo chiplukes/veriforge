@@ -224,6 +224,7 @@ def _expression_callbacks() -> _ExpressionCallbacks:
         build_constant_expression=_build_constant_expression,
         build_expression=_build_expression,
         build_expr_inner=_build_expr_inner,
+        build_variable_lvalue=_build_variable_lvalue,
     )
 
 

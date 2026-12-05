@@ -210,6 +210,46 @@ class TernaryOp(Expression):
         return d
 
 
+class AssignExpr(Expression):  # cm:5e8c2a
+    """A SystemVerilog assignment used as an expression (IEEE 1800 11.4.1-2):
+    ``(a = b)``, ``(a += b)`` and the other operator assignments, and
+    ``a++``/``++a``/``a--``/``--a``. *op* is ``"="``, an operator assignment
+    (``"+="`` ...), ``"++"`` or ``"--"``; *value* is None for the last two,
+    and *prefix* tells ``++a`` from ``a++``. Its value is *target*'s after
+    the assignment, except a postfix increment's, which is the one before.
+    The simulator lowers it (``sim.expr_assign``)."""
+
+    __slots__ = ("op", "prefix", "target", "value")
+
+    def __init__(
+        self,
+        target: Expression,
+        op: str,
+        value: Expression | None = None,
+        *,
+        prefix: bool = False,
+        loc: SourceLocation | None = None,
+    ):
+        super().__init__(loc=loc)
+        self.target = target
+        self.op = op
+        self.value = value
+        self.prefix = prefix
+
+    def _child_nodes(self) -> list[VerilogNode]:
+        return [self.target] if self.value is None else [self.target, self.value]
+
+    def to_dict(self) -> dict:
+        d = super().to_dict()
+        d["op"] = self.op
+        d["target"] = self.target.to_dict()
+        if self.value is not None:
+            d["value"] = self.value.to_dict()
+        if self.prefix:
+            d["prefix"] = True
+        return d
+
+
 class Concatenation(Expression):
     """{a, b, c}"""
 

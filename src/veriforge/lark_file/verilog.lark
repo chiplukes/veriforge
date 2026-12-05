@@ -3300,6 +3300,27 @@ primary: number
     | string
     | assignment_pattern
     | sv_width_cast
+    | inc_or_dec_expression
+    | "(" operator_assignment_expression ")"
+
+// SV: inc_or_dec_expression ::= inc_or_dec_operator variable_lvalue | variable_lvalue inc_or_dec_operator
+// PRIORITY: MEDIUM
+// SYNTHESIZABLE: NO
+// EXAMPLE: i++
+// EXAMPLE: --mem[k]
+// SUPPORT: YES
+inc_or_dec_expression: variable_lvalue OP_INC
+    | variable_lvalue OP_DEC
+    | OP_INC variable_lvalue
+    | OP_DEC variable_lvalue
+// SV: operator_assignment, as the primary `( operator_assignment )` (IEEE 1800 11.3.6: an assignment in an expression is parenthesized)
+// PRIORITY: MEDIUM
+// SYNTHESIZABLE: NO
+// EXAMPLE: a += 1
+// EXAMPLE: b = c
+// SUPPORT: YES
+operator_assignment_expression: variable_lvalue "=" expression
+    | variable_lvalue COMPOUND_ASSIGN expression
 
 
 // SECTION: A.8.5 Expression left-side values

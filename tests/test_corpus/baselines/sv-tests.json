@@ -116,44 +116,64 @@
    }
   },
   "chapter-11/11.3.6--assign_in_exp": {
-   "parse": "UnexpectedCharacters: No terminal matches '=' in the current parser context, at line 21 col 16",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-11/11.3.6--assign_in_exp-sim": {
-   "parse": "UnexpectedCharacters: No terminal matches '=' in the current parser context, at line 24 col 16",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-11/11.3.6--assign_in_expr": {
-   "parse": "UnexpectedCharacters: No terminal matches '=' in the current parser context, at line 22 col 9",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-11/11.3.6--assign_in_expr-sim": {
-   "parse": "UnexpectedCharacters: No terminal matches '=' in the current parser context, at line 23 col 9",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-11/11.3.6--assign_in_expression": {
-   "parse": "UnexpectedCharacters: No terminal matches '+' in the current parser context, at line 21 col 15",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-11/11.3.6--assign_in_expression-sim": {
-   "parse": "UnexpectedCharacters: No terminal matches '+' in the current parser context, at line 24 col 15",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-11/11.3.6--assignment_in_expression": {
-   "parse": "UnexpectedCharacters: No terminal matches '=' in the current parser context, at line 21 col 16",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-11/11.3.6--assignment_in_expression-sim": {
-   "parse": "UnexpectedCharacters: No terminal matches '=' in the current parser context, at line 24 col 16",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-11/11.3.6--two_assign_in_expr": {
-   "parse": "UnexpectedCharacters: No terminal matches '=' in the current parser context, at line 26 col 18",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-11/11.3.6--two_assign_in_expr-sim": {
-   "parse": "UnexpectedCharacters: No terminal matches '=' in the current parser context, at line 27 col 18",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-11/11.4.1--assignment-sim": {
    "parse": null,

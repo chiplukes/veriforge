@@ -1230,3 +1230,112 @@ def test_package_qualified_task_call(engine):
     # (`pk::t(x);` -- IEEE 1800 13.4's ps_or_hierarchical_tf_identifier; Icarus
     # rejects it, so this one is checked by hand.)
     assert _run(_PKG_TASK, engine) == ["show 2000000000000000ab", "71"]
+
+
+_INC_DEC = """\
+module child;
+  integer n;
+  reg [69:0] w;
+  initial begin
+    n = 0; w = 70'h3fffffffffffffffff;
+    while (n++ < 3) $display("c %0d", n);
+    $display("w %h %h", w++, w);
+    $display("w %h", --w);
+  end
+endmodule
+module top;
+  integer i, j; real r; reg [7:0] m [0:3]; reg [3:0] x [0:3]; byte sb, sj; reg a0;
+  child u();
+  task automatic fill(input integer cnt);
+    integer p;
+    begin
+      p = 0;
+      repeat (cnt) m[p++] = p * 10;
+      j = p++;
+      $display("p %0d j %0d", p, j);
+    end
+  endtask
+  initial begin
+    #1 fill(3);
+    $display("m %0d %0d %0d", m[0], m[1], m[2]);
+    i = 5; j = i++ + i++; $display("j %0d i %0d", j, i);
+    r = 1.5; $display("r %0.2f %0.2f", r++, ++r);
+    i = 1; j = (i > 0) ? i-- : i++; $display("t %0d %0d", i, j);
+    sb = 127; sj = sb++; $display("sb %0d %0d", sb, sj);
+    i = 0; m[i++]++; $display("m0 %0d i %0d", m[0], i);
+    i = 0; x[0] = 1; x[i++] += 2; $display("x0 %0d i %0d", x[0], i);
+    i = 0; a0 = 0;
+    if (a0 && i++) $display("no");
+    $display("sc %0d", i);
+    case (i++) 1: $display("one"); default: $display("other %0d", i); endcase
+    i = 0; x[0] = 0; x[1] = 0;
+    x[i++] <= 4'd7; x[i] <= i++;
+    #1 $display("%0d %0d %0d", x[0], x[1], i);
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_increment_and_decrement_in_expressions(engine):
+    # (`i++`/`--i` as operands did not parse; only statements did. Icarus's
+    # output: the right-hand side is evaluated before a target's index, and
+    # `x[i++] += 2` increments once. A local variable works in a statement's
+    # right-hand side or index.)
+    expected = [
+        "c 1",
+        "c 2",
+        "c 3",
+        "w 3fffffffffffffffff 000000000000000000",
+        "w 3fffffffffffffffff",
+        "p 4 j 3",
+        "m 0 10 20",
+        "j 11 i 7",
+        "r 1.50 3.50",
+        "t 0 1",
+        "sb -128 127",
+        "m0 1 i 1",
+        "x0 3 i 1",
+        "sc 0",
+        "other 1",
+        "7 0 2",
+    ]
+    assert _run(_INC_DEC, engine) == expected
+    assert _run(emit_design(parse_text(_INC_DEC)), engine) == expected
+
+
+_ASSIGN_EXPR = """\
+module top;
+  integer a, b, c, d, k, i;
+  reg [69:0] w;
+  initial begin
+    a = 3; b = (a -= 1); $display("%0d %0d", a, b);
+    a = (b = (c = 5)); $display("%0d %0d %0d", a, b, c);
+    a = 1; b = 2; d = ((b += (a += 1) + 1)); $display("%0d %0d %0d", a, b, d);
+    k = 0;
+    for (i = 0; i < 10; i += 3) k = (k += i) + 1;
+    $display("k %0d", k);
+    w = 70'h3fffffffffffffffff;
+    $display("%h", (w += 70'h1));
+    if ((a = 0) || (b <<= 2)) $display("b %0d a %0d", b, a);
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_assignments_in_expressions(engine):
+    # (IEEE 1800 11.3.6 `b = (a += 1)` did not parse. Icarus rejects an
+    # assignment in an expression, so this is checked by hand.)
+    expected = ["2 2", "5 5 5", "2 5 5", "k 22", "000000000000000000", "b 20 a 0"]
+    assert _run(_ASSIGN_EXPR, engine) == expected
+    assert _run(emit_design(parse_text(_ASSIGN_EXPR)), engine) == expected
+
+
+def test_assignment_expression_round_trip_and_local_limit():
+    src = "module top; integer i; reg [3:0] x [0:2]; initial begin x[i++] += 2; i = (i -= 1); end endmodule\n"
+    text = emit_design(parse_text(src))
+    assert "x[i++] += 2;" in text and "i = (i -= 1);" in text
+    local = "module top; task automatic t(input integer n); while (n-- > 0) $display(n); endtask endmodule\n"
+    with pytest.raises(ValueError, match="local variable"):
+        _run(local, "reference")

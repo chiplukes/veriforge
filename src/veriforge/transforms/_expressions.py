@@ -11,6 +11,7 @@ from lark import Token, Tree
 
 from ..model.base import SourceLocation
 from ..model.expressions import (
+    AssignExpr,
     AssignmentPattern,
     BinaryOp,
     BitSelect,
@@ -112,6 +113,7 @@ class _ExpressionCallbacks:
     build_constant_expression: BuildExpressionFn
     build_expression: BuildExpressionFn
     build_expr_inner: BuildExpressionFn
+    build_variable_lvalue: BuildExpressionFn | None = None  # (`i++`, `(a += b)` in an expression)
 
 
 @dataclass
@@ -1133,7 +1135,28 @@ def _build_primary_special(
         result = _build_string_literal(first, source_file)
     elif first.data == "sv_width_cast":
         result = _build_width_cast(first, source_file, callbacks)
+    elif first.data in ("inc_or_dec_expression", "operator_assignment_expression"):
+        result = _build_assign_expression(first, source_file, callbacks)
     return result
+
+
+def _build_assign_expression(tree: Tree, source_file: str | None, callbacks: _ExpressionCallbacks) -> AssignExpr:
+    """`i++`, `--i`, `(a = b)` or `(a += b)` as an expression."""
+    target: Expression = Identifier("?")
+    value: Expression | None = None
+    op = "="
+    prefix = False
+    for child in tree.children:
+        if isinstance(child, Tree) and child.data == "variable_lvalue" and callbacks.build_variable_lvalue is not None:
+            target = callbacks.build_variable_lvalue(child, source_file)
+        elif isinstance(child, Tree) and child.data == "expression":
+            value = _build_expr_inner(child, source_file, callbacks)
+        elif isinstance(child, Token) and str(child) in ("++", "--"):
+            op = str(child)
+            prefix = child is tree.children[0]
+        elif isinstance(child, Token) and child.type == "COMPOUND_ASSIGN":
+            op = str(child)
+    return AssignExpr(target, op, value, prefix=prefix, loc=_loc_from_tree(tree, source_file))
 
 
 def _build_genvar_expression(

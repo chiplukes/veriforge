@@ -250,6 +250,7 @@ walked, serialized, and (eventually) evaluated.
 | `BinaryOp` | `a + b`, `x == y` | `op`, `left`, `right` |
 | `UnaryOp` | `~a`, `!valid`, `&bus` | `op`, `operand` |
 | `TernaryOp` | `sel ? a : b` | `condition`, `true_expr`, `false_expr` |
+| `AssignExpr` | `i++`, `--i`, `(a += b)` | `target`, `op`, `value`, `prefix` |
 | `Concatenation` | `{a, b, c}` | `parts` |
 | `Replication` | `{4{data}}` | `count`, `value` |
 | `AssignmentPattern` | `'{field: val, ...}` | `named_pairs`, `positional`, `default_value` |

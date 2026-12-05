@@ -41,6 +41,7 @@ from .enum_methods import lower_enum_methods
 from .struct_members import lower_struct_member_types
 from .jumps import lower_immediate_assertions, lower_jumps
 from .timed_tasks import inline_timed_tasks
+from .expr_assign import lower_expression_assignments
 from .loops import lower_loops
 from .strings import lower_strings
 from .system_calls import check_system_calls
@@ -279,6 +280,9 @@ class Simulator:  # cm:a5c8f4
             resolve_parameter_signedness(each)  # (after resolve_sv_imports: a value may name a package's)
             lower_enum_methods(each)  # (before lower_strings: `v.name()` is a string)
             lower_struct_member_types(each)  # (before lower_struct_array_fields: `a[i].n` still names n)
+            lower_expression_assignments(
+                each
+            )  # (`i++`, `(a += b)` in expressions; before lower_loops copies conditions)
             lower_loops(each)  # (foreach, do-while)
             lower_jumps(each)  # (return, break, continue; after lower_loops)
             lower_immediate_assertions(each)

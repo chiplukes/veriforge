@@ -103,6 +103,7 @@ src/veriforge/
 │   ├── reals.py          # real/realtime lowering: 64-bit IEEE 754 bit patterns, $__vf_real operations incl. the real math functions (lower_reals, real_op)
 │   ├── display_format.py # $display-family formatting (Icarus conventions), %m scope names, display-arg lowering
 │   ├── file_io.py        # $fopen/$fclose/$fgetc/$fgets/$fscanf/$fseek/$feof/... file table (FileTable, C stdio semantics)
+│   ├── expr_assign.py    # i++ / (a += b) used as expressions: statements or generated side-effect functions (lower_expression_assignments)
 │   ├── loops.py          # foreach / do-while as for / while loops (lower_loops)
 │   ├── jumps.py          # return / break / continue as flags and guards (lower_jumps)
 │   ├── timed_tasks.py    # calls of tasks that wait, inlined into their processes (inline_timed_tasks)

@@ -12,7 +12,7 @@ from lark import Token, Tree
 from ..model.assignments import ContinuousAssign
 from ..model.base import SourceLocation
 from ..model.behavioral import AlwaysBlock, InitialBlock, SensitivityType
-from ..model.expressions import BinaryOp, EmptyArgument, Expression, Identifier, Literal
+from ..model.expressions import AssignExpr, BinaryOp, EmptyArgument, Expression, Identifier, Literal
 from ..model.statements import (
     ProceduralContinuousAssign,
     BlockingAssign,
@@ -456,6 +456,7 @@ def _extract_blocking_assignment(
         lhs=lhs,
         rhs=rhs or Identifier("?"),
         intra=intra,
+        op=_side_effect_operator(lhs, has_inc, has_dec, compound_op),
         loc=loc,
     )
 
@@ -782,7 +783,17 @@ def _extract_variable_assignment(
         lhs = Identifier("?")
 
     rhs = _apply_assignment_operator(lhs, rhs, has_inc, has_dec, compound_op)
-    return BlockingAssign(lhs=lhs, rhs=rhs or Identifier("?"), loc=loc)
+    op = _side_effect_operator(lhs, has_inc, has_dec, compound_op)
+    return BlockingAssign(lhs=lhs, rhs=rhs or Identifier("?"), op=op, loc=loc)
+
+
+def _side_effect_operator(lhs: Expression, has_inc: bool, has_dec: bool, compound_op: str | None) -> str | None:
+    """The operator to keep on the BlockingAssign (its ``op``): only for a
+    target with a side effect (``x[i++] += 2``), which the expanded form
+    would evaluate twice."""
+    if not any(isinstance(n, AssignExpr) for n in lhs.walk()):
+        return None
+    return "++" if has_inc else "--" if has_dec else compound_op
 
 
 def _update_assignment_operator_flags(

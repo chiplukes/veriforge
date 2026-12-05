@@ -8351,8 +8351,16 @@
    }
   },
   "ivltests/logical_short_circuit": {
-   "parse": "UnexpectedCharacters: No terminal matches '&' in the current parser context, at line 23 col 17",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/logp2": {
    "parse": null,
@@ -9573,8 +9581,16 @@
    }
   },
   "ivltests/plus_5": {
-   "parse": "UnexpectedCharacters: No terminal matches '+' in the current parser context, at line 27 col 9",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "main": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/plus_arg_string": {
    "parse": null,
@@ -15949,20 +15965,52 @@
    }
   },
   "ivltests/pr3390385": {
-   "parse": "UnexpectedCharacters: No terminal matches ';' in the current parser context, at line 11 col 11",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "tb": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr3390385b": {
-   "parse": "UnexpectedCharacters: No terminal matches ';' in the current parser context, at line 11 col 11",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "tb": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr3390385c": {
-   "parse": "UnexpectedCharacters: No terminal matches ';' in the current parser context, at line 11 col 11",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "tb": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr3390385d": {
-   "parse": "UnexpectedCharacters: No terminal matches ';' in the current parser context, at line 11 col 11",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "tb": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr3409749": {
    "parse": null,
@@ -16053,8 +16101,16 @@
    }
   },
   "ivltests/pr3462145": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 9 col 12",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "tb": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr3465541": {
    "parse": null,
