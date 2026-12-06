@@ -1605,7 +1605,9 @@ def _resolve_top_references(module: Module) -> None:
     """Rewrite an absolute path through the top module (``top.e``, ``top.sub.x``) to its flat name.
 
     (Only reference resolved such an upward reference; vm, vm-fast and compiled
-    never woke an ``@top.e`` in an instance. ivtest pr572.)
+    never woke an ``@top.e`` in an instance. ivtest pr572.) A downward one
+    left hierarchical (``inf.req``, an output port connected to an instance's
+    signal) becomes its flat name too: compiled never drove it (x).
     """
     lead = module.name + "."
     signals = _submodule_signal_names(module)
@@ -1614,6 +1616,8 @@ def _resolve_top_references(module: Module) -> None:
         path = ".".join([*(ident.hierarchy or []), ident.name])
         if path.startswith(lead) and path[len(lead) :] in signals:
             ident.name, ident.hierarchy = path[len(lead) :], None
+        elif ident.hierarchy and not getattr(ident, "package_scoped", False) and path in signals:
+            ident.name, ident.hierarchy = path, None
 
     for node in module.walk():
         if isinstance(node, EventTrigger):

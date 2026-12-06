@@ -25,7 +25,9 @@ class Port(VerilogNode):  # cm:9f1b3d
         "dimensions",
         "direction",
         "drivers",
+        "interface_name",
         "loads",
+        "modport_name",
         "name",
         "net_type",
         "packed_dim_count",
@@ -47,6 +49,8 @@ class Port(VerilogNode):  # cm:9f1b3d
         packed_only: bool = False,
         signed: bool = False,
         default_value: Expression | None = None,
+        interface_name: str | None = None,
+        modport_name: str | None = None,
         loc: SourceLocation | None = None,
     ):
         super().__init__(loc=loc)
@@ -67,6 +71,11 @@ class Port(VerilogNode):  # cm:9f1b3d
         self.packed_only = packed_only
         self.signed = signed
         self.default_value = default_value
+        # An interface port (`handshake.src inf`): the interface's name
+        # (``"interface"`` for a generic `interface inf`) and the modport's;
+        # its direction is INOUT.
+        self.interface_name = interface_name
+        self.modport_name = modport_name
         # Connectivity — populated by Layer 3 analysis (same as Net/Variable)
         self.drivers: list = []
         self.loads: list = []
@@ -98,6 +107,10 @@ class Port(VerilogNode):  # cm:9f1b3d
         d = super().to_dict()
         d["name"] = self.name
         d["direction"] = self.direction.value
+        if self.interface_name:
+            d["interface_name"] = self.interface_name
+        if self.modport_name:
+            d["modport_name"] = self.modport_name
         if self.net_type:
             d["net_type"] = self.net_type
         if self.data_type:

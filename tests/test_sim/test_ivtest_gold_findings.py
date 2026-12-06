@@ -1339,3 +1339,92 @@ def test_assignment_expression_round_trip_and_local_limit():
     local = "module top; task automatic t(input integer n); while (n-- > 0) $display(n); endtask endmodule\n"
     with pytest.raises(ValueError, match="local variable"):
         _run(local, "reference")
+
+
+_INTERFACES = """interface bus #(parameter int W = 8) (input logic clk);
+  logic [W-1:0] data;
+  logic valid;
+  logic [W-1:0] seen;
+  modport src (output data, output valid);
+  modport snk (input data, input valid, input clk);
+  function automatic logic [W-1:0] inv(input logic [W-1:0] v); return ~v; endfunction
+  always @(posedge clk) if (valid) seen <= inv(data);
+endinterface
+
+module producer #(parameter int W = 8, parameter logic [W-1:0] V = 0) (bus.src b, input logic go);
+  always @(posedge go) begin b.data <= V; b.valid <= 1'b1; end
+endmodule
+
+module consumer (interface b, output logic [69:0] got);
+  always @(posedge b.clk) if (b.valid) got <= b.data;
+endmodule
+
+module relay (bus.snk b, output logic [69:0] got);
+  consumer c (.b(b), .got(got));
+endmodule
+
+module top;
+  logic clk = 0, go = 0;
+  logic [69:0] g1, g2, g3;
+  bus #(.W(70)) wide (.clk(clk));
+  bus narrow (clk);
+  producer #(.W(70), .V(70'h2_dead_beef_0123_4567)) p1 (.b(wide.src), .go(go));
+  producer #(8, 8'h5a) p2 (narrow, go);
+  relay r1 (.b(wide), .got(g1));
+  relay r2 (.b(narrow.snk), .got(g2));
+  consumer c3 (.b(wide), .got(g3));
+  always #5 clk = ~clk;
+  initial begin
+    #2 go = 1;
+    #30 $display("%h %h %h", g1, g2, g3);
+    $display("%h %h %b", wide.seen, narrow.seen, narrow.valid);
+    $finish;
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_interface_ports_and_modports(engine):
+    # (An interface port, `bus.src b` or `interface b`, did not parse, and an
+    # interface kept only its declarations -- its `always` block raised.
+    # Interfaces now flatten as modules and each interface port is a port
+    # per signal, `b.data`, its direction from the modport or its use. The
+    # values are Icarus's for the same design without what Icarus 14
+    # rejects: the generic port, `.b(wide.src)` and the pass-through relay.)
+    expected = ["02deadbeef01234567 00000000000000005a 02deadbeef01234567", "3d21524110fedcba98 a5 1"]
+    assert _run(_INTERFACES, engine) == expected
+    assert _run(emit_design(parse_text(_INTERFACES)), engine) == expected
+
+
+def test_interface_keeps_its_items_and_ports():
+    design = parse_text(_INTERFACES)
+    iface = design.interfaces[0]
+    assert [p.name for p in iface.ports] == ["clk"]
+    assert len(iface.always_blocks) == 1 and [f.name for f in iface.functions] == ["inv"]
+    text = emit_design(design)
+    assert "interface bus #(parameter int W = 8) (input logic clk);" in text
+    assert (
+        "bus.src b," in text and "interface b," in text and "modport snk(input data, input valid, input clk);" in text
+    )
+    assert emit_design(parse_text(text)) == text
+
+
+_HIER_PORT_ACTUALS = """\
+module box(input clk); reg [69:0] r; logic req; initial r = 70'h3fffffffffffffffff; endmodule
+module drv(output logic o, input [69:0] v); assign o = v[69]; endmodule
+module top;
+  reg clk = 0;
+  box inf(.clk(clk));
+  drv d(.o(inf.req), .v(inf.r));
+  initial #1 $display("%h %b %h", inf.r, inf.req, d.v);
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_port_connected_to_an_instance_signal(engine):
+    # (`.o(inf.req)`: an output driving another instance's signal stayed a
+    # hierarchical name after flattening, which compiled never drove: x.
+    # Icarus's output.)
+    assert _run(_HIER_PORT_ACTUALS, engine) == ["3fffffffffffffffff 1 3fffffffffffffffff"]

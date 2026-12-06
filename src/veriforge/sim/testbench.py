@@ -42,6 +42,7 @@ from .struct_members import lower_struct_member_types
 from .jumps import lower_immediate_assertions, lower_jumps
 from .timed_tasks import inline_timed_tasks
 from .expr_assign import lower_expression_assignments
+from .interfaces import lower_interfaces
 from .loops import lower_loops
 from .strings import lower_strings
 from .system_calls import check_system_calls
@@ -266,6 +267,11 @@ class Simulator:  # cm:a5c8f4
             module = design.get_module(module.name) or copy.deepcopy(module)
         else:
             module = copy.deepcopy(module)
+        # Interfaces as modules, interface ports as ordinary ports (first: the
+        # passes below see only modules).
+        if design is not None and design.interfaces:
+            lower_interfaces(design)
+            module = design.get_module(module.name) or module
         # Package-qualified values (`p::W`) in every module, before flattening
         # sizes the children's ports from them (resolving rewrites `p::W` to `W`).
         if design is not None and _has_package_qualified_values(design):

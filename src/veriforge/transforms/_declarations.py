@@ -411,6 +411,8 @@ def _extract_ports_from_declarations(
     for child in tree.children:
         if isinstance(child, Tree) and child.data == "port_declaration":
             ports.extend(_extract_port_declaration(child, source_file, build_constant_expression))
+        elif isinstance(child, Tree) and child.data == "interface_port_declaration":
+            ports.append(_extract_interface_port(child, source_file, build_constant_expression))
 
     return ports
 
@@ -912,6 +914,36 @@ def _extract_net_decl_assignment(
 
 _PORT_ATOM_TOKENS = frozenset({"KW_BYTE", "KW_SHORTINT", "KW_INT", "KW_LONGINT", "KW_INTEGER", "KW_TIME"})
 _PORT_ATOM_WIDTHS = {**INTEGER_ATOM_WIDTHS, "time": 64}
+
+
+def _extract_interface_port(
+    tree: Tree,
+    source_file: str | None,
+    build_constant_expression: BuildConstantExpressionFn,
+) -> Port:
+    """`handshake.src inf` / `interface bus [2]`: an INOUT Port naming its
+    interface and modport."""
+    names = [
+        str(t)
+        for t in tree.children
+        if isinstance(t, Token) and t.type in ("SV_TYPE_NAME", "MODULE_IDENTIFIER", "KW_INTERFACE")
+    ]
+    port_name = next(str(t) for t in tree.children if isinstance(t, Token) and t.type == "PORT_IDENTIFIER")
+    dims = [
+        r
+        for c in tree.children
+        if isinstance(c, Tree) and c.data == "dimension"
+        for r in [_build_dimension(c, source_file, build_constant_expression)]
+        if r is not None
+    ]
+    return Port(
+        port_name,
+        PortDirection.INOUT,
+        dimensions=dims,
+        interface_name=names[0],
+        modport_name=names[1] if len(names) > 1 else None,
+        loc=_loc_from_tree(tree, source_file),
+    )
 
 
 def _extract_port_declaration(  # noqa: PLR0912

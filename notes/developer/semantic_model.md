@@ -565,18 +565,25 @@ inside a module.
 Stored in `Module.typedefs`. Supports `typedef enum`, `typedef struct packed`,
 `typedef union packed`, and type-alias (`typedef <base> name`) forms.
 
-### Interface, Modport, ModportPort (`model/interface.py`)
+### Interface, Modport, ModportPort (`model/design.py`, `model/interface.py`)
 
 SV `interface ... endinterface` declarations. Stored in `Design.interfaces`.
+`Interface` is a `Module` subclass (defined in `model/design.py`, re-exported
+from `model/interface.py`): it has every module field -- header ports,
+processes, functions, tasks, instances -- plus its modports.
 
 | Class | Key Fields |
 |-------|-----------|
-| `Interface` | `name`, `parameters`, `nets`, `variables`, `continuous_assigns`, `modports`, `typedefs` |
+| `Interface` | every `Module` field, `modports` |
 | `Modport` | `name`, `ports: list[ModportPort]` |
 | `ModportPort` | `name`, `direction: PortDirection` |
 
-Module-level interface instances (e.g. `MyIf u_if(...)`) are recorded in
-`Module.interface_instances` as `(instance_name, Interface)` tuples.
+An interface port in a module's ANSI header (`handshake.src inf`,
+`interface bus`) is a `Port` with direction INOUT, `interface_name`
+(`"interface"` for a generic one) and `modport_name`. An interface instance
+(`handshake inf(...)`) is an ordinary `Instance` naming the interface.
+`sim.interfaces.lower_interfaces` lowers both for simulation.
+(`Module.interface_instances` is only filled by other tools, not the parser.)
 
 ### Package, ImportDecl (`model/package.py`)
 

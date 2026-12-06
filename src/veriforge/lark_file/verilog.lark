@@ -178,8 +178,9 @@ list_of_ports: "(" port  ("," port)* ")"
 // SYNTHESIZABLE: YES
 // EXAMPLE: (input clk, input rst, output [7:0] data)
 // SUPPORT: YES
-list_of_port_declarations: "(" port_declaration ( "," port_declaration )* ")"
+list_of_port_declarations: "(" _ansi_port ( "," _ansi_port )* ")"
     | "(" ")"
+_ansi_port: port_declaration | interface_port_declaration
 // BNF: port ::=
 //     [ port_expression ]
 //     | . port_identifier ( [ port_expression ] )
@@ -217,6 +218,15 @@ port_reference: PORT_IDENTIFIER ("[" constant_range_expression "]")?
 port_declaration: attribute_instance* inout_declaration
     | attribute_instance* input_declaration
     | attribute_instance* output_declaration
+// SV: interface_port_header port_identifier { unpacked_dimension }, an ANSI port
+//     interface_port_header ::= interface_identifier [ . modport_identifier ] | interface [ . modport_identifier ]
+// PRIORITY: HIGH
+// SYNTHESIZABLE: YES
+// EXAMPLE: handshake.src inf
+// EXAMPLE: interface bus
+// SUPPORT: YES
+// (Only in a module header's ANSI list: list_of_port_declarations.)
+interface_port_declaration: attribute_instance* (KW_INTERFACE | SV_TYPE_NAME) ("." MODULE_IDENTIFIER)? PORT_IDENTIFIER dimension*
 
 
 // SECTION: A.1.4 Module items

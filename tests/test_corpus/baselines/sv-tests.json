@@ -54,7 +54,7 @@
    "parse": null,
    "modules": {
     "flop": "agree",
-    "top": "mismatch"
+    "top": "agree"
    }
   },
   "chapter-11/11.10--string_bit_array": {
@@ -1844,8 +1844,11 @@
    "modules": {}
   },
   "chapter-25/25.3-interface": {
-   "parse": "UnexpectedCharacters: No terminal matches 'i' in the current parser context, at line 21 col 21",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "sub": "agree",
+    "top": "agree"
+   }
   },
   "chapter-26/26.2--package-decl": {
    "parse": null,

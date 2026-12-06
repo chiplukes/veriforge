@@ -15,7 +15,7 @@ from .parameters import Parameter
 from .ports import Port, PortDirection
 from .specify import SpecifyBlock
 from .sv_types import TypedefDecl
-from .interface import Interface
+from .interface import Modport
 from .package import UNIT_PACKAGE, ImportDecl, Package
 from .variables import Variable
 
@@ -190,6 +190,71 @@ class Module(VerilogNode):  # cm:b2d4f1
             d["attributes"] = dict(self.attributes)
         if self.hierarchy_map:
             d["hierarchy_map"] = dict(self.hierarchy_map)
+        return d
+
+
+class Interface(Module):
+    """A SystemVerilog interface declaration: a module (ports, parameters,
+    signals, processes, functions, ...) that also has ``modports``,
+    directional views of its signals. (It kept only declarations and
+    continuous assigns: an ``always`` block in one raised, and the header's
+    ports were dropped.)"""
+
+    __slots__ = ("modports",)
+
+    def __init__(  # noqa: PLR0913
+        self,
+        name: str,
+        *,
+        parameters: list[Parameter] | None = None,
+        ports: list[Port] | None = None,
+        nets: list[Net] | None = None,
+        variables: list[Variable] | None = None,
+        instances: list[Instance] | None = None,
+        continuous_assigns: list[ContinuousAssign] | None = None,
+        modports: list[Modport] | None = None,
+        typedefs: list[TypedefDecl] | None = None,
+        imports: list[ImportDecl] | None = None,
+        loc: SourceLocation | None = None,
+    ):
+        super().__init__(
+            name,
+            parameters=parameters,
+            ports=ports,
+            nets=nets,
+            variables=variables,
+            instances=instances,
+            continuous_assigns=continuous_assigns,
+            loc=loc,
+        )
+        self.modports: list[Modport] = modports or []
+        self.typedefs = typedefs or []
+        self.imports = imports or []
+
+    def get_modport(self, name: str) -> Modport | None:
+        """Look up a modport by name."""
+        for mp in self.modports:
+            if mp.name == name:
+                return mp
+        return None
+
+    def _child_nodes(self) -> list[VerilogNode]:
+        return [*super()._child_nodes(), *self.modports, *self.typedefs, *self.imports]
+
+    def __repr__(self) -> str:
+        parts = [f"Interface({self.name!r}"]
+        if self.modports:
+            parts.append(f"modports={len(self.modports)}")
+        parts.append(f"nets={len(self.nets)}")
+        parts.append(f"vars={len(self.variables)}")
+        return ", ".join(parts) + ")"
+
+    def to_dict(self) -> dict:
+        d = super().to_dict()
+        if self.modports:
+            d["modports"] = [m.to_dict() for m in self.modports]
+        if self.typedefs:
+            d["typedefs"] = [t.to_dict() for t in self.typedefs]
         return d
 
 

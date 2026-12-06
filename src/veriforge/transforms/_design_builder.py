@@ -77,14 +77,6 @@ _MODULE_WRAPPER_NODES = frozenset(
     }
 )
 _MODULE_SKIP_NODES = frozenset({"attribute_instance", "port_declaration"})
-_INTERFACE_WRAPPER_NODES = frozenset(
-    {
-        "interface_item",
-        "module_or_generate_item",
-        "module_or_generate_item_declaration",
-    }
-)
-_INTERFACE_SKIP_NODES = frozenset({"attribute_instance"})
 _UNMODELED_MODULE_ITEMS = frozenset({"dpi_import_export", "specparam_declaration"})
 _DIRECTION_TOKENS = {
     "KW_INPUT": PortDirection.INPUT,
@@ -217,27 +209,6 @@ class _ModuleContext:
 
 
 @dataclass
-class _InterfaceContext:
-    name: str = ""
-    parameters: list[Parameter] = None  # type: ignore[assignment]
-    nets: list[Net] = None  # type: ignore[assignment]
-    variables: list[Variable] = None  # type: ignore[assignment]
-    continuous_assigns: list[ContinuousAssign] = None  # type: ignore[assignment]
-    modports: list[Modport] = None  # type: ignore[assignment]
-    typedefs: list[TypedefDecl] = None  # type: ignore[assignment]
-    imports: list[ImportDecl] = None  # type: ignore[assignment]
-
-    def __post_init__(self) -> None:
-        self.parameters = []
-        self.nets = []
-        self.variables = []
-        self.continuous_assigns = []
-        self.modports = []
-        self.typedefs = []
-        self.imports = []
-
-
-@dataclass
 class _PackageContext:
     name: str = ""
     parameters: list[Parameter] = None  # type: ignore[assignment]
@@ -270,7 +241,7 @@ def _build_design(
         if node.data == "module_declaration":
             modules.append(_build_module(node, source_file, source_text, callbacks))
         elif node.data == "interface_declaration":
-            interfaces.append(_build_interface(node, source_file, callbacks))
+            interfaces.append(_build_interface(node, source_file, source_text, callbacks))
         elif node.data == "package_declaration":
             packages.append(_build_package(node, source_file, callbacks))
     unit = _build_unit_package(tree, source_file, callbacks)
@@ -511,96 +482,56 @@ def _attach_module_children(module: Module, ctx: _ModuleContext) -> None:
 def _build_interface(
     tree: Tree,
     source_file: str | None,
+    source_text: str | None,
     callbacks: _DesignBuilderCallbacks,
 ) -> Interface:
-    """Build an Interface from an interface_declaration tree node."""
-    ctx = _InterfaceContext()
+    """Build an Interface from an interface_declaration tree node: a module's
+    items (through the module builder) plus its modports."""
+    ctx = _ModuleContext()
     header_params: list[Parameter] = []
+    modports: list[Modport] = []
 
     for child in tree.children:
         if isinstance(child, Token):
             if child.type == "MODULE_IDENTIFIER":
                 ctx.name = str(child)
         elif isinstance(child, Tree):
+            if child.data == "interface_item":
+                found = [n for n in child.children if isinstance(n, Tree) and n.data == "modport_declaration"]
+                if found:
+                    modport = _extract_modport_declaration(found[0], source_file)
+                    if modport is not None:
+                        modports.append(modport)
+                    continue
+                child = Tree("non_port_module_item", child.children, getattr(child, "_meta", None))  # noqa: PLW2901
+            _update_module_context(ctx, child, source_file, source_text, callbacks)
             if child.data == "module_parameter_port_list":
-                ctx.parameters.extend(callbacks.extract_parameters(child, source_file, False))
                 header_params = list(ctx.parameters)
-            elif child.data == "interface_item":
-                _extract_interface_item(child, source_file, ctx, callbacks)
 
     _localize_body_parameters(ctx.parameters, header_params)
     iface = Interface(
         name=ctx.name,
         parameters=ctx.parameters,
+        ports=ctx.ports,
         nets=ctx.nets,
         variables=ctx.variables,
+        instances=ctx.instances,
         continuous_assigns=ctx.continuous_assigns,
-        modports=ctx.modports,
+        modports=modports,
         typedefs=ctx.typedefs,
         imports=ctx.imports,
         loc=_loc_from_tree(tree, source_file),
     )
-    _attach_interface_children(iface, ctx)
+    iface.always_blocks = ctx.always_blocks
+    iface.initial_blocks = ctx.initial_blocks
+    iface.functions = ctx.functions
+    iface.tasks = ctx.tasks
+    iface.generate_blocks = ctx.generate_blocks
+    iface.defparams = ctx.defparams
+    _attach_module_children(iface, ctx)
+    for modport in modports:
+        modport.parent = iface
     return iface
-
-
-def _attach_interface_children(iface: Interface, ctx: _InterfaceContext) -> None:
-    for child in (
-        *ctx.parameters,
-        *ctx.nets,
-        *ctx.variables,
-        *ctx.continuous_assigns,
-        *ctx.modports,
-        *ctx.typedefs,
-        *ctx.imports,
-    ):
-        child.parent = iface
-
-
-def _extract_interface_item(
-    tree: Tree,
-    source_file: str | None,
-    ctx: _InterfaceContext,
-    callbacks: _DesignBuilderCallbacks,
-) -> None:
-    """Extract declarations from an interface_item node."""
-    for node in _iter_interface_constructs(tree):
-        if node.data == "net_declaration":
-            decl_nets, decl_assigns = callbacks.extract_net_declaration(node, source_file)
-            ctx.nets.extend(decl_nets)
-            ctx.continuous_assigns.extend(decl_assigns)
-        elif node.data == "reg_declaration":
-            ctx.variables.extend(callbacks.extract_reg_declaration(node, source_file, VariableKind.REG))
-        elif node.data == "continuous_assign":
-            ctx.continuous_assigns.extend(callbacks.extract_continuous_assign(node, source_file))
-        elif node.data == "local_parameter_declaration":
-            ctx.parameters.extend(callbacks.extract_parameters(node, source_file, True))
-        elif node.data == "parameter_declaration":
-            ctx.parameters.extend(callbacks.extract_parameters(node, source_file, False))
-        elif node.data == "typedef_declaration":
-            typedef = callbacks.extract_typedef_declaration(node, source_file)
-            if typedef:
-                ctx.typedefs.append(typedef)
-        elif node.data == "modport_declaration":
-            modport = _extract_modport_declaration(node, source_file)
-            if modport:
-                ctx.modports.append(modport)
-        elif node.data == "import_declaration":
-            ctx.imports.extend(callbacks.extract_import_declaration(node, source_file))
-        else:
-            loc = _loc_from_tree(node, source_file)
-            raise ValueError(f"Unhandled interface item node '{node.data}' at {loc}")
-
-
-def _iter_interface_constructs(root: Tree) -> Iterable[Tree]:
-    for child in root.children:
-        if isinstance(child, Tree):
-            if child.data in _INTERFACE_SKIP_NODES:
-                continue
-            if child.data in _INTERFACE_WRAPPER_NODES:
-                yield from _iter_interface_constructs(child)
-            else:
-                yield child
 
 
 def _extract_modport_declaration(tree: Tree, source_file: str | None) -> Modport | None:

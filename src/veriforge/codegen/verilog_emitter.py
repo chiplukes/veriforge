@@ -279,7 +279,8 @@ def _emit_module(module: Module, *, indent: str, emit_comments: bool) -> str:  #
         lines.extend(_emit_leading_comments(module))
 
     # Module header
-    header = f"module {emit_name(module.name)}"
+    keyword = "interface" if isinstance(module, Interface) else "module"
+    header = f"{keyword} {emit_name(module.name)}"
 
     # Parameter port list
     param_ports = [p for p in module.parameters if not p.is_local or p.in_port_list]
@@ -465,13 +466,18 @@ def _emit_module(module: Module, *, indent: str, emit_comments: bool) -> str:  #
         body_items.append("")  # blank line before specify
         body_items.append(_emit_specify_block(sb, indent))
 
+    if isinstance(module, Interface):
+        if module.modports:
+            body_items.append("")
+        body_items.extend(_emit_modport(mp, indent) for mp in module.modports)
+
     if body_items:
         lines.append("")
         lines.extend(body_items)
 
     # Endmodule
     lines.append("")
-    lines.append("endmodule")
+    lines.append(f"end{keyword}")
 
     return "\n".join(lines)
 
@@ -525,68 +531,11 @@ def _emit_attributes(node: VerilogNode, prefix: str = "") -> list[str]:
     return [f"{prefix}(* {', '.join(parts)} *)"]
 
 
-def emit_interface(iface: Interface, *, indent: str = "    ") -> str:  # noqa: PLR0912
-    """Emit an Interface as Verilog source text."""
-    lines: list[str] = []
-
-    # Header
-    header = f"interface {iface.name}"
-
-    # Parameters
-    param_ports = [p for p in iface.parameters if not p.is_local or p.in_port_list]
-    if param_ports:
-        header += " #("
-        param_strs = [_emit_parameter_port(p) for p in param_ports]
-        if len(param_strs) == 1:
-            header += param_strs[0] + ")"
-        else:
-            header += "\n"
-            for i, ps in enumerate(param_strs):
-                sep = "," if i < len(param_strs) - 1 else ""
-                header += f"{indent}{ps}{sep}\n"
-            header += ")"
-
-    header += ";"
-    lines.append(header)
-
-    body: list[str] = []
-
-    # Localparams
-    for p in iface.parameters:
-        if p.is_local and not p.in_port_list:
-            body.append(_emit_localparam(p, indent))
-
-    # Typedefs
-    for td in iface.typedefs:
-        body.append(_emit_typedef(td, indent))
-
-    # Imports
-    for imp in iface.imports:
-        body.append(_emit_import(imp, indent))
-
-    # Nets
-    for n in iface.nets:
-        body.append(_emit_net(n, indent))
-
-    # Variables
-    for v in iface.variables:
-        body.append(_emit_variable(v, indent))
-
-    # Continuous assigns
-    for ca in iface.continuous_assigns:
-        body.append(_emit_continuous_assign(ca, indent))
-
-    # Modports
-    for mp in iface.modports:
-        body.append(_emit_modport(mp, indent))
-
-    if body:
-        lines.append("")
-        lines.extend(body)
-
-    lines.append("")
-    lines.append("endinterface")
-    return "\n".join(lines)
+def emit_interface(iface: Interface, *, indent: str = "    ", emit_comments: bool = True) -> str:
+    """Emit an Interface as Verilog source text: a module's items (it is
+    one) under ``interface``/``endinterface``, then its modports."""
+    with select_scope(iface, "sv"):
+        return _emit_module(iface, indent=indent, emit_comments=emit_comments)
 
 
 def _emit_modport(mp: Modport, indent: str) -> str:
@@ -767,6 +716,9 @@ def _emit_enum_type(et: EnumType) -> str:
 
 def _emit_port(port: Port) -> str:
     """Emit a port declaration."""
+    if port.interface_name:  # (`handshake.src inf`)
+        header = port.interface_name + (f".{port.modport_name}" if port.modport_name else "")
+        return " ".join([header, emit_name(port.name), *(_emit_range(d) for d in port.dimensions)])
     parts = [port.direction.value]
     if port.net_type:
         parts.append(port.net_type)

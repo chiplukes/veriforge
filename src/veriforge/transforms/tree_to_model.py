@@ -110,7 +110,6 @@ from ._design_builder import (
     _build_interface as _build_interface_from_tree,
     _build_module as _build_module_from_tree,
     _build_package as _build_package_from_tree,
-    _extract_interface_item as _extract_interface_item_from_tree,
     _extract_modport_declaration as _extract_modport_declaration_from_tree,
     _extract_modport_port as _extract_modport_port_from_tree,
     _extract_module_items as _extract_module_items_from_tree,
@@ -362,34 +361,9 @@ def _build_module(tree: Tree, source_file: str | None, source_text: str | None =
     return _build_module_from_tree(tree, source_file, source_text, _design_builder_callbacks())
 
 
-def _build_interface(tree: Tree, source_file: str | None) -> Interface:  # noqa: PLR0912
+def _build_interface(tree: Tree, source_file: str | None, source_text: str | None = None) -> Interface:
     """Build an Interface from an interface_declaration tree node."""
-    return _build_interface_from_tree(tree, source_file, _design_builder_callbacks())
-
-
-def _extract_interface_item(  # noqa: PLR0913
-    tree: Tree,
-    source_file: str | None,
-    parameters: list[Parameter],
-    nets: list[Net],
-    variables: list[Variable],
-    continuous_assigns: list[ContinuousAssign],
-    modports: list[Modport],
-    typedefs: list[TypedefDecl],
-    imports: list[ImportDecl] | None = None,
-) -> None:
-    """Extract declarations from an interface_item node."""
-    from ._design_builder import _InterfaceContext
-
-    ctx = _InterfaceContext()
-    ctx.parameters = parameters
-    ctx.nets = nets
-    ctx.variables = variables
-    ctx.continuous_assigns = continuous_assigns
-    ctx.modports = modports
-    ctx.typedefs = typedefs
-    ctx.imports = imports if imports is not None else []
-    _extract_interface_item_from_tree(tree, source_file, ctx, _design_builder_callbacks())
+    return _build_interface_from_tree(tree, source_file, source_text, _design_builder_callbacks())
 
 
 def _extract_modport_declaration(tree: Tree, source_file: str | None) -> Modport | None:
