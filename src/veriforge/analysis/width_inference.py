@@ -66,7 +66,7 @@ from ..model.variables import Variable, VariableKind
 from .const_fold import const_int, const_range_width
 
 # Operators that always produce a 1-bit result
-_ONE_BIT_BINARY = frozenset({"==", "!=", "<", "<=", ">", ">=", "&&", "||", "===", "!=="})
+_ONE_BIT_BINARY = frozenset({"==", "!=", "<", "<=", ">", ">=", "&&", "||", "===", "!==", "->", "<->"})
 _ONE_BIT_UNARY = frozenset({"!", "&", "|", "^", "~&", "~|", "~^"})
 
 # Operators where result width = max(left, right)

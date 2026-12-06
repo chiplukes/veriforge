@@ -42,6 +42,7 @@ from .struct_members import lower_struct_member_types
 from .jumps import lower_immediate_assertions, lower_jumps
 from .timed_tasks import inline_timed_tasks
 from .expr_assign import lower_expression_assignments
+from .implication import lower_logical_implications
 from .interfaces import lower_interfaces
 from .loops import lower_loops
 from .strings import lower_strings
@@ -280,8 +281,10 @@ class Simulator:  # cm:a5c8f4
         # `m[k].f` with a variable index, as an element part-select in every
         # module before flattening renames the index (sv_functions).
         for pkg in design.packages if design is not None else []:
+            lower_logical_implications(pkg)
             resolve_parameter_signedness(pkg)  # type: ignore[arg-type]  # (their parameters are imported as they are)
         for each in design.modules if design is not None else [module]:
+            lower_logical_implications(each)  # (`->`, `<->`: `||`, `==` for every later pass)
             resolve_sv_imports(each, design)  # (first: imported enum typedefs, for lower_enum_methods)
             resolve_parameter_signedness(each)  # (after resolve_sv_imports: a value may name a package's)
             lower_enum_methods(each)  # (before lower_strings: `v.name()` is a string)

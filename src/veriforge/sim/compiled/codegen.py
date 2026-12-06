@@ -2403,7 +2403,11 @@ __vf_init_workers()
 
     def _register_parameters(self, module: Module) -> None:
         """Register parameters as signals initialized to their constant values."""
-        from veriforge.sim.elaborate import _build_param_env, parameter_signal_width  # noqa: PLC0415
+        from veriforge.sim.elaborate import (  # noqa: PLC0415
+            _build_param_env,
+            parameter_signal_width,
+            x_parameter_values,
+        )
 
         param_env = _build_param_env(module)
         self._param_env = param_env
@@ -2422,6 +2426,11 @@ __vf_init_workers()
                     width = parameter_signal_width(p, param_env, val)
                     sid = self._register_signal(p.name, width, signed=p.signed)
                     self._param_init[sid] = val & ((1 << width) - 1)
+        signed = {p.name for p in module.parameters if p.signed}
+        for name, value in x_parameter_values(module, param_env).items():  # (x or z bits)
+            if name not in self._signal_map:
+                sid = self._register_signal(name, value.width, signed=name in signed)
+                self._var_init[sid] = (value.val, value.mask)  # (not `_param_init`: those are 2-state constants)
 
     def _register_enum_constants(self, module: Module) -> None:
         """Register enum member constants from typedefs as signals."""

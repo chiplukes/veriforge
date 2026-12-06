@@ -2375,14 +2375,18 @@ _SIGNED_KIND_WIDTHS = {"integer": 32, "int": 32, "shortint": 16, "longint": 64, 
 
 def evaluate_constant(expr: Expression, width: int, params: Mapping[str, object]) -> Value | None:
     """Evaluate a declaration initializer (``reg [99:0] w = {4'ha, 96'h1};``)
-    at *width*, with integer parameters in scope; None if it can't be
+    at *width*, with integer (or 4-state ``Value``) parameters in scope; None if it can't be
     evaluated. The vm/compiled engines' own initializer folding only knows a
     few shapes (literals, unary/binary +/-) -- anything else, e.g. a
     concatenation, used to be silently dropped, leaving the signal x."""
     # (At least 32 bits, and wide enough for the value: at 32 a wide parameter
     # lost its upper bits, `reg [73:0] x = X;` on vm, vm-fast and compiled.)
     ctx = EvalContext(
-        {n: Value(v, width=max(32, abs(v).bit_length() + (v < 0))) for n, v in params.items() if isinstance(v, int)}
+        {
+            n: v if isinstance(v, Value) else Value(v, width=max(32, abs(v).bit_length() + (v < 0)))
+            for n, v in params.items()
+            if isinstance(v, (int, Value))
+        }
     )
     try:
         value = ExpressionEvaluator().eval(expr, ctx, width=width)

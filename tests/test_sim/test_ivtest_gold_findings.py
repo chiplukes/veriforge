@@ -41,7 +41,7 @@ from __future__ import annotations
 
 import pytest
 
-from veriforge.codegen.verilog_emitter import emit_design, emit_module
+from veriforge.codegen.verilog_emitter import emit_design, emit_expression, emit_module
 from veriforge.model import EmptyArgument
 from veriforge.model.statements import SystemTaskCall
 from veriforge.reduce import parse_text
@@ -1428,3 +1428,123 @@ def test_port_connected_to_an_instance_signal(engine):
     # hierarchical name after flattening, which compiled never drove: x.
     # Icarus's output.)
     assert _run(_HIER_PORT_ACTUALS, engine) == ["3fffffffffffffffff 1 3fffffffffffffffff"]
+
+
+_IMPLICATION = """\
+module top;
+  reg a, b, c, d;
+  reg [69:0] w;
+  real r;
+  integer i, j, k;
+  localparam P = (2 <-> 0) + 2*(0 -> 1) + 4*(0 -> 0 -> 0) + 8*(1 ? 0 : 1 -> 0);
+  localparam X = 1'b0 <-> 1'bx;
+  localparam [1:0] S = $signed(4'b0110 <-> 4'b1001);
+  localparam [7:0] U = $unsigned(-4'sd1);
+  localparam [71:0] H = $signed(70'h20000000000000000);
+  wire q = a <-> b;
+  initial begin
+    $display("%0d %b %b %b %h", P, X, S, U, H);
+    for (i = 0; i < 3; i = i + 1)
+      for (j = 0; j < 3; j = j + 1) begin
+        a = i == 0 ? 1'b0 : i == 1 ? 1'b1 : 1'bx;
+        b = j == 0 ? 1'b0 : j == 1 ? 1'b1 : 1'bx;
+        #1 $display("%b %b: %b %b %b", a, b, a -> b, a <-> b, q);
+      end
+    a = 1; b = 0; c = 1; d = 0;
+    $display("%b %b %b %b %b", d -> d -> d, (d -> d) -> d, a ? b : c -> d, b -> a ? d : c, a || b -> c && d);
+    w = 70'h200000000000000000; r = 0.0;
+    k = (a -> b) + 3;
+    $display("%b %b %b %0d %b", w <-> 1'b1, r -> a, w -> r, k, {a <-> c, b -> 0});
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_logical_implication_and_equivalence(engine):
+    # (`->`/`<->`, IEEE 1800 11.4.7: below `?:`, grouping right; ivtest
+    # l_equiv*. Neither parsed. The parameters' `x`, `$signed` and
+    # `$unsigned` were 8'h78 -- the digit's ASCII -- and x.) Icarus's output.
+    expected = [
+        "14 x 11 00001111 020000000000000000",
+        "0 0: 1 1 1",
+        "0 1: 1 0 0",
+        "0 x: 1 x x",
+        "1 0: 0 0 0",
+        "1 1: 1 1 1",
+        "1 x: x x x",
+        "x 0: x x x",
+        "x 1: 1 x x",
+        "x x: x x x",
+        "1 0 1 1 0",
+        "1 1 0 3 11",
+    ]
+    assert _run(_IMPLICATION, engine) == expected
+    assert _run(emit_design(parse_text(_IMPLICATION)), engine) == expected
+
+
+def test_implication_emits_its_grouping():
+    src = """\
+module top;
+  wire a, b, c, s;
+  assign a = b -> c -> s;
+  assign b = (a -> c) -> s;
+  assign c = s ? a : b -> c;
+  assign s = a -> (b ? c : s);
+  assign a = (a -> b) ? c : s;
+  assign b = a ? b : (c <-> s);
+endmodule
+"""
+    rhs = [emit_expression(ca.rhs) for ca in parse_text(src).modules[0].continuous_assigns]
+    assert rhs == [
+        "b -> (c -> s)",
+        "(a -> c) -> s",
+        "(s ? a : b) -> c",
+        "a -> (b ? c : s)",
+        "(a -> b) ? c : s",
+        "a ? b : (c <-> s)",
+    ]
+
+
+_X_PARAMETERS = """\
+module top;
+  parameter A = 16'b000001xx0xxx0xxx;
+  parameter B = 1'bx;
+  parameter [3:0] C = 4'bx;
+  parameter [7:0] F = 8'hx5;
+  parameter [69:0] G = {2'b1x, 68'h0_0123_4567_89ab_cdef};
+  localparam E = 1'b0 == 1'bx;
+  wire [15:0] w = A & 16'hfff0;
+  initial #1 $display("%b %b %b %b %h %b %b", A, B, C, F, G, E, w);
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_parameters_with_x_bits(engine):
+    # (ivtest pr2801134: an x literal's digits were taken for a string, so
+    # `parameter B = 1'bx` read 8'h78; the integer evaluator has no value for
+    # them, so `x_parameter_values` gives each engine a 4-state one.)
+    # Icarus's output.
+    assert _run(_X_PARAMETERS, engine) == ["000001xx0xxx0xxx x xxxx xxxx0101 X00123456789abcdef x 000001xx0xxx0000"]
+
+
+_X_PARAMETER_USES = """\
+module top;
+  parameter a = 1 || 1'bx;
+  parameter b = 1'b0 && 1'bx;
+  localparam c = a + 1;
+  localparam [7:0] d = 8'b0000_01xx;
+  localparam [7:0] e = d | 8'h30;
+  localparam [3:0] f = d[7:4];
+  reg [c:0] r;
+  initial begin r = '1; $display("%b %b %0d %b %b %b %b", a, b, c, d, e, f, r); end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_parameters_using_x_bits(engine):
+    # (A defined result is an ordinary integer parameter, `c` and `r`'s width
+    # included; a parameter using an x-valued one is x-valued too.) Icarus's.
+    assert _run(_X_PARAMETER_USES, engine) == ["1 0 2 000001xx 001101xx 0000 111"]

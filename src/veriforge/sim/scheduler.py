@@ -317,7 +317,7 @@ class Scheduler:  # cm:9a7f2c
         continuous assigns, always blocks, and initial blocks.
         """
         # Build parameter environment for evaluating parametric dimensions/widths
-        from .elaborate import _build_param_env, parameter_signal_width  # noqa: PLC0415
+        from .elaborate import _build_param_env, parameter_signal_width, x_parameter_values  # noqa: PLC0415
 
         param_env = _build_param_env(module)
 
@@ -342,6 +342,9 @@ class Scheduler:  # cm:9a7f2c
                         if p.signed:
                             self.ctx._signal_signed[p.name] = True
                 break
+        for name, value in x_parameter_values(module, param_env).items():  # (x or z bits)
+            if name not in self.ctx._signals:
+                self.ctx.write_signal(name, value)
 
         # Enum member constants from typedefs -- first, so a variable's
         # initializer can name one (`st_t s = RUN;` read x). A signal of the

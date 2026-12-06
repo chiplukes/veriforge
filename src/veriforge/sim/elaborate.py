@@ -20,7 +20,7 @@ import logging
 import re
 from dataclasses import dataclass, field
 from functools import lru_cache
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 
 from lark.exceptions import UnexpectedInput
 
@@ -52,6 +52,7 @@ from ..model.expressions import (
 from ..model.generate import GenerateCase, GenerateFor, GenerateIf, GenvarDecl
 from ..model.instances import DefParam, Instance, expand_wildcard_connections
 from ..model.nets import Net, NetKind
+from .value import Value
 from ..model.parameters import Parameter
 from ..model.ports import Port, PortDirection
 from ..model.statements import (
@@ -1210,6 +1211,58 @@ def parameter_signal_width(param: Parameter, env: dict[str, int | str], value: i
     return 32
 
 
+# cm:4f7b2e
+def x_parameter_values(module: Module, env: dict[str, int | str]) -> dict[str, Value]:
+    """The parameters of *module* whose value has x or z bits (``16'b01xx``,
+    ``1'b0 == 1'bx``, or one using such a parameter), as 4-state values at
+    their widths.
+
+    The integer constant evaluator has no value for them, so they are
+    missing from *env* (`_build_param_env`); every engine registers these
+    instead. (An x literal's digits were taken for a string: `parameter P =
+    1'bx` read 8'h78, its ASCII.)
+    """
+    out: dict[str, Value] = {}
+    changed = True
+    while changed:
+        changed = False
+        for param in module.parameters:
+            expr = param.default_value
+            if param.name in env or param.name in out or expr is None or param.dimensions:
+                continue
+            prefix = param.name.rpartition(".")[0]
+            names = {n.name for n in expr.walk() if isinstance(n, Identifier) and not n.hierarchy}
+            uses_x = any(f"{prefix}.{n}" in out if prefix else n in out for n in names)
+            if not uses_x and not _has_x_literal(expr):
+                continue
+            value = _four_state_parameter(param, env, out)
+            if value is not None:
+                out[param.name] = value
+                changed = True
+    return out
+
+
+def _has_x_literal(expr: Expression) -> bool:
+    return any(isinstance(n, Literal) and (n.is_x or n.is_z) for n in expr.walk())
+
+
+def _four_state_parameter(
+    param: Parameter, env: dict[str, int | str], known: Mapping[str, Value] | None = None
+) -> Value | None:
+    """*param*'s value evaluated 4-state at its width, with the integer
+    parameters of *env* and the 4-state ones of *known* in scope; None if
+    it isn't a constant."""
+    from .evaluator import evaluate_constant  # noqa: PLC0415
+
+    assert param.default_value is not None
+    scope: dict[str, int | Value] = {k: v for k, v in env.items() if isinstance(v, int)}
+    scope.update(known or {})
+    prefix = param.name.rpartition(".")[0]
+    if prefix:
+        scope |= {k[len(prefix) + 1 :]: v for k, v in scope.items() if k.startswith(prefix + ".")}
+    return evaluate_constant(param.default_value, parameter_signal_width(param, env), scope)
+
+
 def _resolve_type_alias(type_name: str, alias_map: dict[str, str]) -> str:
     """Resolve chained type-parameter aliases to a final type name."""
     seen: set[str] = set()
@@ -1994,6 +2047,8 @@ _BINARY_OPS: dict[str, object] = {
     ">=": lambda a, b: int(a >= b),
     "&&": lambda a, b: int(bool(a) and bool(b)),
     "||": lambda a, b: int(bool(a) or bool(b)),
+    "->": lambda a, b: int(not a or bool(b)),
+    "<->": lambda a, b: int(bool(a) == bool(b)),
     "<<": lambda a, b: _defined(const_shl(a, b), "negative shift count"),
     ">>": lambda a, b: a >> b,
     # (`>>>` of a signed value is arithmetic, and a signed constant is held
@@ -2056,6 +2111,10 @@ def _eval_const_expr(expr: Expression, env: dict[str, int | str]) -> int | str:
     if isinstance(expr, StringLiteral):
         return expr.value
     if isinstance(expr, Literal):
+        if expr.is_x or expr.is_z:
+            # (No integer value: the caller's x. `1'bx`'s digit text was taken
+            # for a string, `parameter P = 1'bx` reading 8'h78, its ASCII.)
+            raise ValueError(f"{expr.original_text or expr.value!r} has x or z bits")
         if isinstance(expr.value, str):
             try:
                 return int(expr.value)
@@ -2173,6 +2232,14 @@ def _eval_const_expr(expr: Expression, env: dict[str, int | str]) -> int | str:
             # (`$__2state`: an assignment to an `int` local, `lower_two_state`;
             # a constant function with one read as x.)
             return _eval_const_expr(expr.arguments[0], env)
+        if expr.name in ("$signed", "$unsigned") and len(expr.arguments) == 1:
+            # (Every parameter holding one was x on every engine.)
+            val = _eval_const_expr(expr.arguments[0], env)
+            width = _constant_expression_width(expr.arguments[0], env)
+            if not isinstance(val, int) or not width:
+                raise ValueError(f"Cannot evaluate {expr.name} as a constant")
+            val &= (1 << width) - 1
+            return val - (1 << width) if expr.name == "$signed" and val >> (width - 1) else val
         if expr.name == "$clog2" and len(expr.arguments) == 1:
             val = _eval_const_expr(expr.arguments[0], env)
             if isinstance(val, int) and val > 0:
@@ -2816,6 +2883,17 @@ def _build_param_env(module: Module, overrides: dict[str, int] | None = None) ->
                 if width is None:
                     still_pending.append(p)
             except (ValueError, TypeError):
+                # An x or z literal has no integer value, but the whole may
+                # (`1 || 1'bx`): then it is an ordinary integer parameter.
+                if _has_x_literal(p.default_value):
+                    four_state = _four_state_parameter(p, local_env)
+                    if four_state is not None and not four_state.mask:
+                        val = four_state.val
+                        if p.signed and val >> (four_state.width - 1):
+                            val -= 1 << four_state.width
+                        env[p.name] = val
+                        progress = True
+                        continue
                 # Try evaluating as a struct assignment pattern
                 if isinstance(p.default_value, AssignmentPattern):
                     try:

@@ -6319,13 +6319,13 @@
   "ivltests/enum_test2": {
    "parse": null,
    "modules": {
-    "top": "error"
+    "top": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/enum_test4": {
@@ -8059,16 +8059,40 @@
    }
   },
   "ivltests/l_equiv": {
-   "parse": "UnexpectedCharacters: No terminal matches '>' in the current parser context, at line 14 col 18",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/l_equiv_ca": {
-   "parse": "UnexpectedCharacters: No terminal matches '>' in the current parser context, at line 9 col 23",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/l_equiv_const": {
-   "parse": "UnexpectedCharacters: No terminal matches '>' in the current parser context, at line 2 col 26",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/land2": {
    "parse": null,
@@ -9288,10 +9312,10 @@
     "test": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/param_expr": {
@@ -13549,10 +13573,10 @@
     "top": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/pr2181249": {
@@ -13916,10 +13940,10 @@
     "top": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/pr2306259": {
@@ -14713,10 +14737,10 @@
     "top": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/pr2801662": {

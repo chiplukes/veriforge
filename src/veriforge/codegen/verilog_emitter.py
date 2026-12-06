@@ -1005,7 +1005,18 @@ _BINARY_PREC: dict[str, int] = {
     "|": 3,
     "&&": 2,
     "||": 1,
+    "->": 0,
+    "<->": 0,
 }
+
+
+def _is_implication(expr: object) -> bool:
+    """*expr* is ``a -> b`` or ``a <-> b``: the loosest binary operators,
+    below ``?:`` (IEEE 1800 table 11-2), grouping right."""
+    return isinstance(expr, BinaryOp) and expr.op in _IMPLICATION_OPS
+
+
+_IMPLICATION_OPS = frozenset({"->", "<->"})
 
 
 def _prec(op: str) -> int:
@@ -1282,8 +1293,10 @@ def emit_expression(expr: Expression) -> str:  # noqa: PLR0911, PLR0912
         # Left operand: parenthesize only if it has strictly lower precedence.
         # Equal-precedence on the left is fine for left-associative operators.
         extra = _style().extra_parens
+        # (`->`/`<->` group right: `(a -> b) -> c` keeps its parentheses.)
         if isinstance(expr.left, TernaryOp) or (
-            isinstance(expr.left, BinaryOp) and (extra or _prec(expr.left.op) < this_prec)
+            isinstance(expr.left, BinaryOp)
+            and (extra or _prec(expr.left.op) < this_prec or (_is_implication(expr.left) and _is_implication(expr)))
         ):
             left_str = f"({left_str})"
         # Right operand: parenthesize if equal or lower precedence to handle
@@ -1301,11 +1314,17 @@ def emit_expression(expr: Expression) -> str:  # noqa: PLR0911, PLR0912
     if isinstance(expr, TernaryOp):
         cond_str = emit_expression(expr.condition)
         # Nested ternary as condition is ambiguous (right-associative in Verilog).
-        if isinstance(expr.condition, TernaryOp) or (_style().extra_parens and isinstance(expr.condition, BinaryOp)):
+        if (
+            isinstance(expr.condition, TernaryOp)
+            or _is_implication(expr.condition)
+            or (_style().extra_parens and isinstance(expr.condition, BinaryOp))
+        ):
             cond_str = f"({cond_str})"
         true_str, false_str = emit_expression(expr.true_expr), emit_expression(expr.false_expr)
         if _style().extra_parens:
             true_str, false_str = f"({true_str})", f"({false_str})"
+        elif _is_implication(expr.false_expr):  # (`?:` binds tighter: `a ? b : c -> d` is `(a ? b : c) -> d`)
+            false_str = f"({false_str})"
         return f"{cond_str} ? {true_str} : {false_str}"
     if isinstance(expr, Concatenation):
         parts = ", ".join(emit_expression(p) for p in expr.parts)

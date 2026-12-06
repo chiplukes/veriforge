@@ -748,7 +748,7 @@ class Compiler:  # cm:8c1e4a
 
     def _register_parameters(self, module: Module) -> None:
         """Register parameters as signals initialized to their constant values."""
-        from ..elaborate import _build_param_env, parameter_signal_width  # noqa: PLC0415
+        from ..elaborate import _build_param_env, parameter_signal_width, x_parameter_values  # noqa: PLC0415
 
         param_env = _build_param_env(module)
         self._param_env = param_env
@@ -769,6 +769,12 @@ class Compiler:  # cm:8c1e4a
                     sid = self._register_signal(p.name, width, signed=p.signed)
                     self.sig_val[sid] = val & ((1 << width) - 1)
                     self.sig_mask[sid] = 0  # fully defined
+        signed = {p.name for p in module.parameters if p.signed}
+        for name, value in x_parameter_values(module, param_env).items():  # (x or z bits)
+            if name not in self.signal_map:
+                sid = self._register_signal(name, value.width, signed=name in signed)
+                self.sig_val[sid] = value.val
+                self.sig_mask[sid] = value.mask
 
     def _register_enum_constants(self, module: Module) -> None:
         """Register enum member constants from typedefs as signals."""

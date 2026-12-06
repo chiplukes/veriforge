@@ -303,6 +303,10 @@ def _expr_to_python(expr: Expression) -> str:  # noqa: PLR0911, PLR0912, PLR0915
 
         if expr.op in {"~^", "^~"}:
             return f"~({left} ^ {right})"
+        if expr.op == "->":  # (IEEE 1800 11.4.7: `!a || b`)
+            return f"lor(lnot({left}), {right})"
+        if expr.op == "<->":  # (`!a == !b`: one bit, x for an x operand)
+            return f"lnot({left}) == lnot({right})"
         if expr.op in _BINOP_PYTHON:
             return f"{left} {_BINOP_PYTHON[expr.op]} {right}"
         if expr.op in _BINOP_FUNC:
@@ -774,6 +778,8 @@ def _collect_imports(module: Module) -> str:  # noqa: PLR0912
                 helpers.add("land")
             elif node.op == "||":
                 helpers.add("lor")
+            elif node.op in ("->", "<->"):
+                helpers.update(("lnot", "lor") if node.op == "->" else ("lnot",))
             elif node.op == "<<<":
                 helpers.add("ashl")
             elif node.op == ">>>":

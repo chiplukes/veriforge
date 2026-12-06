@@ -3058,7 +3058,26 @@ base_expression: expression
 // NOTE: The condition uses binary_expression (not expression) to enforce
 //       that all binary operators bind tighter than the ternary operator.
 //       Parenthesised ternaries in the condition go through primary → expression.
-conditional_expression: binary_expression "?" attribute_instance* expression ":" expression
+conditional_expression: binary_expression "?" attribute_instance* expression ":" conditional_else
+// The false branch is no implication: `?:` binds tighter than `->`/`<->`
+// (IEEE 1800 table 11-2), so `a ? b : c -> d` is `(a ? b : c) -> d`. Its
+// trees are `expression`s, as before.
+// SUPPORT: YES
+conditional_else: binary_expression -> expression
+    | conditional_expression -> expression
+// SV: expression ::= ... | expression -> expression | expression <-> expression
+// PRIORITY: MEDIUM
+// SYNTHESIZABLE: YES
+// EXAMPLE: a -> b
+// EXAMPLE: a <-> b -> c
+// EXAMPLE: s ? a : b <-> c
+// SUPPORT: YES
+// NOTE: Logical implication and equivalence (IEEE 1800 11.4.7): the loosest
+//       binary operators, below `?:`, grouping right (`a -> b -> c` is
+//       `a -> (b -> c)`), so the left operand is no implication.
+implication_expression: (binary_expression | conditional_expression) implication_operator attribute_instance* expression
+// SUPPORT: YES
+implication_operator: OP_BINARY_LOGIC_IMPLY | OP_BINARY_LOGIC_EQUIV
 // BNF: constant_base_expression ::= constant_expression
 // PRIORITY: HIGH
 // SYNTHESIZABLE: YES
@@ -3082,7 +3101,18 @@ constant_base_expression: constant_expression
 // `A && 2 ? 1 : 0` as `A & (&2 ? 1 : 0)` -- wrong parameter values, silently.
 // The aliases keep the trees `constant_expression`.
 constant_expression: constant_binary_expression
-    | constant_binary_expression "?" attribute_instance* constant_expression ":" constant_expression
+    | constant_binary_expression "?" attribute_instance* constant_expression ":" constantconditional_else
+    | constant_implication_expression
+// (`?:`'s false branch is no implication, as in `conditional_expression`.)
+// SUPPORT: YES
+constantconditional_else: constant_binary_expression -> constant_expression
+    | constant_binary_expression "?" attribute_instance* constant_expression ":" constantconditional_else -> constant_expression
+// PRIORITY: MEDIUM
+// SYNTHESIZABLE: YES
+// EXAMPLE: A <-> B
+// SUPPORT: YES
+// (Its left operand is no implication either: a binary or `?:` expression.)
+constant_implication_expression: constantconditional_else implication_operator attribute_instance* constant_expression
 // PRIORITY: HIGH
 // SYNTHESIZABLE: YES
 // (No EXAMPLE: its trees are named `constant_expression`, whose examples cover it.)
@@ -3134,6 +3164,7 @@ dimension_constant_expression: constant_expression
 //       This eliminates the ambiguity in "a == b ? c : d".
 expression: binary_expression
     | conditional_expression
+    | implication_expression
 // SUPPORT: YES
 binary_expression: primary
     | unary_operator attribute_instance* primary
@@ -3383,6 +3414,8 @@ OP_BINARY_CASE_EQ: "==="
 OP_BINARY_CASE_NEQ: "!=="
 OP_BINARY_LOGIC_AND: "&&"
 OP_BINARY_LOGIC_OR: "||"
+OP_BINARY_LOGIC_IMPLY: "->"
+OP_BINARY_LOGIC_EQUIV: "<->"
 OP_BINARY_ARITH_POW: "**"
 OP_BINARY_RELATE_LESS: "<"
 OP_BINARY_RELATE_LEQ: "<="

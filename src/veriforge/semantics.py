@@ -177,6 +177,8 @@ _BINARY_CONST_OPS: dict[str, Callable[[int, int], int | None]] = {
     "!==": lambda a, b: 1 if a != b else 0,
     "&&": lambda a, b: 1 if (a != 0 and b != 0) else 0,
     "||": lambda a, b: 1 if (a != 0 or b != 0) else 0,
+    "->": lambda a, b: 1 if (a == 0 or b != 0) else 0,
+    "<->": lambda a, b: 1 if (a != 0) == (b != 0) else 0,
 }
 
 
@@ -422,7 +424,7 @@ def net_width(net: Net, env: Mapping[str, int] | None = None) -> int:
 
 # ── Self-determined width (IEEE 1364-2005 §5.4.1, Table 5-22) ──────────────
 
-_ONE_BIT_BINARY = frozenset({"==", "!=", "===", "!==", "<", "<=", ">", ">=", "&&", "||"})
+_ONE_BIT_BINARY = frozenset({"==", "!=", "===", "!==", "<", "<=", ">", ">=", "&&", "||", "->", "<->"})
 _ONE_BIT_UNARY = frozenset({"!", "&", "|", "^", "~&", "~|", "~^", "^~"})
 _LEFT_WIDTH_BINARY = frozenset({"<<", ">>", "<<<", ">>>"})
 

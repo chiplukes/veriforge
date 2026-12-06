@@ -661,6 +661,8 @@ def _build_const_single_child(
             return _build_constant_primary(child, source_file, callbacks)
         if child.data == "constant_expression":
             return _build_const_expr_inner(child, source_file, callbacks)
+        if child.data == "constant_implication_expression":
+            return _build_implication(child, source_file, callbacks)
         if child.data == "number":
             return _build_number(child, source_file)
         return _walk_for_expression(child, source_file, callbacks)
@@ -680,6 +682,8 @@ def _build_const_expr_child(
             return _build_const_expr_inner(node, source_file, callbacks)
         if node.data == "constant_primary":
             return _build_constant_primary(node, source_file, callbacks)
+        if node.data == "constant_implication_expression":
+            return _build_implication(node, source_file, callbacks)
         if node.data == "number":
             return _build_number(node, source_file)
         return _walk_for_expression(node, source_file, callbacks)
@@ -896,6 +900,8 @@ def _build_expression_special(
         result = _build_streaming_concatenation(tree, source_file, callbacks)
     elif tree.data == "conditional_expression":
         result = _build_conditional_expression(tree, source_file, callbacks)
+    elif tree.data in ("implication_expression", "constant_implication_expression"):
+        result = _build_implication(tree, source_file, callbacks)
     elif tree.data == "constant_primary":
         result = _build_constant_expression(tree, source_file, callbacks)
     elif tree.data == "string":
@@ -1402,6 +1408,18 @@ def _build_conditional_expression(
     true_expr = exprs[1] if len(exprs) > 1 else Identifier("?")
     false_expr = exprs[2] if len(exprs) > 2 else Identifier("?")  # noqa: PLR2004
     return TernaryOp(condition=cond, true_expr=true_expr, false_expr=false_expr, loc=loc)
+
+
+def _build_implication(tree: Tree, source_file: str | None, callbacks: _ExpressionCallbacks) -> BinaryOp:
+    """``a -> b``/``a <-> b`` (IEEE 1800 11.4.7) as a BinaryOp; the right
+    operand holds any further implication (they group right)."""
+    operands = [c for c in tree.children if isinstance(c, Tree) and c.data not in _IMPLICATION_SKIP]
+    op = next(c for c in tree.children if isinstance(c, Tree) and c.data == "implication_operator")
+    left, right = (callbacks.build_expression(each, source_file) for each in operands)
+    return BinaryOp(op=_collect_text(op).strip(), left=left, right=right, loc=_loc_from_tree(tree, source_file))
+
+
+_IMPLICATION_SKIP = frozenset({"implication_operator", "attribute_instance"})
 
 
 def _build_range_select(

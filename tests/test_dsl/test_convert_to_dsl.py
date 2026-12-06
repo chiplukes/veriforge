@@ -1287,3 +1287,21 @@ class TestImportCollection:
         )
         code = module_to_dsl(mod)
         assert "unsigned" in code.split("\n")[0]
+
+    def test_implication_and_equivalence(self):
+        # (`a -> b` is `!a || b` and `a <-> b` `!a == !b`, IEEE 1800 11.4.7;
+        # both were `unsupported("operator ...")`.)
+        mod = _parse_module(
+            verilog_parser(start="module_declaration"),
+            """
+            module implication(input a, input b, input c, output x, output y);
+                assign x = a -> b -> c;
+                assign y = a <-> b;
+            endmodule
+            """,
+        )
+        code = module_to_dsl(mod)
+        assert "from veriforge.dsl import Module, lnot, lor" in code
+        assert "m.assign(x, lor(lnot(a), (lor(lnot(b), c))))" in code
+        assert "m.assign(y, lnot(a) == lnot(b))" in code
+        assert len(_exec_dsl(code).continuous_assigns) == 2
