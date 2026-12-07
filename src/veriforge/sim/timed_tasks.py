@@ -32,6 +32,7 @@ from veriforge.model.statements import (
     DelayControl,
     EventControl,
     EventTrigger,
+    ParBlock,
     SeqBlock,
     Statement,
     TaskEnable,
@@ -92,6 +93,8 @@ def _make_static(module: Module, task: TaskDecl) -> None:
     """Give *task*'s ports and locals module storage, renaming them in its body."""
     from .sv_functions import iter_nodes  # noqa: PLC0415
 
+    from .sv_functions import lower_dynamic_initializers  # noqa: PLC0415
+
     renames: dict[str, str] = {}
     for port in task.ports:
         renames[port.name] = _storage(task, port.name)
@@ -99,12 +102,21 @@ def _make_static(module: Module, task: TaskDecl) -> None:
     for var in task.locals:
         hoisted = copy.copy(var)
         hoisted.name = _storage(task, var.name)
-        hoisted.initial_value = None  # (per-call initializers are body statements)
+        # (A per-call initializer is a body statement already, and its
+        # local's initial_value None; a static local's is kept, set once.)
         renames[var.name] = hoisted.name
         module.variables.append(hoisted)
+    statics = {renames[v.name] for v in task.locals if v.initial_value is not None}
+    if statics:
+        lower_dynamic_initializers(module, only=statics)
     task.locals = []
     if task.body is not None:
         for node in iter_nodes(task.body, set()):
+            if task.is_automatic and isinstance(node, (SeqBlock, ParBlock)):
+                # (Inlined into a process, a block's locals would default to
+                # static there: their initializers would run once, not per call.)
+                for local in node.local_vars:
+                    local.lifetime = local.lifetime or "automatic"
             if isinstance(node, Identifier) and not node.hierarchy and node.name in renames:
                 node.name = renames[node.name]
             elif isinstance(node, EventTrigger) and node.event in renames:

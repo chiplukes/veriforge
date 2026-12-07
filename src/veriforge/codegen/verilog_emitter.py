@@ -280,7 +280,8 @@ def _emit_module(module: Module, *, indent: str, emit_comments: bool) -> str:  #
 
     # Module header
     keyword = "interface" if isinstance(module, Interface) else "module"
-    header = f"{keyword} {emit_name(module.name)}"
+    lifetime = f"{module.lifetime} " if getattr(module, "lifetime", None) else ""
+    header = f"{keyword} {lifetime}{emit_name(module.name)}"
 
     # Parameter port list
     param_ports = [p for p in module.parameters if not p.is_local or p.in_port_list]
@@ -826,10 +827,11 @@ def _inline_anonymous_types(module: Module, indent: str) -> dict[str, str]:
 def _emit_variable(var: Variable, indent: str, *, type_text: str | None = None) -> str:
     """Emit a variable declaration (*type_text*: an anonymous type, printed
     in place of its invented name)."""
+    lifetime = f"{var.lifetime} " if getattr(var, "lifetime", None) else ""
     if var.type_name:
-        parts = [f"{indent}{type_text or var.type_name}"]
+        parts = [f"{indent}{lifetime}{type_text or var.type_name}"]
     else:
-        parts = [f"{indent}{var.kind.value}"]
+        parts = [f"{indent}{lifetime}{var.kind.value}"]
         # Only where it differs from the kind's default (`integer` is signed).
         if var.signed and var.kind not in SIGNED_KINDS:
             parts.append("signed")
@@ -1930,6 +1932,8 @@ def function_header(fn: FunctionDecl) -> str:
     parts = ["function"]
     if fn.is_automatic:
         parts.append("automatic")
+    elif fn.is_static:
+        parts.append("static")
     if fn.return_type:
         parts.append(fn.return_type)  # (its resolved width is not emitted as well)
     elif fn.return_kind:
@@ -1959,6 +1963,8 @@ def _emit_task_decl(tk: TaskDecl, indent: str, current_indent: str) -> str:
     parts = [f"{current_indent}task"]
     if tk.is_automatic:
         parts.append("automatic")
+    elif tk.is_static:
+        parts.append("static")
     parts.append(tk.name)
     lines: list[str] = []
 
@@ -1984,16 +1990,10 @@ def _emit_task_decl(tk: TaskDecl, indent: str, current_indent: str) -> str:
 
 def _emit_tf_locals(local_vars: list[Variable], indent: str) -> list[str]:
     """Function/task-local declarations (they used to be left out, so the
-    emitted Verilog referenced undeclared names). Initializers are already
-    statements at the top of the body (see the parser), so none here."""
-    out = []
-    for var in local_vars:
-        init, var.initial_value = var.initial_value, None
-        try:
-            out.append(_emit_variable(var, indent))
-        finally:
-            var.initial_value = init
-    return out
+    emitted Verilog referenced undeclared names). An automatic local's
+    initializer is already a statement at the top of the body (see the
+    parser); a static one's is kept, set once (`local_initializer_statements`)."""
+    return [_emit_variable(var, indent) for var in local_vars]
 
 
 # ---- Generate construct emission ----

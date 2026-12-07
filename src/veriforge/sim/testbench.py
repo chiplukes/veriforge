@@ -29,6 +29,7 @@ from .elaborate import (
     expand_array_concat_operands,
     flatten_module,
     materialize_process_locals,
+    resolve_subprogram_lifetimes,
     declare_implicit_nets,
     resolve_sv_imports,
     _resolve_parameterized_widths,
@@ -289,6 +290,7 @@ class Simulator:  # cm:a5c8f4
             resolve_parameter_signedness(pkg)  # type: ignore[arg-type]  # (their parameters are imported as they are)
         for each in design.modules if design is not None else [module]:
             lower_logical_implications(each)  # (`->`, `<->`: `||`, `==` for every later pass)
+            resolve_subprogram_lifetimes(each)  # (`module automatic`: before any pass copies a subprogram)
             resolve_sv_imports(each, design)  # (first: imported enum typedefs, for lower_enum_methods)
             resolve_parameter_signedness(each)  # (after resolve_sv_imports: a value may name a package's)
             lower_enum_methods(each)  # (before lower_strings: `v.name()` is a string)

@@ -149,7 +149,8 @@ class VerilogFormatter:
             lines.extend(self._leading_comments(module))
 
         # Module header ---
-        header = f"module {emit_name(module.name)}"
+        lifetime = f"{module.lifetime} " if module.lifetime else ""
+        header = f"module {lifetime}{emit_name(module.name)}"
 
         # Parameter port list
         param_ports = [p for p in module.parameters if not p.is_local or p.in_port_list]
@@ -717,6 +718,8 @@ class VerilogFormatter:
         parts = [f"{ci}task"]
         if tk.is_automatic:
             parts.append("automatic")
+        elif tk.is_static:
+            parts.append("static")
         parts.append(tk.name)
 
         lines: list[str] = []

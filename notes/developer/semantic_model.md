@@ -156,6 +156,7 @@ for all design content.
 | `initial_blocks` | `list[InitialBlock]` | `initial` blocks, and `final` blocks (`FinalBlock`, a subclass) in source order |
 | `functions` | `list[FunctionDecl]` | Function declarations |
 | `tasks` | `list[TaskDecl]` | Task declarations |
+| `lifetime` | `str \| None` | `module automatic` / `module static`: the default lifetime of its tasks and functions (`None`: not written, static) |
 | `generate_blocks` | `list[...]` | Generate for/if/case + genvar decls |
 | `specify_blocks` | `list[SpecifyBlock]` | Specify timing blocks (opaque) |
 | `typedefs` | `list[TypedefDecl]` | typedef/enum/struct/union declarations |
@@ -217,7 +218,8 @@ A register or other variable: `reg [7:0] count`, `integer i`, `real voltage`.
 | `width` | `Range \| None` | Bit range |
 | `signed` | `bool` | Signed declaration |
 | `dimensions` | `list[Range]` | Memory array dimensions |
-| `initial_value` | `Expression \| None` | Initial value |
+| `initial_value` | `Expression \| None` | Initial value. A subprogram local's only when it is static (set once, at time 0); an automatic local's initializer is a statement at the top of the body instead (`local_initializer_statements`) |
+| `lifetime` | `str \| None` | A block or subprogram local's written `static`/`automatic` (`None`: the enclosing scope's default) |
 | `drivers` | `list[Driver]` | What writes this variable (populated by analysis) |
 | `loads` | `list[Load]` | What reads this variable (populated by analysis) |
 
@@ -385,6 +387,8 @@ form a tree structure that mirrors the source nesting.
 | `return_range` | `Range \| None` | Return bit width |
 | `return_kind` | `str \| None` | `"integer"`, `"real"`, or `None` |
 | `is_automatic` | `bool` | Automatic (re-entrant) function |
+| `is_static` | `bool` | `function static` written (neither flag: the module's default) |
+| `static_storage` | `list[Variable]` | Simulation only: its static locals after `materialize_process_locals` moved them to module variables, for constant evaluation |
 | `ports` | `list[Port]` | Function input ports |
 | `body` | `Statement \| None` | Function body |
 
@@ -396,6 +400,7 @@ form a tree structure that mirrors the source nesting.
 |-------|------|-------------|
 | `name` | `str` | Task name |
 | `is_automatic` | `bool` | Automatic (re-entrant) task |
+| `is_static` | `bool` | `task static` written |
 | `ports` | `list[Port]` | Task ports (input/output/inout) |
 | `body` | `Statement \| None` | Task body |
 

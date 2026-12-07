@@ -70,8 +70,8 @@ description: module_declaration
 // PRIORITY: HIGH
 // SYNTHESIZABLE: YES
 // EXAMPLE: module adder #(parameter W=8) (input [W-1:0] a, b, output [W-1:0] sum); assign sum = a + b; endmodule
-module_declaration: attribute_instance* KW_MODULE MODULE_IDENTIFIER package_import_declaration* module_parameter_port_list? list_of_ports ";" _TIMEUNITS* module_item* KW_ENDMODULE _END_LABEL?
-    | attribute_instance* KW_MODULE MODULE_IDENTIFIER package_import_declaration* module_parameter_port_list? list_of_port_declarations? ";" _TIMEUNITS* non_port_module_item* KW_ENDMODULE _END_LABEL?
+module_declaration: attribute_instance* KW_MODULE _lifetime? MODULE_IDENTIFIER package_import_declaration* module_parameter_port_list? list_of_ports ";" _TIMEUNITS* module_item* KW_ENDMODULE _END_LABEL?
+    | attribute_instance* KW_MODULE _lifetime? MODULE_IDENTIFIER package_import_declaration* module_parameter_port_list? list_of_port_declarations? ";" _TIMEUNITS* non_port_module_item* KW_ENDMODULE _END_LABEL?
 
 // SV: package_import_declaration ::= import package_import_item { , package_import_item } ;
 // SV: package_import_item ::= package_identifier :: identifier | package_identifier :: *
@@ -96,7 +96,7 @@ package_import_item: IDENTIFIER "::" "*"
 // SYNTHESIZABLE: YES
 // EXAMPLE: interface my_bus; logic [7:0] data; modport master(output data); endinterface
 // SUPPORT: YES
-interface_declaration: attribute_instance* KW_INTERFACE MODULE_IDENTIFIER module_parameter_port_list? list_of_port_declarations? ";" _TIMEUNITS* interface_item* KW_ENDINTERFACE _END_LABEL?
+interface_declaration: attribute_instance* KW_INTERFACE _lifetime? MODULE_IDENTIFIER module_parameter_port_list? list_of_port_declarations? ";" _TIMEUNITS* interface_item* KW_ENDINTERFACE _END_LABEL?
 
 // SV: interface_item ::= module_or_generate_item | modport_declaration
 // PRIORITY: HIGH
@@ -694,7 +694,7 @@ sv_type_declaration: SV_TYPE_NAME dimension* sv_type_var_id ("," sv_type_var_id)
     | scoped_identifier dimension* sv_type_var_id ("," sv_type_var_id)* ";"
 // A type name is never a keyword: with an initializer allowed, `assign y = q;`
 // would otherwise also parse as a declaration of `y` with type `assign`.
-SV_TYPE_NAME: /(?!(?:const|var|pulsestyle_ondetect|pulsestyle_onevent|noshowcancelled|showcancelled|always_latch|endinterface|endprimitive|always_comb|endfunction|endgenerate|macromodule|endpackage|endspecify|localparam|always_ff|automatic|endconfig|endmodule|interface|kw_notif1|parameter|primitive|specparam|deassign|defparam|endtable|function|generate|instance|priority|pulldown|realtime|rtranif0|rtranif1|scalared|shortint|unsigned|vectored|default|disable|endcase|endtask|forever|include|initial|final|integer|liblist|library|longint|modport|negedge|package|posedge|release|specify|strong0|strong1|supply0|supply1|tranif0|tranif1|typedef|unique0|always|assign|bufif0|bufif1|config|design|export|genvar|highz0|highz1|ifnone|import|inside|medium|module|notif0|output|packed|pullup|repeat|return|break|continue|signed|struct|triand|trireg|unique|begin|casex|casez|event|force|inout|input|large|logic|pull0|pull1|rcmos|rnmos|rpmos|rtran|small|table|trior|union|uwire|weak0|weak1|while|byte|case|cell|cmos|edge|else|enum|fork|join_any|join_none|join|nand|nmos|pmos|real|task|time|tran|tri0|tri1|void|wait|wand|wire|xnor|and|bit|buf|end|for|int|nor|not|reg|tri|use|wor|xor|if|or)(?![a-zA-Z0-9_$]))[a-zA-Z_][a-zA-Z0-9_$]*/
+SV_TYPE_NAME: /(?!(?:const|var|pulsestyle_ondetect|pulsestyle_onevent|noshowcancelled|showcancelled|always_latch|endinterface|endprimitive|always_comb|endfunction|endgenerate|macromodule|endpackage|endspecify|localparam|always_ff|automatic|endconfig|endmodule|interface|kw_notif1|parameter|primitive|specparam|deassign|defparam|endtable|function|generate|instance|priority|pulldown|realtime|rtranif0|rtranif1|scalared|shortint|unsigned|vectored|default|disable|endcase|endtask|forever|include|initial|final|static|integer|liblist|library|longint|modport|negedge|package|posedge|release|specify|strong0|strong1|supply0|supply1|tranif0|tranif1|typedef|unique0|always|assign|bufif0|bufif1|config|design|export|genvar|highz0|highz1|ifnone|import|inside|medium|module|notif0|output|packed|pullup|repeat|return|break|continue|signed|struct|triand|trireg|unique|begin|casex|casez|event|force|inout|input|large|logic|pull0|pull1|rcmos|rnmos|rpmos|rtran|small|table|trior|union|uwire|weak0|weak1|while|byte|case|cell|cmos|edge|else|enum|fork|join_any|join_none|join|nand|nmos|pmos|real|task|time|tran|tri0|tri1|void|wait|wand|wire|xnor|and|bit|buf|end|for|int|nor|not|reg|tri|use|wor|xor|if|or)(?![a-zA-Z0-9_$]))[a-zA-Z_][a-zA-Z0-9_$]*/
 // SUPPORT: YES
 sv_type_var_id: VARIABLE_IDENTIFIER dimension* ( "=" expression )?  // `n_t s = '{a: 1, b: 2};` (IEEE: any expression)
 
@@ -1007,8 +1007,8 @@ range: "[" msb_constant_expression ":" lsb_constant_expression "]"
 // SYNTHESIZABLE: YES
 // EXAMPLE: function automatic [7:0] add; input [7:0] a, b; begin add = a + b; end endfunction
 // SUPPORT: YES
-function_declaration: KW_FUNCTION KW_AUTOMATIC? function_range_or_type? FUNCTION_IDENTIFIER ";" function_item_declaration function_item_declaration* function_statement* KW_ENDFUNCTION _END_LABEL?
-    | KW_FUNCTION KW_AUTOMATIC? function_range_or_type? FUNCTION_IDENTIFIER "(" function_port_list? ")" ";" block_item_declaration* function_statement* KW_ENDFUNCTION _END_LABEL?
+function_declaration: KW_FUNCTION _lifetime? function_range_or_type? FUNCTION_IDENTIFIER ";" function_item_declaration function_item_declaration* function_statement* KW_ENDFUNCTION _END_LABEL?
+    | KW_FUNCTION _lifetime? function_range_or_type? FUNCTION_IDENTIFIER "(" function_port_list? ")" ";" block_item_declaration* function_statement* KW_ENDFUNCTION _END_LABEL?
 
 // BNF: function_item_declaration ::=
 //     block_item_declaration
@@ -1083,8 +1083,8 @@ function_range_or_type: (KW_SIGNED | _KW_UNSIGNED)? range?
 // EXAMPLE: task automatic delay_10; #10; endtask
 // SUPPORT: YES
 // SV (IEEE 1800 13.3): any number of statements, no begin/end needed.
-task_declaration: KW_TASK KW_AUTOMATIC? TASK_IDENTIFIER ";" task_item_declaration* statement_or_null* KW_ENDTASK _END_LABEL?
-    | KW_TASK KW_AUTOMATIC? TASK_IDENTIFIER "(" task_port_list? ")" ";" block_item_declaration* statement_or_null* KW_ENDTASK _END_LABEL?
+task_declaration: KW_TASK _lifetime? TASK_IDENTIFIER ";" task_item_declaration* statement_or_null* KW_ENDTASK _END_LABEL?
+    | KW_TASK _lifetime? TASK_IDENTIFIER "(" task_port_list? ")" ";" block_item_declaration* statement_or_null* KW_ENDTASK _END_LABEL?
 
 // BNF: task_item_declaration ::=
 //     block_item_declaration
@@ -1187,29 +1187,37 @@ task_port_type: KW_INTEGER | KW_REAL | KW_REALTIME | KW_TIME
 // SYNTHESIZABLE: PARTIAL
 // EXAMPLE: reg signed [7:0] temp;
 // EXAMPLE: integer count;
+// EXAMPLE: static int count = 0;
 // SUPPORT: YES
-block_item_declaration: attribute_instance* KW_REG (KW_SIGNED | _KW_UNSIGNED)? range? list_of_block_variable_identifiers ";"
-    | attribute_instance* KW_INTEGER _signing? list_of_block_variable_identifiers ";"
-    | attribute_instance* KW_TIME list_of_block_variable_identifiers ";"
-    | attribute_instance* KW_REAL list_of_block_real_identifiers ";"
-    | attribute_instance* KW_REALTIME list_of_block_real_identifiers ";"
+block_item_declaration: attribute_instance* _lifetime? KW_REG (KW_SIGNED | _KW_UNSIGNED)? range? list_of_block_variable_identifiers ";"
+    | attribute_instance* _lifetime? KW_INTEGER _signing? list_of_block_variable_identifiers ";"
+    | attribute_instance* _lifetime? KW_TIME list_of_block_variable_identifiers ";"
+    | attribute_instance* _lifetime? KW_REAL list_of_block_real_identifiers ";"
+    | attribute_instance* _lifetime? KW_REALTIME list_of_block_real_identifiers ";"
     | attribute_instance* event_declaration
     | attribute_instance* local_parameter_declaration ";"
     | attribute_instance* parameter_declaration ";"
-    | attribute_instance* KW_LOGIC (KW_SIGNED | _KW_UNSIGNED)? range? list_of_block_variable_identifiers ";"
-    | attribute_instance* KW_BIT (KW_SIGNED | _KW_UNSIGNED)? range? list_of_block_variable_identifiers ";"
-    | attribute_instance* KW_INT _signing? list_of_block_variable_identifiers ";"
-    | attribute_instance* KW_BYTE _signing? list_of_block_variable_identifiers ";"
-    | attribute_instance* KW_SHORTINT _signing? list_of_block_variable_identifiers ";"
-    | attribute_instance* KW_LONGINT _signing? list_of_block_variable_identifiers ";"
-    | attribute_instance* TYPE_IDENTIFIER list_of_block_variable_identifiers ";"
-    | attribute_instance* scoped_identifier list_of_block_variable_identifiers ";"
+    | attribute_instance* _lifetime? KW_LOGIC (KW_SIGNED | _KW_UNSIGNED)? range? list_of_block_variable_identifiers ";"
+    | attribute_instance* _lifetime? KW_BIT (KW_SIGNED | _KW_UNSIGNED)? range? list_of_block_variable_identifiers ";"
+    | attribute_instance* _lifetime? KW_INT _signing? list_of_block_variable_identifiers ";"
+    | attribute_instance* _lifetime? KW_BYTE _signing? list_of_block_variable_identifiers ";"
+    | attribute_instance* _lifetime? KW_SHORTINT _signing? list_of_block_variable_identifiers ";"
+    | attribute_instance* _lifetime? KW_LONGINT _signing? list_of_block_variable_identifiers ";"
+    | attribute_instance* _lifetime? TYPE_IDENTIFIER list_of_block_variable_identifiers ";"
+    | attribute_instance* _lifetime? scoped_identifier list_of_block_variable_identifiers ";"
+
+// SV (IEEE 1800 6.21): lifetime ::= static | automatic -- on a module,
+// interface, task, function or block variable (`module automatic m;`,
+// `task static t;`, `static int n = 0;`). Inlined: the transforms read the
+// KW_STATIC/KW_AUTOMATIC token among their parent's children. (No EXAMPLE:
+// an inlined rule can't be a start symbol; block_item_declaration has one.)
+_lifetime: KW_STATIC | KW_AUTOMATIC
 
 // A user-defined type name in a block declaration -- never a keyword: with a
 // plain IDENTIFIER, a function's scalar `input j;` also parsed as a local
 // variable `j` of "type" `input`, so the argument was never bound, and (once
 // a function body could be empty) `return x;` as a variable `x` of type `return`.
-TYPE_IDENTIFIER: /(?!(?:ref|const|var|pulsestyle_ondetect|pulsestyle_onevent|noshowcancelled|showcancelled|always_latch|endinterface|endprimitive|always_comb|endfunction|endgenerate|macromodule|endpackage|endspecify|localparam|always_ff|automatic|endconfig|endmodule|interface|kw_notif1|parameter|primitive|specparam|deassign|defparam|endtable|function|generate|instance|priority|pulldown|realtime|rtranif0|rtranif1|scalared|shortint|unsigned|vectored|default|disable|endcase|endtask|forever|include|initial|final|integer|liblist|library|longint|modport|negedge|package|posedge|release|specify|strong0|strong1|supply0|supply1|tranif0|tranif1|typedef|unique0|always|assign|bufif0|bufif1|config|design|export|genvar|highz0|highz1|ifnone|import|inside|medium|module|notif0|output|packed|pullup|repeat|return|break|continue|signed|struct|triand|trireg|unique|begin|casex|casez|event|force|inout|input|large|logic|pull0|pull1|rcmos|rnmos|rpmos|rtran|small|table|trior|union|uwire|weak0|weak1|while|byte|case|cell|cmos|edge|else|enum|fork|join_any|join_none|join|nand|nmos|pmos|real|task|time|tran|tri0|tri1|void|wait|wand|wire|xnor|and|bit|buf|end|for|int|nor|not|reg|tri|use|wor|xor|if|or)(?![a-zA-Z0-9_$]))[a-zA-Z_][a-zA-Z0-9_$]*/
+TYPE_IDENTIFIER: /(?!(?:ref|const|var|pulsestyle_ondetect|pulsestyle_onevent|noshowcancelled|showcancelled|always_latch|endinterface|endprimitive|always_comb|endfunction|endgenerate|macromodule|endpackage|endspecify|localparam|always_ff|automatic|endconfig|endmodule|interface|kw_notif1|parameter|primitive|specparam|deassign|defparam|endtable|function|generate|instance|priority|pulldown|realtime|rtranif0|rtranif1|scalared|shortint|unsigned|vectored|default|disable|endcase|endtask|forever|include|initial|final|static|integer|liblist|library|longint|modport|negedge|package|posedge|release|specify|strong0|strong1|supply0|supply1|tranif0|tranif1|typedef|unique0|always|assign|bufif0|bufif1|config|design|export|genvar|highz0|highz1|ifnone|import|inside|medium|module|notif0|output|packed|pullup|repeat|return|break|continue|signed|struct|triand|trireg|unique|begin|casex|casez|event|force|inout|input|large|logic|pull0|pull1|rcmos|rnmos|rpmos|rtran|small|table|trior|union|uwire|weak0|weak1|while|byte|case|cell|cmos|edge|else|enum|fork|join_any|join_none|join|nand|nmos|pmos|real|task|time|tran|tri0|tri1|void|wait|wand|wire|xnor|and|bit|buf|end|for|int|nor|not|reg|tri|use|wor|xor|if|or)(?![a-zA-Z0-9_$]))[a-zA-Z_][a-zA-Z0-9_$]*/
 
 // BNF: list_of_block_variable_identifiers ::= block_variable_type { , block_variable_type }
 // PRIORITY: HIGH
@@ -4031,6 +4039,7 @@ KW_SMALL: /small(?![a-zA-Z0-9_$])/
 KW_SPECIFY: /specify(?![a-zA-Z0-9_$])/
 KW_STRUCT: /struct(?![a-zA-Z0-9_$])/
 KW_SPECPARAM: /specparam(?![a-zA-Z0-9_$])/
+KW_STATIC: /static(?![a-zA-Z0-9_$])/
 KW_STRONG0: /strong0(?![a-zA-Z0-9_$])/
 KW_STRONG1: /strong1(?![a-zA-Z0-9_$])/
 KW_SUPPLY0: /supply0(?![a-zA-Z0-9_$])/

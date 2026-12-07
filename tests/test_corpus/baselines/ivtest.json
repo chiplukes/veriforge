@@ -7098,16 +7098,40 @@
    }
   },
   "ivltests/func_init_var1": {
-   "parse": "UnexpectedCharacters: No terminal matches 'a' in the current parser context, at line 4 col 14",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/func_init_var2": {
-   "parse": "UnexpectedCharacters: No terminal matches 't' in the current parser context, at line 1 col 15",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/func_init_var3": {
-   "parse": "UnexpectedCharacters: No terminal matches 't' in the current parser context, at line 1 col 18",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/function1": {
    "parse": null,
@@ -21586,8 +21610,16 @@
    }
   },
   "ivltests/sv_var_init2": {
-   "parse": "UnexpectedCharacters: No terminal matches 'i' in the current parser context, at line 6 col 18",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/sv_wildcard_import1": {
    "parse": "UnexpectedCharacters: No terminal matches 's' in the current parser context, at line 12 col 1",
@@ -21786,16 +21818,40 @@
    }
   },
   "ivltests/task_init_var1": {
-   "parse": "UnexpectedCharacters: No terminal matches 'a' in the current parser context, at line 4 col 14",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/task_init_var2": {
-   "parse": "UnexpectedCharacters: No terminal matches 't' in the current parser context, at line 1 col 15",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/task_init_var3": {
-   "parse": "UnexpectedCharacters: No terminal matches 't' in the current parser context, at line 1 col 18",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/task_inpad": {
    "parse": null,

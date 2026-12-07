@@ -74,6 +74,7 @@ class _FunctionTaskCallbacks:
 class _FunctionContext:
     name: str = ""
     is_automatic: bool = False
+    is_static: bool = False
     return_range: Range | None = None
     return_kind: str | None = None
     return_type: str | None = None  # a typedef name (`function automatic b_t f(...)`)
@@ -90,6 +91,7 @@ class _BlockVarContext:
     signed: bool | None = None  # None: the kind's default (see Variable)
     type_name: str | None = None
     decl_list: Tree | None = None
+    lifetime: str | None = None
 
 
 @dataclass
@@ -116,13 +118,17 @@ def _extract_function_declaration(
                 ctx.name = str(child)
             elif child.type == "KW_AUTOMATIC":
                 ctx.is_automatic = True
+            elif child.type == "KW_STATIC":
+                ctx.is_static = True
         elif isinstance(child, Tree):
             _update_function_context(ctx, child, source_file, callbacks)
 
     if not ctx.name:
         return None
 
-    body = _combine_function_body(ctx.body_statements, loc)
+    scope = {ctx.name, *(p.name for p in ctx.ports), *(v.name for v in ctx.local_vars)}
+    inits = local_initializer_statements(ctx.local_vars, scope, automatic=ctx.is_automatic)
+    body = _combine_function_body([*inits, *ctx.body_statements], loc)
     func = FunctionDecl(
         name=ctx.name,
         return_range=ctx.return_range,
@@ -130,6 +136,7 @@ def _extract_function_declaration(
         return_type=ctx.return_type,
         signed=ctx.signed,
         is_automatic=ctx.is_automatic,
+        is_static=ctx.is_static,
         ports=ctx.ports,
         local_vars=ctx.local_vars,
         body=body,
@@ -172,9 +179,40 @@ def _extend_block_items(
     source_file: str | None,
     callbacks: _FunctionTaskCallbacks,
 ) -> None:
-    decl_vars, init_stmts = _extract_function_block_items(child, source_file, callbacks)
-    ctx.local_vars.extend(decl_vars)
-    ctx.body_statements.extend(init_stmts)
+    # (Their initializers become statements at the end, once the lifetime is known.)
+    ctx.local_vars.extend(_extract_block_item_variables(child, source_file, callbacks))
+
+
+# cm:5c71e2
+def local_initializer_statements(
+    variables: list[Variable], scope: set[str], *, automatic: bool
+) -> list[BlockingAssign]:
+    """Per-call initializers of subprogram locals, as statements for the top
+    of its body, in declaration order; each such local's `initial_value` is
+    cleared.
+
+    A local is automatic when declared so, or with no lifetime of its own in
+    an automatic subprogram (IEEE 1800 6.21). A static local keeps its
+    `initial_value`: it is set once, at time 0, and keeps its value between
+    calls (`static int n = 0; n++;` counts calls; Icarus, as for an
+    initializer with no written lifetime in a static subprogram). An
+    initializer reading a name of *scope* (the ports, the other locals) is
+    per call even so, as it can't be evaluated before the call.
+    """
+    statements: list[BlockingAssign] = []
+    for var in variables:
+        if var.initial_value is None:
+            continue
+        lifetime = var.lifetime or ("automatic" if automatic else "static")
+        if lifetime == "static" and not _reads_any(var.initial_value, scope):
+            continue
+        statements.append(BlockingAssign(lhs=Identifier(var.name, loc=var.loc), rhs=var.initial_value, loc=var.loc))
+        var.initial_value = None
+    return statements
+
+
+def _reads_any(expr: Expression, names: set[str]) -> bool:
+    return any(isinstance(n, Identifier) and not n.hierarchy and n.name in names for n in expr.walk())
 
 
 def _combine_function_body(body_statements: list[Statement], loc) -> Statement | None:
@@ -323,6 +361,8 @@ def _collect_block_var_context(
 def _update_block_var_token(ctx: _BlockVarContext, token: Token) -> None:
     if token.type in _BLOCK_KIND_TOKENS:
         ctx.decl_kind = _BLOCK_KIND_TOKENS[token.type]
+    elif token.type in ("KW_STATIC", "KW_AUTOMATIC"):
+        ctx.lifetime = str(token)
     elif token.type == "KW_SIGNED":
         ctx.signed = True
     elif token.type == "KW_UNSIGNED":
@@ -363,6 +403,7 @@ def _extract_block_variable(
         dimensions=dims,
         initial_value=init_expr,
         type_name=ctx.type_name,
+        lifetime=ctx.lifetime,
         loc=loc,
     )
 
@@ -542,9 +583,9 @@ def _extract_task_declaration(
     """Extract a TaskDecl from a task_declaration parse tree."""
     name = ""
     is_automatic = False
+    is_static = False
     ports: list[Port] = []
     local_vars: list[Variable] = []
-    init_statements: list[Statement] = []
     statements: list[Statement] = []
     loc = _loc_from_tree(tree, source_file)
 
@@ -554,6 +595,8 @@ def _extract_task_declaration(
                 name = str(child)
             elif child.type == "KW_AUTOMATIC":
                 is_automatic = True
+            elif child.type == "KW_STATIC":
+                is_static = True
         elif isinstance(child, Tree):
             if child.data == "task_port_list":
                 ports.extend(_extract_tf_ports(child, source_file, callbacks))
@@ -572,9 +615,7 @@ def _extract_task_declaration(
                     ]
                 )
                 for block in blocks:
-                    decl_vars, inits = _extract_function_block_items(block, source_file, callbacks)
-                    local_vars.extend(decl_vars)
-                    init_statements.extend(inits)
+                    local_vars.extend(_extract_block_item_variables(block, source_file, callbacks))
             elif child.data == "statement_or_null":
                 stmt = callbacks.extract_statement(child, source_file)
                 if stmt is not None:
@@ -583,8 +624,18 @@ def _extract_task_declaration(
     if not name:
         return None
 
+    scope = {name, *(p.name for p in ports), *(v.name for v in local_vars)}
+    init_statements = local_initializer_statements(local_vars, scope, automatic=is_automatic)
     body = _combine_function_body([*init_statements, *statements], loc)
-    task = TaskDecl(name=name, is_automatic=is_automatic, ports=ports, local_vars=local_vars, body=body, loc=loc)
+    task = TaskDecl(
+        name=name,
+        is_automatic=is_automatic,
+        is_static=is_static,
+        ports=ports,
+        local_vars=local_vars,
+        body=body,
+        loc=loc,
+    )
     for port in ports:
         port.parent = task
     for variable in local_vars:

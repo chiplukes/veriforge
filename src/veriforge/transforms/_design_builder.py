@@ -344,8 +344,17 @@ def _build_module(
     module.typedefs = ctx.typedefs
     module.imports = ctx.imports
     module.defparams = ctx.defparams
+    module.lifetime = _header_lifetime(tree)
     _attach_module_children(module, ctx)
     return module
+
+
+def _header_lifetime(tree: Tree) -> str | None:
+    """`module automatic m;`: the lifetime keyword of a module or interface header."""
+    for child in tree.children:
+        if isinstance(child, Token) and child.type in ("KW_STATIC", "KW_AUTOMATIC"):
+            return str(child)
+    return None
 
 
 def _localize_body_parameters(parameters: list[Parameter], header_params: list[Parameter]) -> None:
@@ -528,6 +537,7 @@ def _build_interface(
     iface.tasks = ctx.tasks
     iface.generate_blocks = ctx.generate_blocks
     iface.defparams = ctx.defparams
+    iface.lifetime = _header_lifetime(tree)
     _attach_module_children(iface, ctx)
     for modport in modports:
         modport.parent = iface

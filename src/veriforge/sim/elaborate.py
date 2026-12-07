@@ -264,12 +264,14 @@ def materialize_process_locals(module: Module) -> Module:
     """
     existing_names = _submodule_signal_names(module)
     counter = 0
+    before_static = {v.name for v in module.variables if v.initial_value is not None}
 
     for idx, block in enumerate(module.always_blocks):
         counter = _materialize_stmt_process_locals(module, block.body, f"ab{idx}", existing_names, counter)
 
     for idx, block in enumerate(module.initial_blocks):
         counter = _materialize_stmt_process_locals(module, block.body, f"ib{idx}", existing_names, counter)
+    static_inits: set[str] = {v.name for v in module.variables if v.initial_value is not None} - before_static
 
     # Keep subprogram locals in their own declarations, not module state.
     # Besides preserving lexical shadowing, this gives every engine the
@@ -282,9 +284,81 @@ def materialize_process_locals(module: Module) -> Module:
             *(p.name for p in subprogram.ports),
             *(v.name for v in subprogram.locals),
         }
-        counter = _materialize_stmt_process_locals(local_scope, subprogram.body, f"tf{idx}", names, counter)
+        counter = _materialize_stmt_process_locals(
+            local_scope,
+            subprogram.body,
+            f"tf{idx}",
+            names,
+            counter,
+            automatic=subprogram.is_automatic,
+            outer=frozenset(names - existing_names),
+        )
         subprogram.locals.extend(local_scope.variables)
 
+    for function in module.functions:
+        static_inits |= _hoist_static_function_locals(module, function, existing_names)
+    if static_inits:
+        from .sv_functions import lower_dynamic_initializers  # noqa: PLC0415  (import cycle)
+
+        lower_dynamic_initializers(module, only=static_inits)
+    return module
+
+
+def _hoist_static_function_locals(module: Module, function: FunctionDecl, existing_names: set[str]) -> set[str]:
+    """A function's static locals (declared `static`, or with an initializer
+    kept by `local_initializer_statements`) as module variables
+    ``__vf_static_<function>__<name>``: they keep their value between calls,
+    and an initializer is set once, at time 0, as a module variable's is.
+    (Tasks' locals are all module variables already: materialize_task_locals.)
+    Returns the names of those with an initializer."""
+    statics = [v for v in function.locals if v.lifetime == "static" or v.initial_value is not None]
+    if not statics:
+        return set()
+    renames: dict[str, str] = {}
+    for var in statics:
+        name = f"__vf_static_{function.name}__{var.name}"
+        while name in existing_names:
+            name += "_"
+        renames[var.name] = name
+        existing_names.add(name)
+        hoisted = copy.copy(var)
+        hoisted.name = name
+        module.variables.append(hoisted)
+        function.static_storage.append(hoisted)
+    function.locals = [v for v in function.locals if v.name not in renames]
+    if function.body is not None:
+        for node in function.body.walk():
+            if isinstance(node, Identifier) and not node.hierarchy and node.name in renames:
+                node.name = renames[node.name]
+            elif isinstance(node, EventTrigger) and node.event in renames:
+                node.event = renames[node.event]
+    return {renames[v.name] for v in statics if v.initial_value is not None}
+
+
+# cm:8f4c27
+def resolve_subprogram_lifetimes(module: Module) -> Module:
+    """In place: the tasks and functions of a `module automatic` (IEEE 1800
+    6.21) that declare no lifetime of their own are automatic; their locals
+    with no lifetime of their own get their initializers back as statements
+    at the top of the body, run on every call (the parser kept them as
+    static ones', not knowing the module's lifetime). Before flattening:
+    the module's lifetime is not carried into the flat module."""
+    if module.lifetime != "automatic":
+        return module
+    from ..transforms._functions_tasks import local_initializer_statements  # noqa: PLC0415
+
+    for subprogram in [*module.functions, *module.tasks]:
+        if subprogram.is_automatic or subprogram.is_static:
+            continue
+        subprogram.is_automatic = True
+        scope = {subprogram.name, *(p.name for p in subprogram.ports), *(v.name for v in subprogram.locals)}
+        inits = local_initializer_statements(subprogram.locals, scope, automatic=True)
+        if inits:
+            body = subprogram.body
+            rest = body.statements if isinstance(body, SeqBlock) and not body.name and not body.local_vars else []
+            if body is not None and not rest and not (isinstance(body, SeqBlock) and not body.statements):
+                rest = [body]
+            subprogram.body = SeqBlock(statements=[*inits, *rest], loc=subprogram.loc)
     return module
 
 
@@ -295,9 +369,17 @@ def _materialize_stmt_process_locals(
     existing_names: set[str],
     counter: int,
     scope_stack: tuple[dict[str, str], ...] = (),
+    *,
+    automatic: bool = False,
+    outer: frozenset[str] = frozenset(),
 ) -> int:
+    """*automatic*: in an automatic subprogram (a block local with no
+    lifetime of its own is automatic); *outer*: the subprogram's ports and
+    locals, which a static local's initializer can't read (its value is set
+    before any call)."""
     if node is None:
         return counter
+    lt = {"automatic": automatic, "outer": outer}
 
     if isinstance(node, Identifier):
         if node.hierarchy is None:
@@ -323,7 +405,9 @@ def _materialize_stmt_process_locals(
             node.declares_var = False
 
         for child in (node.init, node.condition, node.update, node.body):
-            counter = _materialize_stmt_process_locals(module, child, scope_tag, existing_names, counter, child_scope)
+            counter = _materialize_stmt_process_locals(
+                module, child, scope_tag, existing_names, counter, child_scope, **lt
+            )
         return counter
 
     if isinstance(node, (SeqBlock, ParBlock)):
@@ -339,7 +423,18 @@ def _materialize_stmt_process_locals(
             module.variables.append(materialized_var)
             existing_names.add(unique_name)
 
-            if local_var.initial_value is not None:
+            lifetime = local_var.lifetime or ("automatic" if automatic else "static")
+            locals_in_scope = outer.union(*(set(scope) for scope in scope_stack), block_scope)
+            if (
+                lifetime == "static"
+                and local_var.initial_value is not None
+                and not _reads_names(local_var.initial_value, locals_in_scope)
+            ):
+                # Set once, at time 0, as a module variable's initializer
+                # (it was a statement at the block's top: sv_var_init2's
+                # `static integer i = 1;` triggered an `always @(sub.i)`).
+                materialized_var.initial_value = copy.deepcopy(local_var.initial_value)
+            elif local_var.initial_value is not None:
                 init_stmt = BlockingAssign(
                     lhs=Identifier(unique_name, loc=local_var.loc),
                     rhs=copy.deepcopy(local_var.initial_value),
@@ -352,6 +447,7 @@ def _materialize_stmt_process_locals(
                     existing_names,
                     counter,
                     (*scope_stack, block_scope),
+                    **lt,
                 )
                 init_statements.append(init_stmt)
 
@@ -361,12 +457,16 @@ def _materialize_stmt_process_locals(
 
         child_scope = (*scope_stack, block_scope) if block_scope else scope_stack
         for child in node.statements:
-            counter = _materialize_stmt_process_locals(module, child, scope_tag, existing_names, counter, child_scope)
+            counter = _materialize_stmt_process_locals(
+                module, child, scope_tag, existing_names, counter, child_scope, **lt
+            )
         return counter
 
     if isinstance(node, VerilogNode):
         for child in node._child_nodes():
-            counter = _materialize_stmt_process_locals(module, child, scope_tag, existing_names, counter, scope_stack)
+            counter = _materialize_stmt_process_locals(
+                module, child, scope_tag, existing_names, counter, scope_stack, **lt
+            )
 
     return counter
 
@@ -397,6 +497,10 @@ def _allocate_local_block_name(
         next_counter += 1
         if candidate not in existing_names:
             return candidate, next_counter
+
+
+def _reads_names(expr: Expression, names: set[str] | frozenset[str]) -> bool:
+    return any(isinstance(n, Identifier) and not n.hierarchy and n.name in names for n in expr.walk())
 
 
 def _lookup_local_name(scope_stack: tuple[dict[str, str], ...], name: str) -> str | None:
@@ -1132,12 +1236,17 @@ def is_untyped_parameter(param: Parameter) -> bool:
     return param.param_type is None and param.width is None and not param.signed
 
 
-def value_signed(expr: Expression | None, signed_names: Callable[[str], bool]) -> bool:
+def value_signed(
+    expr: Expression | None,
+    signed_names: Callable[[str], bool],
+    function_signed: Callable[[str], bool] | None = None,
+) -> bool:
     """Whether a parameter value expression is signed (`semantics.expr_signed`;
-    *signed_names*: the signedness of the parameters it names)."""
+    *signed_names*: the signedness of the parameters it names;
+    *function_signed*: a user function's return signedness)."""
     from ..semantics import expr_signed  # noqa: PLC0415
 
-    return expr is not None and expr_signed(expr, signed_names)
+    return expr is not None and expr_signed(expr, signed_names, function_signed)
 
 
 # cm:4b8e20
@@ -1147,8 +1256,13 @@ def resolve_parameter_signedness(module: Module) -> Module:
     engine: `localparam W = -A + 1; W < 0` was false and `%0d` printed
     4294967294."""
     signed = {p.name: p.signed for p in module.parameters}
+    # (`localparam v = f(2);` of an `integer` function is signed: it was
+    # unsigned, so `%d` padded it to 10 characters, not 11; ivtest func_init_var1.)
+    functions = {f.name: f.signed for f in module.functions}
     for param in module.parameters:
-        if is_untyped_parameter(param) and value_signed(param.default_value, lambda n: signed.get(n, False)):
+        if is_untyped_parameter(param) and value_signed(
+            param.default_value, lambda n: signed.get(n, False), lambda n: functions.get(n, False)
+        ):
             param.signed = True
         signed[param.name] = param.signed
     return module
@@ -2249,6 +2363,20 @@ def _eval_const_expr(expr: Expression, env: dict[str, int | str]) -> int | str:
                 raise ValueError(f"Cannot evaluate {expr.name} as a constant")
             val &= (1 << width) - 1
             return val - (1 << width) if expr.name == "$signed" and val >> (width - 1) else val
+        if expr.name == "$__vf_real" and len(expr.arguments) == 3:  # noqa: PLR2004
+            # (sim/reals.py's lowering of a constant function's real arithmetic:
+            # `x += 2.0` in one left its localparam unresolved, read differently
+            # on each engine; ivtest cfunc_assign_op_mixed.)
+            from .reals import ITOR_S, ITOR_U, real_op  # noqa: PLC0415
+
+            op, a, b = (_eval_const_expr(arg, env) for arg in expr.arguments)
+            if not (isinstance(op, int) and isinstance(a, int) and isinstance(b, int)):
+                raise ValueError("Cannot evaluate $__vf_real as a constant")
+            width = 64
+            if op in (ITOR_S, ITOR_U):
+                width = b or _constant_expression_width(expr.arguments[1], env) or 32
+                a &= (1 << width) - 1
+            return real_op(op, a, 0, width, b)[0]
         if expr.name == "$clog2" and len(expr.arguments) == 1:
             val = _eval_const_expr(expr.arguments[0], env)
             if isinstance(val, int) and val < 0:
@@ -2279,11 +2407,21 @@ def _eval_const_expr(expr: Expression, env: dict[str, int | str]) -> int | str:
             local_env[func.name] = 0  # initialise return variable
             widths = _const_function_widths(func, env)
             local_env.update({f"$width:{name}": w for name, w in widths.items()})
-            signed = [p.name for p in func.ports if p.signed] + [v.name for v in func.locals if v.signed]
+            func_locals = [*func.locals, *func.static_storage]
+            signed = [p.name for p in func.ports if p.signed] + [v.name for v in func_locals if v.signed]
             local_env.update({f"$signed:{name}": 1 for name in signed + ([func.name] if func.signed else [])})
-            for v in func.locals:
+            for v in func_locals:
                 if getattr(v, "dimensions", None):
                     local_env.update(_const_array_bounds(v, env))
+            for v in func_locals:
+                if v.initial_value is not None:
+                    # (A static local's initializer, kept as the declaration's,
+                    # not a statement: evaluated afresh on each constant call,
+                    # as Icarus -- `localparam a = f(2), b = f(3);` don't share.)
+                    try:
+                        local_env[v.name] = _eval_const_expr(v.initial_value, env)
+                    except (ValueError, TypeError):
+                        local_env.pop(v.name, None)
             for port, val in zip(func.ports, arg_vals):
                 w = widths.get(port.name)
                 if isinstance(val, int) and w is not None and not port.signed:
@@ -2315,7 +2453,7 @@ def _const_function_widths(func: FunctionDecl, env: dict[str, int | str]) -> dic
     for port in func.ports:
         if (w := width(port.width, port.data_type)) is not None:
             out[port.name] = w
-    for var in func.locals:
+    for var in [*func.locals, *func.static_storage]:
         kind = var.kind.value if isinstance(var.kind, VariableKind) else None
         if len(getattr(var, "dimensions", None) or []) <= 1 and (w := width(var.width, kind)) is not None:
             out[var.name] = w  # (an array's: its word width)

@@ -50,6 +50,7 @@ class FunctionDecl(VerilogNode):
     __slots__ = (
         "body",
         "is_automatic",
+        "is_static",
         "locals",
         "name",
         "ports",
@@ -57,6 +58,7 @@ class FunctionDecl(VerilogNode):
         "return_range",
         "return_type",
         "signed",
+        "static_storage",
     )
 
     def __init__(  # noqa: PLR0913
@@ -68,6 +70,7 @@ class FunctionDecl(VerilogNode):
         return_type: str | None = None,
         signed: bool = False,
         is_automatic: bool = False,
+        is_static: bool = False,
         ports: list[Port] | None = None,
         local_vars: list[Variable] | None = None,
         body: Statement | None = None,
@@ -80,14 +83,23 @@ class FunctionDecl(VerilogNode):
         self.return_type = return_type  # a typedef name; its width is set into return_range at elaboration
         self.signed = signed
         self.is_automatic = is_automatic
+        # `function static` / `task static` (IEEE 1800 6.21): written out.
+        # Neither flag: the enclosing module's default (Module.lifetime).
+        self.is_static = is_static
         self.ports = ports or []
         self.locals = local_vars or []
         self.body: Statement | None = body
+        # Simulation only: its static locals, moved to module variables
+        # (renamed as in the body) by `materialize_process_locals`; constant
+        # evaluation still treats them as locals, initialized on each call.
+        self.static_storage: list[Variable] = []
 
     def __repr__(self) -> str:
         parts = [f"FunctionDecl({self.name!r}"]
         if self.is_automatic:
             parts.append("automatic")
+        elif self.is_static:
+            parts.append("static")
         if self.signed:
             parts.append("signed")
         if self.return_kind:
@@ -114,6 +126,8 @@ class FunctionDecl(VerilogNode):
         d["type"] = "FunctionDecl"
         d["name"] = self.name
         d["is_automatic"] = self.is_automatic
+        if self.is_static:
+            d["is_static"] = True
         if self.signed:
             d["signed"] = self.signed
         if self.return_kind:
@@ -137,13 +151,14 @@ class FunctionDecl(VerilogNode):
 class TaskDecl(VerilogNode):
     """A Verilog task declaration."""
 
-    __slots__ = ("body", "is_automatic", "locals", "name", "ports")
+    __slots__ = ("body", "is_automatic", "is_static", "locals", "name", "ports")
 
     def __init__(  # noqa: PLR0913
         self,
         name: str,
         *,
         is_automatic: bool = False,
+        is_static: bool = False,
         ports: list[Port] | None = None,
         local_vars: list[Variable] | None = None,
         body: Statement | None = None,
@@ -152,6 +167,9 @@ class TaskDecl(VerilogNode):
         super().__init__(loc=loc)
         self.name = name
         self.is_automatic = is_automatic
+        # `function static` / `task static` (IEEE 1800 6.21): written out.
+        # Neither flag: the enclosing module's default (Module.lifetime).
+        self.is_static = is_static
         self.ports = ports or []
         # Task-level variable declarations (`reg signed [3:0] l;` between
         # the ports and the body) -- they used to be dropped by the parser.
@@ -162,6 +180,8 @@ class TaskDecl(VerilogNode):
         parts = [f"TaskDecl({self.name!r}"]
         if self.is_automatic:
             parts.append("automatic")
+        elif self.is_static:
+            parts.append("static")
         parts.append(f"ports={len(self.ports)}")
         return ", ".join(parts) + ")"
 
@@ -177,6 +197,8 @@ class TaskDecl(VerilogNode):
         d["type"] = "TaskDecl"
         d["name"] = self.name
         d["is_automatic"] = self.is_automatic
+        if self.is_static:
+            d["is_static"] = True
         if self.ports:
             d["ports"] = [p.to_dict() for p in self.ports]
         if self.locals:

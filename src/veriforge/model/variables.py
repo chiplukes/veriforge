@@ -44,6 +44,7 @@ class Variable(VerilogNode):
         "drivers",
         "initial_value",
         "kind",
+        "lifetime",
         "loads",
         "name",
         "packed_dim_count",
@@ -65,6 +66,7 @@ class Variable(VerilogNode):
         packed_only: bool = False,
         initial_value: Expression | None = None,
         type_name: str | None = None,
+        lifetime: str | None = None,
         loc: SourceLocation | None = None,
     ):
         super().__init__(loc=loc)
@@ -87,6 +89,11 @@ class Variable(VerilogNode):
         self.packed_only = packed_only
         self.initial_value = initial_value
         self.type_name = type_name
+        # A block/subprogram local's written lifetime (IEEE 1800 6.21):
+        # "static", "automatic", or None (the enclosing scope's default).
+        # A local that is static keeps `initial_value` (set once, at time 0);
+        # an automatic one's initializer is a statement at its scope's top.
+        self.lifetime = lifetime
         # Connectivity — populated by Layer 3 analysis
         self.drivers: list = []
         self.loads: list = []
@@ -126,4 +133,6 @@ class Variable(VerilogNode):
             d["packed_only"] = True
         if self.initial_value:
             d["initial_value"] = self.initial_value.to_dict()
+        if self.lifetime:
+            d["lifetime"] = self.lifetime
         return d

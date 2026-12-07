@@ -35,6 +35,7 @@ class Module(VerilogNode):  # cm:b2d4f1
         "initial_blocks",
         "instances",
         "interface_instances",
+        "lifetime",
         "name",
         "nets",
         "parameters",
@@ -79,6 +80,10 @@ class Module(VerilogNode):  # cm:b2d4f1
         self.attributes = {}  # type: ignore[assignment]
         self.hierarchy_map: dict[str, str] = {}
         self.interface_instances: list[tuple[str, Interface]] = []  # (instance_name, interface)
+        # `module automatic m;` / `module static m;` (IEEE 1800 6.21): the
+        # default lifetime of its tasks and functions; None when not written
+        # (static).
+        self.lifetime: str | None = None
 
     def __repr__(self) -> str:
         parts = [f"Module({self.name!r}"]

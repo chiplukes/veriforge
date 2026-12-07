@@ -1768,3 +1768,139 @@ def test_final_blocks_wait_for_the_end_of_the_simulation(engine):
     sim.run(max_time=30)
     assert list(sim.display_output) == []
     assert _run(_FINAL_CLOCK, engine) == ["final at 12"]
+
+
+# Lifetimes (IEEE 1800 6.21): a static local keeps its value between calls
+# and its initializer runs once, at time 0; a constant call starts afresh
+# (ivtest func_init_var1-3, task_init_var1-3, sv_var_init2).
+_STATIC_LOCALS = """\
+module top;
+  function integer count(input integer step);
+    static int n = 10;
+    n = n + step;
+    return n;
+  endfunction
+  function automatic integer fresh(input integer step);
+    int n = 10;
+    n = n + step;
+    return n;
+  endfunction
+  function static [69:0] wide(input [69:0] v);
+    reg [69:0] acc = 70'h3f_0000_0000_0000_0001;
+    acc = acc + v;
+    return acc;
+  endfunction
+  task static tick(output integer r);
+    int t = 5;
+    t = t + 1;
+    r = t;
+  endtask
+  always @(blk.i) blk.j = blk.i;
+  localparam P1 = count(1), P2 = count(2);
+  integer a, b, c;
+  initial begin : blk
+    static integer i = 1;
+    static integer j = 0;
+    #0 $display("%0d %0d", i, j);
+    a = count(1); b = count(2);
+    $display("%0d %0d %0d %0d", P1, P2, a, b);
+    a = fresh(1); b = fresh(2);
+    $display("%0d %0d", a, b);
+    $display("%h %h", wide(1), wide(70'h20_0000_0000_0000_0000));
+    tick(a); tick(b);
+    $display("%0d %0d", a, b);
+    $display("%d", P1);
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_static_locals_keep_their_values_between_calls(engine):
+    # (Every engine ran each initializer on every call; the localparams are
+    # signed, as count() is an integer function: %d pads them to 11.)
+    assert _run(_STATIC_LOCALS, engine) == [
+        "1 0",
+        "11 12 11 13",
+        "11 12",
+        "3f0000000000000002 1f0000000000000002",
+        "6 7",
+        "         11",
+    ]
+
+
+_AUTOMATIC_MODULE = """\
+module automatic top;
+  function integer f(input integer v);
+    int acc = 1;
+    acc = acc + v;
+    return acc;
+  endfunction
+  function static integer g(input integer v);
+    int acc = 1;
+    acc = acc + v;
+    return acc;
+  endfunction
+  initial $display("%0d %0d %0d %0d", f(2), f(3), g(2), g(3));
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_module_automatic_makes_its_functions_automatic(engine):
+    assert _run(_AUTOMATIC_MODULE, engine) == ["3 4 3 6"]
+
+
+def test_lifetimes_emit_as_written():
+    src = """\
+module automatic m;
+  function static integer f(input integer v);
+    static int n = 1;
+    automatic int k = 2;
+    n = n + v + k;
+    return n;
+  endfunction
+  task static t;
+    int c = 0;
+    c = c + 1;
+  endtask
+  initial begin
+    static reg r = 1;
+  end
+endmodule
+"""
+    out = emit_design(parse_text(src))
+    for text in (
+        "module automatic m",
+        "function static integer f",
+        "static int n = 1;",
+        "task static t",
+        "static reg r = 1;",
+    ):
+        assert text in out
+    assert "automatic int k;" in out and "k = 2;" in out  # (automatic: per call, a statement)
+    assert emit_design(parse_text(out)) == out
+
+
+# A constant function doing real arithmetic (`x += 2.0`, `x * -1.5`): its
+# localparam was left unresolved, and the engines read it differently (ivtest
+# cfunc_assign_op_mixed). Icarus-checked; `/=` is left out (Icarus casts the
+# right side of a compound assignment to the left's type: `5 /= 2.0` is 2).
+_CONST_REAL_FUNCTIONS = """\
+module top;
+  function integer add2(input integer x); begin x += 2.0; add2 = x; end endfunction
+  function integer neg(input integer x); begin x = x * -1.5; neg = x; end endfunction
+  function [79:0] wide(input integer x); begin wide = x * 2.5; wide = wide << 60; end endfunction
+  localparam a = add2(5), d = neg(5), e = wide(5);
+  initial begin
+    $display("%0d %0d %h", a, d, e);
+    $display("%0d %0d %h", add2(5), neg(5), wide(5));
+    $display("%b %b", a != 7, d != -8);
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_constant_functions_fold_real_arithmetic(engine):
+    assert _run(_CONST_REAL_FUNCTIONS, engine) == ["7 -8 0000d000000000000000"] * 2 + ["0 0"]

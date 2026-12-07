@@ -1252,14 +1252,15 @@ _CONSTANT_CALLS = frozenset(("$signed", "$unsigned", "$clog2", "$bits", "$__2sta
 
 
 # cm:93f1d6
-def lower_dynamic_initializers(module: Module) -> Module:
+def lower_dynamic_initializers(module: Module, *, only: set[str] | None = None) -> Module:
     """In place: a module variable whose initializer reads a signal or calls
     a function (``integer j = i + 1;``, ``int n = s.len();``) gets it as an
     assignment in a new first initial block instead, in declaration order.
 
     The reference scheduler evaluated initializers in order against the
     signals; vm/vm-fast and compiled only fold constants, so `j` read x there
-    (Icarus: 6). (A memory's initializer is left alone.)"""
+    (Icarus: 6). (A memory's initializer is left alone.) *only*: just these
+    variables' (a static local made a module variable after flattening)."""
     from veriforge.model.behavioral import InitialBlock  # noqa: PLC0415
     from veriforge.model.statements import SeqBlock, Statement  # noqa: PLC0415
 
@@ -1276,6 +1277,8 @@ def lower_dynamic_initializers(module: Module) -> Module:
 
     moved: list[Statement] = []
     for var in module.variables:
+        if only is not None and var.name not in only:
+            continue
         if var.initial_value is not None and not var.dimensions and dynamic(var.initial_value):
             moved.append(BlockingAssign(Identifier(var.name), var.initial_value, loc=var.loc))
             var.initial_value = None
@@ -1359,8 +1362,12 @@ def materialize_task_locals(module: Module) -> Module:
         for var in task.locals:
             hoisted = copy.copy(var)
             hoisted.name = renames[var.name]
-            hoisted.initial_value = None  # per-call initializers are body statements
+            # (A per-call initializer is a body statement already, and its
+            # local's initial_value None; a static local's is kept, set once.)
             module.variables.append(hoisted)
+        statics = {renames[v.name] for v in task.locals if v.initial_value is not None}
+        if statics:
+            lower_dynamic_initializers(module, only=statics)
         task.locals = []
         if task.body is not None:
             for node in iter_nodes(task.body, set()):
