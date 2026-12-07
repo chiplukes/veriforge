@@ -106,7 +106,7 @@ class EnumType(VerilogNode):
 class StructField(VerilogNode):
     """A single field within a struct or union: ``logic [7:0] data;``."""
 
-    __slots__ = ("data_type", "dimensions", "name", "signed", "width")
+    __slots__ = ("anonymous_type", "data_type", "dimensions", "name", "signed", "width")
 
     def __init__(
         self,
@@ -126,6 +126,10 @@ class StructField(VerilogNode):
         # The packed ranges before *width*, outermost first: `logic [1:0][3:0]
         # n` is dimensions [1:0], width [3:0] (they used to be dropped).
         self.dimensions: list[Range] = dimensions or []
+        # A member of an anonymous struct/union/enum type (`struct packed
+        # {...} n;` inside a union): its type, printed here; *data_type*
+        # names it among the scope's typedefs (`add_inline_member_types`).
+        self.anonymous_type: TypedefDecl | None = None
 
     def _child_nodes(self) -> list[VerilogNode]:
         nodes: list[VerilogNode] = []
@@ -274,7 +278,7 @@ class TypedefDecl(VerilogNode):
     (type alias).
     """
 
-    __slots__ = ("anonymous", "enum_type", "name", "struct_type", "type_ref", "union_type", "width")
+    __slots__ = ("anonymous", "enum_type", "inline", "name", "struct_type", "type_ref", "union_type", "width")
 
     def __init__(  # noqa: PLR0913
         self,
@@ -293,6 +297,11 @@ class TypedefDecl(VerilogNode):
         # The type of `enum {A, B} v;` (no typedef in the source): *name* is
         # invented (`ANONYMOUS_TYPE_PREFIX` + the first variable's name).
         self.anonymous = anonymous
+        # An anonymous type declared inline -- by a block/subprogram local
+        # (`Variable.anonymous_type`) or a struct/union member
+        # (`StructField.anonymous_type`) -- and printed there; it is in its
+        # scope's typedefs, under an invented name, for type lookups.
+        self.inline = False
         self.enum_type: EnumType | None = enum_type
         self.struct_type: StructType | None = struct_type
         self.union_type: UnionType | None = union_type
@@ -328,6 +337,8 @@ class TypedefDecl(VerilogNode):
             d["union_type"] = self.union_type.to_dict()
         if self.type_ref is not None:
             d["type_ref"] = self.type_ref
+        if self.inline:
+            d["inline"] = True
         return d
 
 

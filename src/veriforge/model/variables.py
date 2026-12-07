@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 from enum import Enum
+from typing import TYPE_CHECKING
 
 from .base import SourceLocation, VerilogNode
 from .expressions import Expression, Range
+
+if TYPE_CHECKING:
+    from .sv_types import TypedefDecl
 
 
 class VariableKind(Enum):
@@ -40,6 +44,7 @@ class Variable(VerilogNode):
     """A variable declaration (reg, integer, real, time, event)."""
 
     __slots__ = (
+        "anonymous_type",
         "dimensions",
         "drivers",
         "initial_value",
@@ -94,6 +99,11 @@ class Variable(VerilogNode):
         # A local that is static keeps `initial_value` (set once, at time 0);
         # an automatic one's initializer is a statement at its scope's top.
         self.lifetime = lifetime
+        # A block/subprogram local of an anonymous enum/struct/union type
+        # (`struct packed {...} s;` in a function): the type, printed at this
+        # declaration. The builder also adds it to the module's typedefs
+        # (`TypedefDecl.inline`) under the invented `type_name`.
+        self.anonymous_type: TypedefDecl | None = None
         # Connectivity — populated by Layer 3 analysis
         self.drivers: list = []
         self.loads: list = []

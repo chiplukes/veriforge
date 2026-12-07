@@ -676,10 +676,13 @@ union_declaration: KW_UNION KW_PACKED? (KW_SIGNED | _KW_UNSIGNED)? "{" struct_me
 // PRIORITY: HIGH
 // SYNTHESIZABLE: YES
 // EXAMPLE: logic [7:0] data;
+// EXAMPLE: logic [3:0] hi, lo;
+// EXAMPLE: struct packed { logic [1:0] hi; logic [1:0] lo; } words;
 // SUPPORT: YES
-struct_member: enum_base_type VARIABLE_IDENTIFIER ";"
-    | IDENTIFIER VARIABLE_IDENTIFIER ";"
-    | scoped_identifier VARIABLE_IDENTIFIER ";"
+struct_member: enum_base_type VARIABLE_IDENTIFIER ("," VARIABLE_IDENTIFIER)* ";"
+    | IDENTIFIER VARIABLE_IDENTIFIER ("," VARIABLE_IDENTIFIER)* ";"
+    | scoped_identifier VARIABLE_IDENTIFIER ("," VARIABLE_IDENTIFIER)* ";"
+    | (struct_declaration | union_declaration | enum_declaration) VARIABLE_IDENTIFIER ("," VARIABLE_IDENTIFIER)* ";"
 
 // SV: user-defined type variable declaration
 // Handles: type_name var1, var2;  type_name var [dim];  pkg::type var;
@@ -1188,6 +1191,7 @@ task_port_type: KW_INTEGER | KW_REAL | KW_REALTIME | KW_TIME
 // EXAMPLE: reg signed [7:0] temp;
 // EXAMPLE: integer count;
 // EXAMPLE: static int count = 0;
+// EXAMPLE: enum logic [1:0] {IDLE, RUN} state;
 // SUPPORT: YES
 block_item_declaration: attribute_instance* _lifetime? KW_REG (KW_SIGNED | _KW_UNSIGNED)? range? list_of_block_variable_identifiers ";"
     | attribute_instance* _lifetime? KW_INTEGER _signing? list_of_block_variable_identifiers ";"
@@ -1205,6 +1209,7 @@ block_item_declaration: attribute_instance* _lifetime? KW_REG (KW_SIGNED | _KW_U
     | attribute_instance* _lifetime? KW_LONGINT _signing? list_of_block_variable_identifiers ";"
     | attribute_instance* _lifetime? TYPE_IDENTIFIER list_of_block_variable_identifiers ";"
     | attribute_instance* _lifetime? scoped_identifier list_of_block_variable_identifiers ";"
+    | attribute_instance* _lifetime? anonymous_type_declaration  // `struct packed {...} s;` as a local
 
 // SV (IEEE 1800 6.21): lifetime ::= static | automatic -- on a module,
 // interface, task, function or block variable (`module automatic m;`,

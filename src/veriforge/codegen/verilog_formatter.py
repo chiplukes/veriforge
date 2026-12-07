@@ -69,6 +69,7 @@ from .verilog_emitter import (
     _emit_tf_locals,
     _emit_typedef,
     _emit_variable,
+    _emit_local_variables,
     _inline_anonymous_types,
     _packages_in_dependency_order,
     delay_text,
@@ -215,7 +216,7 @@ class VerilogFormatter:
         # variable printed as `logic`)
         body.extend(_emit_import(imp, ind) for imp in module.imports)
         inline_types = _inline_anonymous_types(module, ind)
-        body.extend(_emit_typedef(td, ind) for td in module.typedefs if td.name not in inline_types)
+        body.extend(_emit_typedef(td, ind) for td in module.typedefs if td.name not in inline_types and not td.inline)
 
         # Nets
         for n in module.nets:
@@ -399,7 +400,7 @@ class VerilogFormatter:
         """A ``begin``/``end`` block's declarations and statements at *inner*
         (the declarations used to be left out)."""
         return [
-            *(_emit_variable(v, inner) for v in block.local_vars),
+            *_emit_local_variables(block.local_vars, inner),
             *(self._stmt(s, inner) for s in block.statements),
         ]
 
@@ -465,7 +466,7 @@ class VerilogFormatter:
         inner = ci + self._ind
         name_sfx = f" : {block.name}" if block.name else ""
         lines = [f"{ci}begin{name_sfx}"]
-        lines.extend(_emit_variable(v, inner) for v in block.local_vars)  # (they used to be left out)
+        lines.extend(_emit_local_variables(block.local_vars, inner))  # (they used to be left out)
         for s in block.statements:
             lines.append(self._stmt(s, inner))
         lines.append(f"{ci}end")
@@ -475,7 +476,7 @@ class VerilogFormatter:
         inner = ci + self._ind
         name_sfx = f" : {block.name}" if block.name else ""
         lines = [f"{ci}fork{name_sfx}"]
-        lines.extend(_emit_variable(v, inner) for v in block.local_vars)
+        lines.extend(_emit_local_variables(block.local_vars, inner))
         for s in block.statements:
             lines.append(self._stmt(s, inner))
         lines.append(f"{ci}{block.join}")  # (`join_any`/`join_none` used to be `join`)

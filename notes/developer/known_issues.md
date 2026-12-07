@@ -75,7 +75,7 @@ on an enum-typed variable or port are lowered to plain expressions
   executor (as every string function).
 - A port of a 2-state enum type is not made 2-state (a variable is).
 
-### Struct members: what remains; anonymous types, hierarchical force
+### Struct members: what remains; package anonymous types, hierarchical force
 
 **Status**: Open (2026-11-25).
 
@@ -87,10 +87,11 @@ on an enum-typed variable or port are lowered to plain expressions
   keep the previous call's value.
 - An explicitly `signed` parameter without a range (`parameter signed P =
   1`) overridden with an unsigned value reads unsigned.
-- An anonymous `enum`/`struct`/`union` variable is supported only as a
-  module item (not a block, function or package local), and `.*` only in a
-  module instance (`TypedefDecl.anonymous`, `expand_wildcard_connections`).
-- `final` blocks and `i++`/`(a = b)` inside expressions don't parse.
+- An anonymous `enum`/`struct`/`union` type is supported for a module
+  variable, a block or subprogram local, and a struct/union member, but not
+  for a package variable or a member with unpacked dimensions (`int a,
+  b[4];` in an unpacked struct); `.*` only in a module instance
+  (`TypedefDecl.anonymous`/`inline`, `expand_wildcard_connections`).
 - `force` of a hierarchical variable (`force u_flop.q = 0;`, the flop's
   clocked `q <= d` in the child) doesn't stop the clocked write on any
   engine, and compiled differs from reference with random inputs (sv-tests

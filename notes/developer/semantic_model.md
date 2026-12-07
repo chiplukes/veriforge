@@ -220,6 +220,7 @@ A register or other variable: `reg [7:0] count`, `integer i`, `real voltage`.
 | `dimensions` | `list[Range]` | Memory array dimensions |
 | `initial_value` | `Expression \| None` | Initial value. A subprogram local's only when it is static (set once, at time 0); an automatic local's initializer is a statement at the top of the body instead (`local_initializer_statements`) |
 | `lifetime` | `str \| None` | A block or subprogram local's written `static`/`automatic` (`None`: the enclosing scope's default) |
+| `anonymous_type` | `TypedefDecl \| None` | A block or subprogram local's anonymous enum/struct/union type (`struct packed {...} s;` in a function), printed at the declaration; also in the module's typedefs, marked `inline`, named by `type_name` |
 | `drivers` | `list[Driver]` | What writes this variable (populated by analysis) |
 | `loads` | `list[Load]` | What reads this variable (populated by analysis) |
 
@@ -573,11 +574,11 @@ inside a module.
 
 | Class | Key Fields |
 |-------|-----------|
-| `TypedefDecl` | `name`, `enum_type: EnumType\|None`, `struct_type: StructType\|None`, `type_ref: str\|None` |
+| `TypedefDecl` | `name`, `enum_type: EnumType\|None`, `struct_type: StructType\|None`, `type_ref: str\|None`, `anonymous: bool` (a variable's type with no typedef in the source; the name is invented), `inline: bool` (a local's or a member's anonymous type, printed where declared) |
 | `EnumType` | `members: list[EnumMember]`, `base_type: str\|None`, `width: Range\|None`, `signed: bool` |
 | `EnumMember` | `name`, `value: Expression\|None` |
 | `StructType` | `fields: list[StructField]`, `packed: bool`, `signed: bool` |
-| `StructField` | `name`, `width: Range\|None`, `signed: bool`, `type_ref: str\|None` |
+| `StructField` | `name`, `data_type: str`, `width: Range\|None`, `signed: bool`, `dimensions: list[Range]`, `anonymous_type: TypedefDecl\|None` (an anonymous struct/union/enum member type; `data_type` names it among the scope's typedefs) |
 | `AssignmentPattern` | `named_pairs`, `positional`, `default_value` — SV `'{...}` expression |
 
 Stored in `Module.typedefs`. Supports `typedef enum`, `typedef struct packed`,

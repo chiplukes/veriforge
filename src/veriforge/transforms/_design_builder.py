@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from lark import Token, Tree
 
 from ..model.assignments import ContinuousAssign
+from ..model.base import VerilogNode
 from ..model.behavioral import AlwaysBlock, InitialBlock
 from ..model.design import Design, Module
 from ..model.functions import FunctionDecl, TaskDecl
@@ -284,6 +285,7 @@ def _build_unit_package(tree: Tree, source_file: str | None, callbacks: _DesignB
         loc=_loc_from_tree(tree, source_file),
     )
     _attach_package_children(pkg, ctx)
+    add_inline_member_types(pkg.typedefs, pkg)
     return pkg
 
 
@@ -346,7 +348,68 @@ def _build_module(
     module.defparams = ctx.defparams
     module.lifetime = _header_lifetime(tree)
     _attach_module_children(module, ctx)
+    hoist_local_anonymous_types(module)
+    add_inline_member_types(module.typedefs, module)
     return module
+
+
+def hoist_local_anonymous_types(module: Module) -> None:  # cm:3e81d7
+    """Add the anonymous types of block and subprogram locals (`struct packed
+    {...} s;` in a function; `Variable.anonymous_type`) to the module's
+    typedefs, marked `local`, so type lookups find them as they do a
+    module-level one. Two locals `s` in different scopes get distinct names."""
+    names = {td.name for td in module.typedefs}
+    seen: set[int] = set()
+    for var in list(module.find(Variable)):
+        typedef = var.anonymous_type
+        if typedef is None:
+            continue
+        if id(typedef) not in seen:
+            seen.add(id(typedef))
+            base, n = typedef.name, 1
+            while typedef.name in names:
+                typedef.name = f"{base}_{n}"
+                n += 1
+            names.add(typedef.name)
+            typedef.inline = True
+            typedef.parent = module
+            module.typedefs.append(typedef)
+        var.type_name = typedef.name
+
+
+def add_inline_member_types(typedefs: list[TypedefDecl], parent: VerilogNode) -> None:
+    """Put the anonymous types of struct/union members (`struct packed {...}
+    words;` inside a union; `StructField.anonymous_type`) into *typedefs*,
+    each just before the type that uses it, marked `inline`, under a name
+    unique among *typedefs*; the member's `data_type` names it, so it is
+    laid out as a member of a named type is."""
+    names = {td.name for td in typedefs}
+    out: list[TypedefDecl] = []
+    seen: set[int] = set()
+
+    def visit(td: TypedefDecl) -> None:
+        for st in (td.struct_type, td.union_type):
+            for field in st.fields if st is not None else ():
+                nested = field.anonymous_type
+                if nested is None:
+                    continue
+                if id(nested) not in seen:
+                    seen.add(id(nested))
+                    visit(nested)
+                    base, n = nested.name, 1
+                    while nested.name in names:
+                        nested.name = f"{base}_{n}"
+                        n += 1
+                    names.add(nested.name)
+                    nested.inline = True
+                    nested.parent = parent
+                    out.append(nested)
+                field.data_type = nested.name
+
+    for td in typedefs:
+        visit(td)
+        out.append(td)
+    typedefs[:] = out
 
 
 def _header_lifetime(tree: Tree) -> str | None:
@@ -539,6 +602,8 @@ def _build_interface(
     iface.defparams = ctx.defparams
     iface.lifetime = _header_lifetime(tree)
     _attach_module_children(iface, ctx)
+    hoist_local_anonymous_types(iface)
+    add_inline_member_types(iface.typedefs, iface)
     for modport in modports:
         modport.parent = iface
     return iface
@@ -607,6 +672,7 @@ def _build_package(
         loc=_loc_from_tree(tree, source_file),
     )
     _attach_package_children(pkg, ctx)
+    add_inline_member_types(pkg.typedefs, pkg)
     return pkg
 
 

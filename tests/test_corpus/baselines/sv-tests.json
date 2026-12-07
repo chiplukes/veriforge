@@ -1895,7 +1895,7 @@
    }
   },
   "chapter-5/5.10-structure-replication": {
-   "parse": "UnexpectedCharacters: No terminal matches ',' in the current parser context, at line 16 col 16",
+   "parse": "UnexpectedCharacters: No terminal matches '{' in the current parser context, at line 16 col 32",
    "modules": {}
   },
   "chapter-5/5.10-structures": {
@@ -4345,8 +4345,10 @@
    }
   },
   "generic/typedef/typedef_test_7": {
-   "parse": "UnexpectedCharacters: No terminal matches ',' in the current parser context, at line 15 col 23",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   }
   },
   "generic/typedef/typedef_test_8": {
    "parse": "UnexpectedCharacters: No terminal matches 's' in the current parser context, at line 16 col 9",

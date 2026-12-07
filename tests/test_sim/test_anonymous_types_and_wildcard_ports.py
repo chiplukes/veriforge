@@ -165,3 +165,127 @@ endmodule
 """
     for engine in ENGINES:
         assert _run(src, engine) == ["-3 -2 12 44 fffffffdfec"], engine
+
+
+# Found 2026-12-07: an anonymous type didn't parse as a block or subprogram
+# local, nor as a struct/union member (ivtest sv_union1, sv_union1b,
+# sv_union4b, br_gh527); a member list (`logic [3:0] hi, lo;`) didn't parse
+# either (sv-tests typedef_test_7). A local's type is kept on it
+# (`Variable.anonymous_type`), a member's on it (`StructField.anonymous_type`),
+# and both are added to their scope's typedefs marked `inline`. Found with
+# them: a struct local's member select in a process, a task or a static
+# function (`s.hi`) wasn't renamed with its local -- x on every engine, named
+# typedef or not; `$bits` of a union type was 1, and of an enum typedef with
+# no range unset. Expected values: Icarus 14, here and after an emit/format
+# round trip.
+_ANONYMOUS_LOCALS = """\
+module top;
+  typedef struct packed { logic [3:0] hi, lo; } s_t;
+  reg clk = 0;
+  function automatic integer f(input integer v);
+    struct packed { logic [3:0] hi, lo; } s;
+    enum logic [1:0] {A, B, C} e, e2;
+    s = v;
+    e = B;
+    e2 = C;
+    return s.hi + e + e2;
+  endfunction
+  function static integer fs(input integer v);
+    struct packed { logic [3:0] a, b; } acc = 8'h11;
+    acc.a = acc.a + v;
+    return acc;
+  endfunction
+  task automatic td(input integer v);
+    struct packed { logic [39:0] h; logic [39:0] l; } w;
+    w = {40'(v), 40'hff_0000_0001};
+    #1 $display("td %h %h", w.h, w.l);
+  endtask
+  always @(posedge clk) begin
+    union packed { logic [7:0] b; struct packed { logic [3:0] h, l; } n; } u;
+    u.b = 8'h96;
+    $display("al %0d %0d", u.n.h, u.n.l);
+  end
+  initial begin
+    s_t named;
+    static enum {X, Y = 5, Z} p = Z;
+    named = 8'h3c;
+    fork
+      begin
+        struct packed { logic [3:0] p, q; } fb;
+        fb = 8'h21;
+        $display("fk %0d %0d", fb.p, fb.q);
+      end
+    join
+    $display("in %0d %0d %0d %0d", named.hi, named.lo, p, f(8'h52));
+    td(32'hdeadbeef);
+    $display("fs %h %h", fs(1), fs(2));
+    #1 clk = 1;
+  end
+endmodule
+"""
+
+_ANONYMOUS_MEMBERS = """\
+package p;
+  typedef struct packed { union packed { logic [5:0] w; logic [1:0][2:0] t; } u; logic f; } pk_t;
+endpackage
+typedef enum {A, B} e_t;
+typedef enum byte {C, D} eb_t;
+typedef struct packed { e_t a; eb_t b; int d; logic [1:0][3:0] n; } s_t;
+typedef union packed { logic [99:0] w; struct packed { logic [49:0] h, l; } q; } wide_t;
+module top;
+  import p::*;
+  typedef union packed {
+    logic [3:0] bits;
+    struct packed { logic [1:0] hig, low; } words;
+    struct packed { logic [1:0] hig, low; } words2;
+  } bits_t;
+  bits_t foo;
+  wide_t u;
+  pk_t k;
+  struct packed { enum logic [1:0] {R, S, T} st; logic [5:0] v; } anon;
+  initial begin
+    foo.bits = 4'b1001;
+    foo.words.low = 2'b11;
+    u.w = {36'h0, 64'hffff_0000_1234_5678};
+    k = 7'b1011011;
+    anon.st = T;
+    anon.v = 6'h2a;
+    $display("%0d %0d %0d %0d %0d %0d %0d", $bits(e_t), $bits(eb_t), $bits(s_t), $bits(wide_t), $bits(bits_t), $bits(pk_t), $bits(anon));
+    $display("%b %b %b %h %h", foo.bits, foo.words2.hig, foo.words.hig, u.q.h, u.q.l);
+    $display("%b %b %b %0d %h", k.u.w, k.u.t[1], k.f, anon.st, anon);
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_anonymous_type_locals(engine):
+    assert _run(_ANONYMOUS_LOCALS, engine) == [
+        "fk 2 1",
+        "in 3 12 6 8",
+        "td ffdeadbeef ff00000001",
+        "fs 00000021 00000041",
+        "al 9 6",
+    ]
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_anonymous_struct_and_union_members(engine):
+    assert _run(_ANONYMOUS_MEMBERS, engine) == [
+        "32 8 80 100 4 7 8",
+        "1011 10 10 0000000003fff 3000012345678",
+        "101101 101 1 2 aa",
+    ]
+
+
+@pytest.mark.parametrize("emit", [emit_design, format_design])
+def test_inline_anonymous_types_round_trip(emit):
+    for src in (_ANONYMOUS_LOCALS, _ANONYMOUS_MEMBERS):
+        text = emit(parse_text(src))
+        assert emit(parse_text(text)) == text
+        assert "__anon_type" not in text  # (printed where declared)
+    text = emit(parse_text(_ANONYMOUS_LOCALS))
+    assert "enum logic [1:0] {A, B, C} e, e2;" in text
+    assert _run(text, "reference") == _run(_ANONYMOUS_LOCALS, "reference")
+    text = emit(parse_text(_ANONYMOUS_MEMBERS))
+    assert _run(text, "reference") == _run(_ANONYMOUS_MEMBERS, "reference")

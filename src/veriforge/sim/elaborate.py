@@ -326,10 +326,12 @@ def _hoist_static_function_locals(module: Module, function: FunctionDecl, existi
         module.variables.append(hoisted)
         function.static_storage.append(hoisted)
     function.locals = [v for v in function.locals if v.name not in renames]
+    from .sv_functions import rename_local  # noqa: PLC0415  (import cycle)
+
     if function.body is not None:
         for node in function.body.walk():
-            if isinstance(node, Identifier) and not node.hierarchy and node.name in renames:
-                node.name = renames[node.name]
+            if isinstance(node, Identifier):
+                rename_local(node, renames)
             elif isinstance(node, EventTrigger) and node.event in renames:
                 node.event = renames[node.event]
     return {renames[v.name] for v in statics if v.initial_value is not None}
@@ -386,6 +388,14 @@ def _materialize_stmt_process_locals(
             renamed = _lookup_local_name(scope_stack, node.name)
             if renamed is not None:
                 node.name = renamed
+        else:
+            # (A struct local's member, `s.hi`/`a[1].f`: it read the module's
+            # `s`, undeclared -- x on every engine.)
+            first = node.hierarchy[0]
+            base = first.split("[", 1)[0]
+            renamed = _lookup_local_name(scope_stack, base)
+            if renamed is not None:
+                node.hierarchy = [renamed + first[len(base) :], *node.hierarchy[1:]]
         return counter
 
     if isinstance(node, EventTrigger):  # (its target is a string, not an Identifier)
@@ -2757,33 +2767,42 @@ def _seed_bits_entries(env: dict[str, int | str], module: Module) -> None:
             except (ValueError, TypeError):
                 pass
             continue
+        if et is not None:  # (`enum {A, B}`: an int; `enum byte {...}`)
+            env[f"$bits:{td.name}"] = INTEGER_ATOM_WIDTHS.get(et.base_type or "int", 1)
+            continue
         st = getattr(td, "struct_type", None)
-        if st is not None and getattr(st, "packed", False):
+        if (st is not None and getattr(st, "packed", False)) or getattr(td, "union_type", None) is not None:
             struct_tds.append(td)
 
-    # Pass 2: packed structs (fields may reference alias/enum types resolved above)
+    # Pass 2: packed structs and unions, in order (fields may reference the
+    # alias/enum types above, or a struct/union before them -- an anonymous
+    # member's type is placed just before its parent).
     for td in struct_tds:
-        st = td.struct_type
-        total = 0
-        ok = True
-        for fld in st.fields:
-            if fld.width is not None:
-                try:
-                    msb = _eval_const_expr(fld.width.msb, env)
-                    lsb = _eval_const_expr(fld.width.lsb, env)
-                    total += int(msb) - int(lsb) + 1
-                except (ValueError, TypeError):
-                    ok = False
-                    break
-            else:
-                dt = getattr(fld, "data_type", None)
-                bits_key = f"$bits:{dt}"
-                if dt and bits_key in env:
-                    total += env[bits_key]
-                else:
-                    total += 1
-        if ok and total > 0:
-            env[f"$bits:{td.name}"] = total
+        widths = [_field_bits(fld, env) for fld in (td.struct_type or td.union_type).fields]
+        if widths and None not in widths:
+            env[f"$bits:{td.name}"] = sum(widths) if td.struct_type is not None else max(widths)  # type: ignore[type-var,arg-type]
+
+
+def _field_bits(fld, env: dict[str, int | str]) -> int | None:
+    """A packed struct/union member's width for `$bits` (with its outer
+    packed ranges; an `int` member is 32 -- both were missed, as were unions:
+    `$bits` of one was 1; ivtest sv_union4b)."""
+    if fld.width is not None:
+        width = 1
+        for r in [*fld.dimensions, fld.width]:
+            try:
+                msb, lsb = _eval_const_expr(r.msb, env), _eval_const_expr(r.lsb, env)
+            except (ValueError, TypeError):
+                return None
+            if not (isinstance(msb, int) and isinstance(lsb, int)):
+                return None
+            width *= abs(msb - lsb) + 1
+        return width
+    dt = fld.data_type
+    bits = env.get(f"$bits:{dt}")
+    if isinstance(bits, int):
+        return bits
+    return INTEGER_ATOM_WIDTHS.get(dt, 1)
 
 
 def _build_type_width_map(module: Module, env: dict[str, int | str] | None = None) -> dict[str, int]:

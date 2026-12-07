@@ -3700,8 +3700,16 @@
    }
   },
   "ivltests/br_gh527": {
-   "parse": "UnexpectedCharacters: No terminal matches '{' in the current parser context, at line 2 col 18",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/br_gh530": {
    "parse": null,
@@ -21395,12 +21403,28 @@
    }
   },
   "ivltests/sv_union1": {
-   "parse": "UnexpectedCharacters: No terminal matches '{' in the current parser context, at line 6 col 21",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "main": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/sv_union1b": {
-   "parse": "UnexpectedCharacters: No terminal matches '{' in the current parser context, at line 4 col 23",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "main": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/sv_union2": {
    "parse": null,
@@ -21451,8 +21475,16 @@
    }
   },
   "ivltests/sv_union4b": {
-   "parse": "UnexpectedCharacters: No terminal matches '{' in the current parser context, at line 4 col 23",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "main": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/sv_unit1b": {
    "parse": null,

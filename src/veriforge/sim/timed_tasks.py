@@ -93,7 +93,7 @@ def _make_static(module: Module, task: TaskDecl) -> None:
     """Give *task*'s ports and locals module storage, renaming them in its body."""
     from .sv_functions import iter_nodes  # noqa: PLC0415
 
-    from .sv_functions import lower_dynamic_initializers  # noqa: PLC0415
+    from .sv_functions import lower_dynamic_initializers, rename_local  # noqa: PLC0415
 
     renames: dict[str, str] = {}
     for port in task.ports:
@@ -117,8 +117,8 @@ def _make_static(module: Module, task: TaskDecl) -> None:
                 # static there: their initializers would run once, not per call.)
                 for local in node.local_vars:
                     local.lifetime = local.lifetime or "automatic"
-            if isinstance(node, Identifier) and not node.hierarchy and node.name in renames:
-                node.name = renames[node.name]
+            if isinstance(node, Identifier):
+                rename_local(node, renames)
             elif isinstance(node, EventTrigger) and node.event in renames:
                 node.event = renames[node.event]
 

@@ -1252,6 +1252,20 @@ _CONSTANT_CALLS = frozenset(("$signed", "$unsigned", "$clog2", "$bits", "$__2sta
 
 
 # cm:93f1d6
+def rename_local(node: Identifier, renames: dict[str, str]) -> None:
+    """Rename *node* if it names one of *renames*' locals, also as the
+    head of a member select (`s.h`, `a[1].f`: a struct local's member read
+    the undeclared `s`, x on every engine)."""
+    if not node.hierarchy:
+        if node.name in renames:
+            node.name = renames[node.name]
+        return
+    first = node.hierarchy[0]
+    base = first.split("[", 1)[0]
+    if base in renames:
+        node.hierarchy = [renames[base] + first[len(base) :], *node.hierarchy[1:]]
+
+
 def lower_dynamic_initializers(module: Module, *, only: set[str] | None = None) -> Module:
     """In place: a module variable whose initializer reads a signal or calls
     a function (``integer j = i + 1;``, ``int n = s.len();``) gets it as an
@@ -1371,8 +1385,8 @@ def materialize_task_locals(module: Module) -> Module:
         task.locals = []
         if task.body is not None:
             for node in iter_nodes(task.body, set()):
-                if isinstance(node, Identifier) and not node.hierarchy and node.name in renames:
-                    node.name = renames[node.name]
+                if isinstance(node, Identifier):
+                    rename_local(node, renames)
                 elif isinstance(node, EventTrigger) and node.event in renames:
                     # (`-> e` of a task's own event used to trigger nothing.)
                     node.event = renames[node.event]

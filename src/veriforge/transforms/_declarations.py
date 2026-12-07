@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -14,7 +15,15 @@ from ..model.nets import Net, NetKind
 from ..model.package import ImportDecl
 from ..model.parameters import Parameter
 from ..model.ports import Port, PortDirection
-from ..model.sv_types import EnumMember, EnumType, StructField, StructType, TypedefDecl, UnionType
+from ..model.sv_types import (
+    ANONYMOUS_TYPE_PREFIX,
+    EnumMember,
+    EnumType,
+    StructField,
+    StructType,
+    TypedefDecl,
+    UnionType,
+)
 from ..model.variables import INTEGER_ATOM_WIDTHS, Variable, VariableKind
 from ._assignments import _extract_delay3
 from ._tree_utils import _collect_text, _loc_from_tree
@@ -764,9 +773,7 @@ def _extract_struct_type(
             elif child.type == "KW_SIGNED":
                 signed = True
         elif isinstance(child, Tree) and child.data == "struct_member":
-            field = _extract_struct_field(child, source_file, build_constant_expression)
-            if field:
-                fields.append(field)
+            fields.extend(_extract_struct_fields(child, source_file, build_constant_expression))
 
     struct_type = StructType(fields=fields, packed=packed, signed=signed)
     for field in struct_type.fields:
@@ -791,9 +798,7 @@ def _extract_union_type(
             elif child.type == "KW_SIGNED":
                 signed = True
         elif isinstance(child, Tree) and child.data == "struct_member":
-            field = _extract_struct_field(child, source_file, build_constant_expression)
-            if field:
-                fields.append(field)
+            fields.extend(_extract_struct_fields(child, source_file, build_constant_expression))
 
     union_type = UnionType(fields=fields, packed=packed, signed=signed)
     for field in union_type.fields:
@@ -801,30 +806,52 @@ def _extract_union_type(
     return union_type
 
 
-def _extract_struct_field(
+def _extract_struct_fields(
     tree: Tree,
     source_file: str | None,
     build_constant_expression: BuildConstantExpressionFn,
-) -> StructField | None:
-    """Extract a StructField from a struct_member tree node."""
-    name = ""
+) -> list[StructField]:
+    """The StructFields of a struct_member tree node: one per name (`logic
+    [3:0] hi, lo;` didn't parse)."""
+    names: list[str] = []
     data_type: str | None = None
     width: Range | None = None
     signed = False
     dims: list[Range] = []
+    nested: TypedefDecl | None = None
 
     for child in tree.children:
         if isinstance(child, Token):
             if child.type == "VARIABLE_IDENTIFIER":
-                name = str(child)
+                names.append(str(child))
             elif child.type == "IDENTIFIER" and data_type is None:
                 data_type = str(child)
         elif isinstance(child, Tree) and child.data == "enum_base_type":
             data_type, width, signed, dims = _parse_enum_base_type(child, source_file, build_constant_expression)
+        elif isinstance(child, Tree) and child.data in ("struct_declaration", "union_declaration", "enum_declaration"):
+            # (An anonymous member type, `struct packed {...} words;` in a
+            # union, didn't parse; its name is settled by add_inline_member_types.)
+            nested = TypedefDecl(name="", anonymous=True, loc=_loc_from_tree(child, source_file))
+            if child.data == "struct_declaration":
+                nested.struct_type = _extract_struct_type(child, source_file, build_constant_expression)
+            elif child.data == "union_declaration":
+                nested.union_type = _extract_union_type(child, source_file, build_constant_expression)
+            else:
+                nested.enum_type = _extract_enum_type(child, source_file, build_constant_expression)
 
-    if name and data_type:
-        return StructField(name=name, data_type=data_type, width=width, signed=signed, dimensions=dims)
-    return None
+    if nested is not None and names:
+        data_type = nested.name = f"{ANONYMOUS_TYPE_PREFIX}{names[0]}"
+    if not data_type:
+        return []
+    fields = [
+        StructField(
+            name=name, data_type=data_type, width=copy.deepcopy(width), signed=signed, dimensions=copy.deepcopy(dims)
+        )
+        for name in names
+    ]
+    for field in fields:
+        field.anonymous_type = nested
+    return fields
 
 
 def _extract_enum_type(

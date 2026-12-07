@@ -12,6 +12,7 @@ from ..model.expressions import Expression, Identifier, Literal, Range
 from ..model.functions import FunctionDecl, TaskDecl
 from ..model.ports import Port, PortDirection
 from ..model.statements import BlockingAssign, SeqBlock, Statement
+from ..model.sv_types import TypedefDecl
 from ..model.variables import INTEGER_ATOM_WIDTHS, Variable, VariableKind
 from ._tree_utils import _loc_from_tree
 
@@ -59,6 +60,9 @@ _TASK_PORT_TYPE_TOKENS = {
 }
 
 
+_LIFETIMES = ("KW_STATIC", "KW_AUTOMATIC")
+
+
 @dataclass(frozen=True)
 class _FunctionTaskCallbacks:
     build_range: BuildRangeFn
@@ -68,6 +72,8 @@ class _FunctionTaskCallbacks:
     extract_identifiers: ExtractIdentifiersFn
     extract_statement: ExtractStatementFn
     unwrap_statement: UnwrapStatementFn
+    # `enum {A, B} e;` as a local: (its type, its variables)
+    extract_anonymous_type: Callable[[Tree, str | None], tuple[TypedefDecl | None, list[Variable]]]
 
 
 @dataclass
@@ -307,6 +313,15 @@ def _extract_block_item_variables(
         # (Dropped: `event e;` in a block, task or function declared nothing,
         # so its `-> e` / `@e` named an undeclared signal on every engine.)
         return _extract_block_events(events, loc, source_file, callbacks)
+    anonymous = next((c for c in tree.children if isinstance(c, Tree) and c.data == "anonymous_type_declaration"), None)
+    if anonymous is not None:
+        # (`struct packed {...} s;` in a block or subprogram didn't parse.)
+        typedef, typed = callbacks.extract_anonymous_type(anonymous, source_file)
+        lifetime = next((str(c) for c in tree.children if isinstance(c, Token) and c.type in _LIFETIMES), None)
+        for var in typed:
+            var.anonymous_type = typedef
+            var.lifetime = lifetime
+        return typed
     ctx = _collect_block_var_context(tree, source_file, callbacks)
     if ctx.decl_list is None:
         return []
@@ -361,7 +376,7 @@ def _collect_block_var_context(
 def _update_block_var_token(ctx: _BlockVarContext, token: Token) -> None:
     if token.type in _BLOCK_KIND_TOKENS:
         ctx.decl_kind = _BLOCK_KIND_TOKENS[token.type]
-    elif token.type in ("KW_STATIC", "KW_AUTOMATIC"):
+    elif token.type in _LIFETIMES:
         ctx.lifetime = str(token)
     elif token.type == "KW_SIGNED":
         ctx.signed = True

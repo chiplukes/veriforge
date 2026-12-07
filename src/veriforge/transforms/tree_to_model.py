@@ -95,7 +95,6 @@ from ._declarations import (
     _extract_port_identifiers_with_dimensions as _extract_port_identifiers_with_dimensions_from_tree,
     _extract_port_names,
     _extract_reg_declaration as _extract_reg_declaration_from_tree,
-    _extract_struct_field as _extract_struct_field_from_tree,
     _extract_struct_type as _extract_struct_type_from_tree,
     _extract_sv_type_declaration as _extract_sv_type_declaration_from_tree,
     _extract_typed_variable as _extract_typed_variable_from_tree,
@@ -106,6 +105,7 @@ from ._declarations import (
 from ._design_builder import (
     _DesignBuilderCallbacks,
     _ModuleItems,
+    _anonymous_type_declaration,
     _build_design as _build_design_from_tree,
     _build_interface as _build_interface_from_tree,
     _build_module as _build_module_from_tree,
@@ -247,6 +247,9 @@ def _function_task_callbacks() -> _FunctionTaskCallbacks:
         extract_identifiers=_extract_identifiers,
         extract_statement=_extract_statement_from_tree,
         unwrap_statement=_unwrap_statement,
+        extract_anonymous_type=lambda node, source_file: _anonymous_type_declaration(
+            node, source_file, _design_builder_callbacks()
+        ),
     )
 
 
@@ -448,11 +451,6 @@ def _extract_struct_type(tree: Tree, source_file: str | None) -> StructType:
 def _extract_union_type(tree: Tree, source_file: str | None) -> UnionType:
     """Extract a UnionType from a union_declaration tree node."""
     return _extract_union_type_from_tree(tree, source_file, _build_constant_expression)
-
-
-def _extract_struct_field(tree: Tree, source_file: str | None) -> StructField | None:
-    """Extract a StructField from a struct_member tree node."""
-    return _extract_struct_field_from_tree(tree, source_file, _build_constant_expression)
 
 
 def _extract_enum_type(tree: Tree, source_file: str | None) -> EnumType:

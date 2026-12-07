@@ -354,7 +354,7 @@ def _emit_module(module: Module, *, indent: str, emit_comments: bool) -> str:  #
     # Typedefs
     inline_types = _inline_anonymous_types(module, indent)
     for td in module.typedefs:
-        if td.name not in inline_types:
+        if td.name not in inline_types and not td.inline:  # (a local's: printed at its declaration)
             body_items.append(_emit_typedef(td, indent))
 
     # Nets
@@ -565,7 +565,8 @@ def emit_package(pkg: Package, *, indent: str = "    ") -> str:
         text = _emit_localparam(prm, item_indent) if prm.is_local else _emit_parameter_body(prm, item_indent)
         items.append((_source_line(prm), len(items), [text]))
     for td in pkg.typedefs:
-        items.append((_source_line(td), len(items), [_emit_typedef(td, item_indent)]))
+        if not td.inline:  # (printed where it is declared)
+            items.append((_source_line(td), len(items), [_emit_typedef(td, item_indent)]))
     for fn in pkg.functions:
         items.append((_source_line(fn), len(items), ["", _emit_function_decl(fn, indent, item_indent)]))
     for tk in pkg.tasks:
@@ -666,7 +667,14 @@ def _emit_struct_or_union_type(st: StructType | UnionType, keyword: str, indent:
 
     inner_indent = indent + "    "
     field_lines: list[str] = []
-    for f in st.fields:
+    for i, f in enumerate(st.fields):
+        if f.anonymous_type is not None:
+            # (an anonymous member type, printed once for the members sharing it)
+            if i and st.fields[i - 1].anonymous_type is f.anonymous_type:
+                field_lines[-1] = f"{field_lines[-1][:-1]}, {f.name};"
+            else:
+                field_lines.append(f"{inner_indent}{_anonymous_type_text(f.anonymous_type, inner_indent)} {f.name};")
+            continue
         field_parts = [f.data_type]
         if f.data_type in INTEGER_ATOM_WIDTHS:
             if not f.signed:
@@ -813,20 +821,54 @@ def _inline_anonymous_types(module: Module, indent: str) -> dict[str, str]:
             uses[v.type_name] = uses.get(v.type_name, 0) + 1
     out: dict[str, str] = {}
     for td in module.typedefs:
-        if not getattr(td, "anonymous", False) or uses.get(td.name) != 1:
+        if td.inline or not getattr(td, "anonymous", False) or uses.get(td.name) != 1:
             continue
-        if td.enum_type is not None:
-            out[td.name] = _emit_enum_type(td.enum_type)
-        elif td.struct_type is not None:
-            out[td.name] = _emit_struct_or_union_type(td.struct_type, "struct", indent)
-        elif td.union_type is not None:
-            out[td.name] = _emit_struct_or_union_type(td.union_type, "union", indent)
+        if (text := _anonymous_type_text(td, indent)) is not None:
+            out[td.name] = text
     return out
+
+
+def _anonymous_type_text(td: TypedefDecl, indent: str) -> str | None:
+    if td.enum_type is not None:
+        return _emit_enum_type(td.enum_type)
+    if td.struct_type is not None:
+        return _emit_struct_or_union_type(td.struct_type, "struct", indent)
+    if td.union_type is not None:
+        return _emit_struct_or_union_type(td.union_type, "union", indent)
+    return None
+
+
+def _emit_local_variables(variables: list[Variable], indent: str) -> list[str]:
+    """A block's or subprogram's local declarations. Locals sharing one
+    anonymous type (`enum {A, B} x, y;`) are printed as one declaration:
+    repeating the type would declare its members twice."""
+    lines: list[str] = []
+    i = 0
+    while i < len(variables):
+        var = variables[i]
+        group = [var]
+        while (
+            var.anonymous_type is not None
+            and i + len(group) < len(variables)
+            and variables[i + len(group)].anonymous_type is var.anonymous_type
+        ):
+            group.append(variables[i + len(group)])
+        line = _emit_variable(var, indent)
+        for other in group[1:]:
+            # (its declaration with the type left out: `x;` of `<type> x;`)
+            rest = _emit_variable(other, "", type_text="\0").partition("\0 ")[2]
+            line = f"{line[:-1]}, {rest}"
+        lines.append(line)
+        i += len(group)
+    return lines
 
 
 def _emit_variable(var: Variable, indent: str, *, type_text: str | None = None) -> str:
     """Emit a variable declaration (*type_text*: an anonymous type, printed
-    in place of its invented name)."""
+    in place of its invented name; a local's own, `Variable.anonymous_type`,
+    by default)."""
+    if type_text is None and var.anonymous_type is not None:
+        type_text = _anonymous_type_text(var.anonymous_type, indent)
     lifetime = f"{var.lifetime} " if getattr(var, "lifetime", None) else ""
     if var.type_name:
         parts = [f"{indent}{lifetime}{type_text or var.type_name}"]
@@ -1584,8 +1626,7 @@ def _emit_seq_block(stmt: SeqBlock, indent: str, current_indent: str, prefix: st
         header += f" : {name}"
     lines.append(header)
 
-    for local_var in stmt.local_vars:
-        lines.append(_emit_variable(local_var, inner_indent))
+    lines.extend(_emit_local_variables(stmt.local_vars, inner_indent))
     for s in stmt.statements:
         lines.append(_emit_statement(s, indent, inner_indent))
 
@@ -1603,8 +1644,7 @@ def _emit_par_block(stmt: ParBlock, indent: str, current_indent: str, prefix: st
         header += f" : {stmt.name}"
     lines.append(header)
 
-    for local_var in stmt.local_vars:
-        lines.append(_emit_variable(local_var, inner_indent))
+    lines.extend(_emit_local_variables(stmt.local_vars, inner_indent))
     for s in stmt.statements:
         lines.append(_emit_statement(s, indent, inner_indent))
 
@@ -1993,7 +2033,7 @@ def _emit_tf_locals(local_vars: list[Variable], indent: str) -> list[str]:
     emitted Verilog referenced undeclared names). An automatic local's
     initializer is already a statement at the top of the body (see the
     parser); a static one's is kept, set once (`local_initializer_statements`)."""
-    return [_emit_variable(var, indent) for var in local_vars]
+    return _emit_local_variables(local_vars, indent)
 
 
 # ---- Generate construct emission ----
