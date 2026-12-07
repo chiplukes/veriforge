@@ -470,6 +470,7 @@ parameter_type: KW_INTEGER _signing? | KW_REAL | KW_REALTIME | KW_TIME
 // EXAMPLE: inout wire signed [7:0] data
 // SUPPORT: YES
 inout_declaration: KW_INOUT _port_net_type? (KW_SIGNED | _KW_UNSIGNED)? range* list_of_port_identifiers
+    | KW_INOUT net_type_true (KW_REAL | KW_REALTIME) list_of_port_identifiers
     | KW_INOUT net_type? _port_atom_type _signing? list_of_port_identifiers
     | KW_INOUT scoped_identifier dimension* list_of_port_identifiers
     | KW_INOUT PORT_TYPE_IDENTIFIER dimension* list_of_port_identifiers
@@ -480,6 +481,7 @@ inout_declaration: KW_INOUT _port_net_type? (KW_SIGNED | _KW_UNSIGNED)? range* l
 // EXAMPLE: input wire signed [7:0] data
 // SUPPORT: YES
 input_declaration: KW_INPUT _port_net_type? (KW_SIGNED | _KW_UNSIGNED)? range* list_of_port_identifiers
+    | KW_INPUT net_type_true (KW_REAL | KW_REALTIME) list_of_port_identifiers
     | KW_INPUT net_type? _port_atom_type _signing? list_of_port_identifiers
     | KW_INPUT scoped_identifier dimension* list_of_port_identifiers
     | KW_INPUT PORT_TYPE_IDENTIFIER dimension* list_of_port_identifiers
@@ -497,6 +499,7 @@ input_declaration: KW_INPUT _port_net_type? (KW_SIGNED | _KW_UNSIGNED)? range* l
 // EXAMPLE: output integer count
 // SUPPORT: YES
 output_declaration: KW_OUTPUT _port_net_type? (KW_SIGNED | _KW_UNSIGNED)? range* list_of_port_identifiers
+| KW_OUTPUT net_type_true (KW_REAL | KW_REALTIME) list_of_port_identifiers
 | KW_OUTPUT KW_REG (KW_SIGNED | _KW_UNSIGNED)? range* list_of_variable_port_identifiers
 | KW_OUTPUT net_type? _port_atom_type _signing? list_of_variable_port_identifiers
 | KW_OUTPUT scoped_identifier dimension* list_of_port_identifiers
@@ -553,6 +556,8 @@ _integer_atom_type: KW_BYTE | KW_SHORTINT | KW_INT | KW_LONGINT | KW_INTEGER
 // EXAMPLE: wire [7:0] data;
 // EXAMPLE: tri signed [3:0] bus;
 // EXAMPLE: trireg (small) [7:0] mem;
+// EXAMPLE: wire real r = 1.5;
+// EXAMPLE: wire int n;
 // SUPPORT: YES
 net_declaration: net_type (KW_SIGNED | _KW_UNSIGNED)? delay3? list_of_net_identifiers ";"
     | net_type_true drive_strength? (KW_SIGNED | _KW_UNSIGNED)?  delay3? list_of_net_decl_assignments ";"
@@ -562,6 +567,11 @@ net_declaration: net_type (KW_SIGNED | _KW_UNSIGNED)? delay3? list_of_net_identi
     | KW_TRIREG drive_strength? (KW_SIGNED | _KW_UNSIGNED)? delay3? list_of_net_decl_assignments ";"
     | KW_TRIREG charge_strength? ( KW_VECTORED | KW_SCALARED )? (KW_SIGNED | _KW_UNSIGNED)? range delay3? list_of_net_identifiers ";"
     | KW_TRIREG drive_strength? ( KW_VECTORED | KW_SCALARED )? (KW_SIGNED | _KW_UNSIGNED)? range delay3? list_of_net_decl_assignments ";"
+    | net_type_true _net_data_type delay3? (list_of_net_identifiers | list_of_net_decl_assignments) ";"
+// A net's data type when it is no vector (IEEE 1800 6.7.1; Icarus): `wire real
+// r;`, a net of real values, or `wire int n;`.
+// SUPPORT: YES
+_net_data_type: KW_REAL | KW_REALTIME | _port_atom_type
 // BNF: real_declaration ::= real list_of_real_identifiers ;
 // PRIORITY: LOW
 // SYNTHESIZABLE: NO

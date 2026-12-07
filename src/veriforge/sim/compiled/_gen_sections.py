@@ -971,7 +971,8 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
         means *every* falling edge needs the full step."""
         procs = [*self._processes, *self._combo_processes]
         n_cont = len(self._processes)
-        if any(not sens and not (i < n_cont and i in self._const_conts) for i, (sens, _b) in enumerate(procs)):
+        once = self._const_conts | self._boot_only_conts
+        if any(not sens and not (i < n_cont and i in once) for i, (sens, _b) in enumerate(procs)):
             return None
         sids = {sid for sens, _b in procs for sid in sens}
         sids |= {sid for edges, _s, _b in self._seq_processes for sid, et in edges.items() if et != "posedge"}
@@ -2215,6 +2216,14 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
         n_conts = len(ranked) - len(self._combo_processes)
         return [r for r in range(len(ranked)) if r < n_conts or self._combo_start[r - n_conts]]
 
+    def _delta_boot_only_ranks(self) -> set[int]:
+        """Ranks of the continuous assigns that read nothing but a time or
+        random system function (``_boot_only_conts``): they run in a boot's
+        first iteration, like every assign, but not in every iteration after,
+        as other processes with an empty sensitivity set do."""
+        cont_order, _acyclic = _cont_dependency_order(self._processes)
+        return {rank for rank, i in enumerate(cont_order) if i in self._boot_only_conts}
+
     def _delta_ranked_processes(self) -> list[tuple[str, set[int], bool]]:
         """``(call, sens, pure)`` per rank, in dispatch order: continuous
         assigns in dependency (topological) order, then combinational always
@@ -2467,7 +2476,7 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
         owner = self._owner_tracking()
         lines = [
             "cdef int delta_loop(SimCtx *c, long long *sv, long long *sm) noexcept nogil:",
-            "    cdef int it, i, changed, _j, _k, _wchg, _stable, _any_interesting_dirty, _sens_hit, _bootit",
+            "    cdef int it, i, changed, _j, _k, _wchg, _stable, _any_interesting_dirty, _sens_hit, _bootit, _firstboot",
             "    cdef long long _nbaw",
             f"    cdef int trigger[{max(self._n_sigs, 1)}]",
             *([f"    cdef int towner[{max(self._n_sigs, 1)}]"] if owner else []),
@@ -2496,6 +2505,7 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
             # On the very first iteration, if nothing was externally dirtied
             # we still need to run all assigns once (bootstrap).
             "        _bootit = 0",
+            "        _firstboot = it == 0 and c.boot",
             "        if it == 0 and (c.boot or not changed):",
             "            _bootit = 1",
             "            c.boot = 0",
@@ -2515,6 +2525,7 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
         # one pass instead of one hop per iteration).
         n_conts = len(ranked) - len(self._combo_processes)
         start_ranks = set(self._delta_start_ranks(ranked))
+        boot_only = self._delta_boot_only_ranks()
         for rank, (call, sens, _pure) in enumerate(ranked):
             ext = self._combo_ext[rank - n_conts] if owner and rank >= n_conts else frozenset()
             if sens and rank in start_ranks:
@@ -2547,6 +2558,11 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
                 lines.append("                return it")
             elif sens:
                 lines.extend(_emit_sens_check_lines(sorted(sens), "        ", also_dirty=True))
+                lines.append(f"            {call}")
+                lines.append("            if c.error_code != ERR_NONE:")
+                lines.append("                return it")
+            elif rank in boot_only:
+                lines.append("        if _firstboot:")
                 lines.append(f"            {call}")
                 lines.append("            if c.error_code != ERR_NONE:")
                 lines.append("                return it")
@@ -2596,11 +2612,12 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
         readers: list[set[int]] = [set() for _ in range(n)]
         always: list[int] = []
         start_ranks = set(self._delta_start_ranks(ranked))
+        boot_only = self._delta_boot_only_ranks()
         for rank, (_call, sens, _pure) in enumerate(ranked):
             if sens:
                 for s in sens:
                     readers[s].add(rank)
-            elif rank in start_ranks:
+            elif rank in start_ranks and rank not in boot_only:
                 always.append(rank)  # (an `always @*` reading nothing never runs)
         off = [0]
         flat: list[int] = []
@@ -2625,7 +2642,8 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
             _c_const_array("int", "DL_IREADER_OFF", ioff),
             _c_const_array("int", "DL_IREADER_RANK", iflat),
             _c_const_array("int", "DL_ALWAYS_RANK", always),
-            _c_const_array("int", "DL_START_RANK", self._delta_start_ranks(ranked)),
+            _c_const_array("int", "DL_START_RANK", [r for r in self._delta_start_ranks(ranked) if r not in boot_only]),
+            _c_const_array("int", "DL_ONCE_RANK", sorted(boot_only)),
             _c_const_array("unsigned char", "DL_IS_INTERESTING", is_int),
             _c_const_array("unsigned char", "DL_PURE", [1 if pure else 0 for _c, _s, pure in ranked]),
         ]
@@ -2675,7 +2693,13 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
         n_ranks = len(ranked)
         n_words = max((n_ranks + 63) // 64, 1)
         start_ranks = set(self._delta_start_ranks(ranked))
-        n_always = sum(1 for rank, (_call, sens, _pure) in enumerate(ranked) if not sens and rank in start_ranks)
+        boot_only = self._delta_boot_only_ranks()
+        start_seeded = [r for r in self._delta_start_ranks(ranked) if r not in boot_only]
+        n_always = sum(
+            1
+            for rank, (_call, sens, _pure) in enumerate(ranked)
+            if not sens and rank in start_ranks and rank not in boot_only
+        )
         any_pure = any(pure for _call, _sens, pure in ranked)
         set_bit = "_pend[_p >> 6] |= (<unsigned long long>1) << (_p & 63)"
         set_next_bit = "_pnext[_p >> 6] |= (<unsigned long long>1) << (_p & 63)"
@@ -2701,7 +2725,7 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
             *self._delta_queue_static_lines(ranked),
             "cdef int delta_loop(SimCtx *c, long long *sv, long long *sm) noexcept nogil:",
             "    cdef int it, i, changed, _j, _k, _e, _s, _p, _r, _w, _wchg, _stable",
-            "    cdef int _tcount, _pmin, _pmax, _nmin, _nmax, _bootstrap, _any_int",
+            "    cdef int _tcount, _pmin, _pmax, _nmin, _nmax, _bootstrap, _firstboot, _any_int",
             "    cdef long long _nbaw",
             "    cdef unsigned long long _x",
             f"    cdef int _tlist[{max(self._n_sigs, 1)}]",
@@ -2731,6 +2755,7 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
             # Cold start: nothing dirty on the very first iteration -> every
             # process is pending (same as the scan engine's trigger-everything).
             "        _bootstrap = 0",
+            "        _firstboot = it == 0 and c.boot",
             "        if it == 0 and (c.boot or not changed):",
             "            _bootstrap = 1",
             "            c.boot = 0",
@@ -2754,13 +2779,29 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
                     # a boot, every start rank (`_delta_start_ranks`).
                     "        if it == 0:",
                     "            if _bootstrap:",
-                    f"                for _k in range({len(self._delta_start_ranks(ranked))}):",
+                    f"                for _k in range({len(start_seeded)}):",
                     "                    _p = DL_START_RANK[_k]",
                     f"                    {set_bit}",
                     "                    if _p < _pmin:",
                     "                        _pmin = _p",
                     "                    if _p > _pmax:",
                     "                        _pmax = _p",
+                    # (The assigns of only `$realtime` and the like: the first
+                    # boot alone -- `_delta_boot_only_ranks`.)
+                    *(
+                        [
+                            "            if _firstboot:",
+                            f"                for _k in range({len(boot_only)}):",
+                            "                    _p = DL_ONCE_RANK[_k]",
+                            f"                    {set_bit}",
+                            "                    if _p < _pmin:",
+                            "                        _pmin = _p",
+                            "                    if _p > _pmax:",
+                            "                        _pmax = _p",
+                        ]
+                        if boot_only
+                        else []
+                    ),
                     "            for _k in range(_tcount):",
                     *seed_readers("                ", "_tlist[_k]"),
                     "        else:",

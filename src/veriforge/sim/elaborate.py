@@ -2242,6 +2242,11 @@ def _eval_const_expr(expr: Expression, env: dict[str, int | str]) -> int | str:
             return val - (1 << width) if expr.name == "$signed" and val >> (width - 1) else val
         if expr.name == "$clog2" and len(expr.arguments) == 1:
             val = _eval_const_expr(expr.arguments[0], env)
+            if isinstance(val, int) and val < 0:
+                # (Of the unsigned value at the argument's width, as Icarus:
+                # `$clog2(-1)` is 32. It was 0.)
+                width = _constant_expression_width(expr.arguments[0], env)
+                val &= (1 << (width or max(32, val.bit_length() + 1))) - 1
             if isinstance(val, int) and val > 0:
                 return (val - 1).bit_length()
             return 0

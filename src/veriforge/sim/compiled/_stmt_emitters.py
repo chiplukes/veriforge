@@ -495,6 +495,13 @@ class _StmtEmittersMixin:
                 if lv is not None:
                     rhs_val = self._emit_expr(rhs, 64)
                     return [f"{pad}{lv} = ({rhs_val})"]
+                if lhs.hierarchy:
+                    # An upward reference with nothing above it, as when a
+                    # module that writes `top.pass` is simulated as the top:
+                    # nothing can read the write back, so drop it, as the
+                    # other engines do (they keep it in a 1-bit signal that
+                    # nothing else reads).
+                    return [f"{pad}pass"]
                 raise NotImplementedError(
                     f"Compiled engine cannot resolve LHS identifier {name!r}: "
                     "not a module signal or local loop variable."

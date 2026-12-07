@@ -778,10 +778,12 @@ def _net_decl_assigns(module: Module) -> dict[str, tuple[Net, ContinuousAssign]]
 def _emit_net(net: Net, indent: str, assign_rhs: Expression | None = None) -> str:
     """Emit a net declaration (with *assign_rhs* as a declaration assignment)."""
     parts = [f"{indent}{net.kind.value}"]
-    if net.signed:
+    if net.data_type:  # (`wire real r`, `wire int n`: the type gives the width)
+        parts.append(net.data_type)
+    elif net.signed:
         parts.append("signed")
     packed, unpacked = split_dimensions(net)
-    if net.width:
+    if net.width and not net.data_type:
         parts.append("".join(_emit_range(d) for d in [*packed, net.width]))
     parts.append(emit_name(net.name))
     for dim in unpacked:

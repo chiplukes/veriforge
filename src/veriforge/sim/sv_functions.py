@@ -1912,6 +1912,18 @@ def lower_intra_assignment_timing(module: Module) -> Module:  # noqa: PLR0915
 
 
 # cm:7c3d9a
+def _real_target(module: Module, lhs: Expression) -> bool:
+    """*lhs* is a whole real net, variable or port (`wire real r`)."""
+    if not isinstance(lhs, Identifier) or lhs.hierarchy:
+        return False
+    decls: list[Any] = [*module.nets, *module.variables, *module.ports]
+    for decl in decls:
+        if decl.name == lhs.name:
+            kind = getattr(getattr(decl, "kind", None), "value", None)
+            return kind in ("real", "realtime") or getattr(decl, "data_type", None) in ("real", "realtime")
+    return False
+
+
 def lower_assign_delays(module: Module) -> Module:  # noqa: PLR0915
     """Give each delayed continuous assignment (``assign #(r, f, t) y = e;``,
     ``wire #d y = e;``) its inertial delay on every engine (IEEE 1364-2005
@@ -2019,9 +2031,17 @@ def lower_assign_delays(module: Module) -> Module:  # noqa: PLR0915
         k += 1
         width = max(1, expr_width(ca.lhs, width_of, env))
         rhs = Identifier(f"{base}_rhs")
-        module.nets.append(Net(rhs.name, NetKind.WIRE, width=rng(width)))
-        out = reg(f"{base}_out", width)
-        new = reg(f"{base}_new", width)
+        if _real_target(module, ca.lhs):
+            # (`assign #2 r = a * b;` of a real net: real copies, for
+            # lower_reals. They were 1 bit, the width of a width-less net.)
+            module.nets.append(Net(rhs.name, NetKind.WIRE, data_type="real"))
+            module.variables.append(Variable(f"{base}_out", kind=VariableKind.REAL))
+            module.variables.append(Variable(f"{base}_new", kind=VariableKind.REAL))
+            out, new = ident(f"{base}_out"), ident(f"{base}_new")
+        else:
+            module.nets.append(Net(rhs.name, NetKind.WIRE, width=rng(width)))
+            out = reg(f"{base}_out", width)
+            new = reg(f"{base}_new", width)
         due = reg(f"{base}_due", 64)
         step = reg(f"{base}_step", 64)
         dly = reg(f"{base}_d", 64)

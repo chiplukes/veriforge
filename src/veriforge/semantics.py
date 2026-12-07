@@ -418,7 +418,9 @@ def var_width(var: Variable, env: Mapping[str, int] | None = None) -> int:
 
 
 def net_width(net: Net, env: Mapping[str, int] | None = None) -> int:
-    """Bit width of a ``Net`` declaration."""
+    """Bit width of a ``Net`` declaration (a real net's: 64)."""
+    if net.data_type in ("real", "realtime"):
+        return 64
     return range_width(net.width, env)
 
 

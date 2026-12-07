@@ -198,6 +198,38 @@ class _ExprEmitterMixin:
             )
         return text
 
+    def _emit_wide_clog2(self, call: FunctionCall) -> tuple[str, str] | None:
+        """``$clog2`` of an argument wider than 64 bits, as `(value, mask)`
+        temporaries: the argument evaluated into scratch words (as
+        `_emit_wide_reduction_to_value` does), then `_clog2_words`. None
+        without a temporaries scope or a scratch form for the argument."""
+        if self._et_pending is None:
+            return None
+        cached_v, cached_m = self._et_node_vals.get(id(call)), self._et_node_masks.get(id(call))
+        if cached_v is not None and cached_m is not None:
+            return cached_v, cached_m
+        arg = call.arguments[0]
+        width = self._expr_width(arg)
+        n_words = (width + _WORD_BITS - 1) // _WORD_BITS
+        slot = self._alloc_scratch()
+        lines = self._emit_wide_expr_to_scratch(arg, slot, n_words, width, 0)
+        if lines is None:
+            self._free_scratch(slot)
+            return None
+        self._needs_wide_helpers = True  # (see `_emit_wide_reduction_to_value`)
+        n = self._et_count
+        self._et_count += 1
+        any_x = " or ".join(f"_sc{slot}_m[{i}]" for i in range(n_words))
+        self._et_pending.extend(lines)
+        self._et_pending.append(f"cdef long long _et{n}_m = <long long>wmask(32) if ({any_x}) else 0")
+        self._et_pending.append(
+            f"cdef long long _et{n}_v = 0 if _et{n}_m else _clog2_words(<unsigned long long *>_sc{slot}_v, {n_words})"
+        )
+        self._free_scratch(slot)
+        self._et_node_vals[id(call)] = f"_et{n}_v"
+        self._et_node_masks[id(call)] = f"_et{n}_m"
+        return f"_et{n}_v", f"_et{n}_m"
+
     def _emit_py_expr(self, expr: Expression, width: int) -> str | None:
         """Python-integer value text for *expr* (see `_emit_py_expr_node`).
         As `_emit_expr`: with `_py_pending` set, each node once, and long
@@ -1213,7 +1245,25 @@ class _ExprEmitterMixin:
                     return None
                 return f"(({inner_v}) & ~({inner_m}))"
             if name in {"$signed", "$unsigned"} and len(expr.arguments) == 1:
-                return self._emit_py_expr(expr.arguments[0], self._expr_width(expr.arguments[0]))
+                arg = expr.arguments[0]
+                arg_width = self._expr_width(arg)
+                inner = self._emit_py_expr(arg, arg_width)
+                if (
+                    inner is not None
+                    and name == "$signed"
+                    and width > arg_width
+                    and isinstance(arg, FunctionCall)
+                    and arg.name == "$__vf_real"
+                ):
+                    # (A real converted to an integer, sim/reals.py: signed,
+                    # so a wider destination sign-extends it.)
+                    sign_bit = f"(((<object>1) << {arg_width - 1}))"
+                    return f"(((({inner}) & {self._emit_py_width_mask(arg_width)}) ^ {sign_bit}) - {sign_bit})"
+                return inner
+            if name == "$__vf_real" and expr.arguments:
+                # (A real operation, sim/reals.py: at most 64 bits, so the
+                # narrow emitter's; `wire [69:0] w = r;` had no wide form.)
+                return f"(<object>({self._emit_expr(expr, self._expr_width(expr))}))"
             return None
 
         if etype is RangeSelect:
@@ -1469,8 +1519,8 @@ class _ExprEmitterMixin:
 
         if etype is FunctionCall:
             name = expr.name.lower()
-            if name == "$__2state" and len(expr.arguments) == 1:
-                return "0"
+            if name in {"$__2state", "$__vf_real"} and expr.arguments:
+                return "0"  # (`$__vf_real`: a real is 2-state)
             if name in {"$signed", "$unsigned"} and len(expr.arguments) == 1:
                 return self._emit_py_mask_expr(expr.arguments[0], self._expr_width(expr.arguments[0]))
             return None
@@ -3268,8 +3318,16 @@ class _ExprEmitterMixin:
             return "0"
         if name == "$clog2":
             if call.arguments:
-                arg = self._emit_expr(call.arguments[0], 32)
-                return f"_clog2({arg})"
+                arg_expr = call.arguments[0]
+                arg_w = max(1, self._expr_width(arg_expr))
+                if arg_w > _WORD_BITS:
+                    wide = self._emit_wide_clog2(call)
+                    if wide is not None:
+                        return wide[0]
+                arg_w = min(arg_w, _WORD_BITS)
+                # (Unsigned at its own width: it was cut to 32 bits.)
+                arg = self._emit_expr(arg_expr, arg_w)
+                return f"_clog2(<unsigned long long>({arg}) & wmask({arg_w}))"
             return "0"
         if name in ("$__vf_random", "$__vf_random_seed") and call.arguments:  # (sv_functions.lower_random)
             seed = call.arguments[0]
@@ -3296,7 +3354,7 @@ class _ExprEmitterMixin:
         if name in ("$time", "$realtime"):
             return "c.sim_time"
         if name == "$stime":
-            return "(c.sim_time & 0xFFFFFFFF)"
+            return "(c.sim_time & 0xFFFFFFFFULL)"  # (bare, Cython took the literal for a Python int: no build in a nogil block)
         if name == "$bits":
             if call.arguments:
                 arg0 = call.arguments[0]
@@ -4777,6 +4835,10 @@ class _ExprEmitterMixin:
                 # All x for an argument with any x bit (it used to copy the
                 # argument's own mask, so the 32-bit result was partly x).
                 arg = expr.arguments[0]
+                if self._expr_width(arg) > _WORD_BITS:
+                    wide = self._emit_wide_clog2(expr)
+                    if wide is not None:
+                        return wide[1]
                 return f"(wmask(32) if ({self._emit_mask_expr(arg, self._expr_width(arg))}) else 0)"
             if fname in {"$signed", "$unsigned"} and expr.arguments:
                 # Mirrors `_emit_func_call`'s VALUE-side handling: `$signed`

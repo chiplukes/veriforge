@@ -31,6 +31,7 @@ class Net(VerilogNode):
     """A net declaration (wire, tri, etc.)."""
 
     __slots__ = (
+        "data_type",
         "dimensions",
         "drivers",
         "initial_value",
@@ -54,6 +55,7 @@ class Net(VerilogNode):
         packed_dim_count: int = 0,
         packed_only: bool = False,
         initial_value: Expression | None = None,
+        data_type: str | None = None,
         loc: SourceLocation | None = None,
     ):
         super().__init__(loc=loc)
@@ -80,12 +82,17 @@ class Net(VerilogNode):
         # declaration back as written.
         self.packed_only = packed_only
         self.initial_value = initial_value
+        # A net's data type when it isn't a 4-state vector: "real" or
+        # "realtime" (`wire real r;`, IEEE 1800 6.7.1). None otherwise.
+        self.data_type = data_type
         # Connectivity — populated by Layer 3 analysis
         self.drivers: list = []
         self.loads: list = []
 
     def __repr__(self) -> str:
         parts = [self.kind.value]
+        if self.data_type:
+            parts.append(self.data_type)
         if self.width:
             parts.append(f"[{self.width}]")
         parts.append(self.name)
@@ -107,6 +114,8 @@ class Net(VerilogNode):
         d = super().to_dict()
         d["name"] = self.name
         d["kind"] = self.kind.value
+        if self.data_type:
+            d["data_type"] = self.data_type
         if self.width:
             d["width"] = self.width.to_dict()
         if self.signed:

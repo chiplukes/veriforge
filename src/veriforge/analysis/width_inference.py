@@ -102,6 +102,8 @@ def _declaration_width(decl: VerilogNode) -> int | None:
         return const_range_width(decl.width)
 
     if isinstance(decl, Net):
+        if decl.data_type in ("real", "realtime"):
+            return 64  # (`wire real r`: a double, as a real variable)
         return const_range_width(decl.width)
 
     if isinstance(decl, Variable):

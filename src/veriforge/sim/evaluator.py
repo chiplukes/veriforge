@@ -1605,10 +1605,10 @@ class ExpressionEvaluator:  # cm:7e8b5d
 
         if name == "$clog2":
             if args and args[0].is_defined:
-                n = int(args[0])
-                if n <= 0:
-                    return Value(0, width=32)
-                return Value((n - 1).bit_length(), width=32)
+                # (Of the unsigned value, as Icarus: `$clog2(-1)` of an
+                # integer is 32; a signed argument read negative gave 0.)
+                n = args[0].val
+                return Value((n - 1).bit_length() if n > 1 else 0, width=32)
             return Value.x(32)
 
         if name == "$signed":

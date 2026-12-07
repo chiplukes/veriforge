@@ -140,7 +140,8 @@ cdef inline long long _vf_ieee_random(long long seed, int next_seed) noexcept no
         i = <long long>(r - 1)
     return <long long>(<unsigned long long>i & low32)
 
-cdef inline int _clog2(long long v) noexcept nogil:
+cdef inline int _clog2(unsigned long long v) noexcept nogil:
+    # (Unsigned, as Icarus: `$clog2(-1)` of an integer is 32.)
     cdef int r = 0
     if v <= 1:
         return 0
@@ -149,6 +150,23 @@ cdef inline int _clog2(long long v) noexcept nogil:
         v >>= 1
         r += 1
     return r
+
+cdef inline long long _clog2_words(unsigned long long *v, int nwords) noexcept nogil:
+    # ($clog2 of a wide value, words least significant first.)
+    cdef int wi, b
+    cdef long long top = -1
+    for wi in range(nwords - 1, -1, -1):
+        if v[wi] == 0:
+            continue
+        if top >= 0:
+            return top + 1
+        b = 63
+        while not ((v[wi] >> b) & 1):
+            b -= 1
+        top = wi * 64 + b
+        if b > 0 and v[wi] & ((1ULL << b) - 1):
+            return top + 1
+    return top if top > 0 else 0
 
 cdef int _out_grow(SimCtx *c) noexcept nogil:
     cdef int cap = c.out_cap * 2 if c.out_cap else OUT_BUF_MAX

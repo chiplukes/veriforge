@@ -433,10 +433,13 @@ def _extract_net_declaration(
     loc = _loc_from_tree(tree, source_file)
     delay3: Tree | None = None
 
+    data_type: str | None = None
     for child in tree.children:
         if isinstance(child, Token):
             if child.type == "KW_SIGNED":
                 signed = True
+            elif child.type in ("KW_REAL", "KW_REALTIME") or child.type in _PORT_ATOM_TOKENS:
+                data_type = str(child)  # (`wire real r;`, `wire int n;`)
             elif child.type == "NET_IDENTIFIER":
                 net_entries.append((str(child), []))
         elif isinstance(child, Tree):
@@ -463,6 +466,10 @@ def _extract_net_declaration(
 
     width = packed_ranges[-1] if packed_ranges else None
     extra_dims = packed_ranges[:-1] if len(packed_ranges) > 1 else []
+    atom_width = _PORT_ATOM_WIDTHS.get(data_type or "")
+    if atom_width is not None:  # (`wire int n;`: 32 bits, signed but `time`)
+        width = Range(Literal(atom_width - 1, width=32), Literal(0, width=32))
+        signed = data_type != "time"
 
     for name, dims in net_entries:
         all_dims = extra_dims + dims
@@ -490,6 +497,7 @@ def _extract_net_declaration(
                 dimensions=all_dims or None,
                 packed_dim_count=packed_dim_count,
                 packed_only=bool(extra_dims) and not dims,
+                data_type=data_type,
                 loc=loc,
             )
         )
@@ -984,8 +992,8 @@ def _extract_port_declaration(  # noqa: PLR0912
                         signed = True
                     elif item.type == "KW_UNSIGNED":
                         explicit_unsigned = True
-                    elif item.type in _PORT_ATOM_TOKENS:
-                        data_type = str(item)
+                    elif item.type in _PORT_ATOM_TOKENS or item.type in ("KW_REAL", "KW_REALTIME"):
+                        data_type = str(item)  # (`input wire real r`: as `input real r`)
                     elif item.type in ("PORT_IDENTIFIER", "NET_IDENTIFIER"):
                         port_items.append((str(item), [], None))
                     elif item.type in ("IDENTIFIER", "PORT_TYPE_IDENTIFIER"):

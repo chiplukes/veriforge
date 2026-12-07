@@ -3324,8 +3324,16 @@
    }
   },
   "ivltests/br_gh337": {
-   "parse": "UnexpectedCharacters: No terminal matches 'w' in the current parser context, at line 16 col 14",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": false,
+    "vm": false,
+    "vm-fast": false,
+    "compiled": false
+   }
   },
   "ivltests/br_gh345": {
    "parse": null,
@@ -3545,8 +3553,18 @@
    }
   },
   "ivltests/br_gh456": {
-   "parse": "UnexpectedCharacters: No terminal matches 'i' in the current parser context, at line 3 col 58",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "main": "agree",
+    "testi": "agree",
+    "testr": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/br_gh460": {
    "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 3 col 9",
@@ -3710,8 +3728,16 @@
    }
   },
   "ivltests/br_gh556": {
-   "parse": "UnexpectedCharacters: No terminal matches 'a' in the current parser context, at line 3 col 11",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/br_gh567": {
    "parse": null,
@@ -4212,8 +4238,11 @@
    }
   },
   "ivltests/ca_64delay": {
-   "parse": "UnexpectedCharacters: No terminal matches 'r' in the current parser context, at line 10 col 13",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "gt32b": "error",
+    "ls32b": "agree"
+   }
   },
   "ivltests/ca_force": {
    "parse": null,
@@ -4302,18 +4331,26 @@
   "ivltests/ca_time": {
    "parse": null,
    "modules": {
-    "top": "engine-error"
+    "top": "agree"
    },
    "gold": {
     "reference": true,
     "vm": true,
     "vm-fast": true,
-    "compiled": false
+    "compiled": true
    }
   },
   "ivltests/ca_time_real": {
-   "parse": "UnexpectedCharacters: No terminal matches 'r' in the current parser context, at line 4 col 13",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/ca_time_smtm": {
    "parse": null,
@@ -4328,8 +4365,16 @@
    }
   },
   "ivltests/ca_var_delay": {
-   "parse": "UnexpectedCharacters: No terminal matches 'r' in the current parser context, at line 10 col 13",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": false,
+    "vm": false,
+    "vm-fast": false,
+    "compiled": false
+   }
   },
   "ivltests/case1": {
    "parse": null,
@@ -4764,12 +4809,28 @@
    }
   },
   "ivltests/cast_real_signed": {
-   "parse": "UnexpectedCharacters: No terminal matches 'o' in the current parser context, at line 4 col 13",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/cast_real_unsigned": {
-   "parse": "UnexpectedCharacters: No terminal matches 'o' in the current parser context, at line 4 col 13",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/cfunc_assign_op_mixed": {
    "parse": null,
@@ -4844,8 +4905,16 @@
    }
   },
   "ivltests/clog2": {
-   "parse": "UnexpectedCharacters: No terminal matches 'r' in the current parser context, at line 37 col 13",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": false,
+    "vm": false,
+    "vm-fast": false,
+    "compiled": false
+   }
   },
   "ivltests/clog2-signal": {
    "parse": null,
@@ -5823,8 +5892,17 @@
    }
   },
   "ivltests/delayed_sfunc": {
-   "parse": "UnexpectedCharacters: No terminal matches 'r' in the current parser context, at line 4 col 13",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "lwr": "agree",
+    "top": "mismatch"
+   },
+   "gold": {
+    "reference": false,
+    "vm": false,
+    "vm-fast": false,
+    "compiled": false
+   }
   },
   "ivltests/deposit": {
    "parse": null,
@@ -12053,7 +12131,7 @@
    }
   },
   "ivltests/pr1861212c": {
-   "parse": "UnexpectedCharacters: No terminal matches 'v' in the current parser context, at line 2 col 13",
+   "parse": "UnexpectedCharacters: No terminal matches 'v' in the current parser context, at line 18 col 12",
    "modules": {}
   },
   "ivltests/pr1862744a": {
@@ -12069,20 +12147,52 @@
    }
   },
   "ivltests/pr1864110a": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 2 col 13",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr1864110b": {
-   "parse": "UnexpectedCharacters: No terminal matches 'm' in the current parser context, at line 2 col 13",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr1864110c": {
-   "parse": "UnexpectedCharacters: No terminal matches 'r' in the current parser context, at line 2 col 13",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr1864115": {
-   "parse": "UnexpectedCharacters: No terminal matches 'r' in the current parser context, at line 2 col 13",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr1866215": {
    "parse": null,
@@ -12197,8 +12307,16 @@
    }
   },
   "ivltests/pr1873372": {
-   "parse": "UnexpectedCharacters: No terminal matches 's' in the current parser context, at line 2 col 13",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr1875866": {
    "parse": null,
@@ -12278,8 +12396,16 @@
    }
   },
   "ivltests/pr1880003": {
-   "parse": "UnexpectedCharacters: No terminal matches 'r' in the current parser context, at line 7 col 13",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr1883052": {
    "parse": null,
@@ -12355,8 +12481,16 @@
    }
   },
   "ivltests/pr1898293": {
-   "parse": "UnexpectedCharacters: No terminal matches 'r' in the current parser context, at line 10 col 13",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr1898983": {
    "parse": null,
@@ -13317,8 +13451,16 @@
    }
   },
   "ivltests/pr2123158": {
-   "parse": "UnexpectedCharacters: No terminal matches 'r' in the current parser context, at line 3 col 13",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr2123190": {
    "parse": null,
@@ -14218,12 +14360,28 @@
    }
   },
   "ivltests/pr2453002b": {
-   "parse": "UnexpectedCharacters: No terminal matches 'r' in the current parser context, at line 13 col 13",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr2456943": {
-   "parse": "UnexpectedCharacters: No terminal matches 't' in the current parser context, at line 2 col 13",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr2459681": {
    "parse": null,
@@ -14494,8 +14652,16 @@
    }
   },
   "ivltests/pr2715748": {
-   "parse": "UnexpectedCharacters: No terminal matches 'r' in the current parser context, at line 7 col 13",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": false,
+    "vm": false,
+    "vm-fast": false,
+    "compiled": false
+   }
   },
   "ivltests/pr2721213": {
    "parse": null,
@@ -14768,8 +14934,16 @@
    }
   },
   "ivltests/pr2806474": {
-   "parse": "UnexpectedCharacters: No terminal matches 'b' in the current parser context, at line 7 col 13",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr2815398a": {
    "parse": null,
@@ -15411,12 +15585,36 @@
    }
   },
   "ivltests/pr2976242": {
-   "parse": "UnexpectedCharacters: No terminal matches 'i' in the current parser context, at line 38 col 38",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "bit_to_real": "engine-error",
+    "real_to_bit": "engine-error",
+    "real_to_real": "engine-error",
+    "real_to_vec": "engine-error",
+    "top": "agree",
+    "vec_to_real": "engine-error"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr2976242b": {
-   "parse": "UnexpectedCharacters: No terminal matches 'r' in the current parser context, at line 7 col 13",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "bit_to_real": "agree",
+    "real_to_xx": "agree",
+    "top": "agree",
+    "vec_to_real": "agree"
+   },
+   "gold": {
+    "reference": false,
+    "vm": false,
+    "vm-fast": false,
+    "compiled": false
+   }
   },
   "ivltests/pr298": {
    "parse": null,
@@ -18187,8 +18385,16 @@
    }
   },
   "ivltests/real_array": {
-   "parse": "UnexpectedCharacters: No terminal matches 'r' in the current parser context, at line 6 col 13",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/real_array_nb": {
    "parse": null,
@@ -18270,16 +18476,40 @@
    }
   },
   "ivltests/real_mod_in_ca": {
-   "parse": "UnexpectedCharacters: No terminal matches 'r' in the current parser context, at line 7 col 13",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "error"
+   },
+   "gold": {
+    "reference": false,
+    "vm": false,
+    "vm-fast": false,
+    "compiled": false
+   }
   },
   "ivltests/real_pulse_clean": {
-   "parse": "UnexpectedCharacters: No terminal matches 'm' in the current parser context, at line 6 col 13",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/real_pwr_in_ca": {
-   "parse": "UnexpectedCharacters: No terminal matches 'r' in the current parser context, at line 7 col 13",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/real_reg_force_rel": {
    "parse": null,
@@ -18294,12 +18524,28 @@
    }
   },
   "ivltests/real_wire_array": {
-   "parse": "UnexpectedCharacters: No terminal matches 'r' in the current parser context, at line 4 col 13",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/real_wire_force_rel": {
-   "parse": "UnexpectedCharacters: No terminal matches 'f' in the current parser context, at line 5 col 13",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": false,
+    "vm": false,
+    "vm-fast": false,
+    "compiled": false
+   }
   },
   "ivltests/realtobits": {
    "parse": null,
@@ -21750,8 +21996,16 @@
    }
   },
   "ivltests/tern8": {
-   "parse": "UnexpectedCharacters: No terminal matches 'a' in the current parser context, at line 27 col 14",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "main": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/tern9": {
    "parse": null,
@@ -22869,8 +23123,16 @@
    }
   },
   "ivltests/v2005_math": {
-   "parse": "UnexpectedCharacters: No terminal matches 'r' in the current parser context, at line 36 col 13",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "error"
+   },
+   "gold": {
+    "reference": false,
+    "vm": false,
+    "vm-fast": false,
+    "compiled": false
+   }
   },
   "ivltests/va_math": {
    "parse": null,

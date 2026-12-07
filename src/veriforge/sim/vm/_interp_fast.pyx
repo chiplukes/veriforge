@@ -349,6 +349,35 @@ cdef inline void _select_x(SVal *stack, int sp, unsigned long long *wv, unsigned
 
 # ── Wide helper: insert up to 64 bits at a given bit offset ─────────
 
+cdef inline long long _clog2_words(unsigned long long *v, int nwords) noexcept nogil:
+    """$clog2 of the unsigned value in words *v* (least significant first):
+    the bit length of v - 1, 0 for 0 and 1."""
+    cdef int wi, b
+    cdef long long top = -1
+    cdef int lower = 0
+    for wi in range(nwords - 1, -1, -1):
+        if v[wi] == 0:
+            continue
+        if top < 0:
+            b = 63
+            while not ((v[wi] >> b) & 1):
+                b -= 1
+            top = wi * 64 + b
+            if b > 0 and v[wi] & ((1ULL << b) - 1):
+                lower = 1
+                break
+        else:
+            lower = 1
+            break
+    if top <= 0:
+        return 0
+    return top + lower
+
+
+cdef inline long long _clog2_word(unsigned long long v) noexcept nogil:
+    return _clog2_words(&v, 1)
+
+
 cdef inline void _wide_insert(
     unsigned long long *dst_v,
     unsigned long long *dst_m,
@@ -3828,24 +3857,28 @@ cdef int _execute_core(
             return 0
 
         if op == OP_FUNC_CLOG2:
+            # (Of the unsigned argument, every word of a wide one: it was a C
+            # `int`, so 32'h8237ca94 read negative and gave 0, and a wide
+            # argument its low word's.)
             a = stack[sp - 1]
-            if a.mask:
+            if wflag[sp - 1]:
+                has_x = 0
+                for wi in range(WIDE_WORDS):
+                    if wm[(sp - 1) * WIDE_WORDS + wi]: has_x = 1; break
+                wflag[sp - 1] = 0
+                if has_x:
+                    stack[sp - 1].val = 0
+                    stack[sp - 1].mask = mask_for_width(32)
+                else:
+                    stack[sp - 1].val = _clog2_words(&wv[(sp - 1) * WIDE_WORDS], WIDE_WORDS)
+                    stack[sp - 1].mask = 0
+            elif a.mask:
                 stack[sp - 1].val = 0
                 stack[sp - 1].mask = mask_for_width(32)
-                stack[sp - 1].width = 32
             else:
-                n = <int>a.val
-                if n <= 1:
-                    result_val = 0
-                else:
-                    result_val = 0
-                    n = n - 1
-                    while n > 0:
-                        result_val += 1
-                        n >>= 1
-                stack[sp - 1].val = result_val
+                stack[sp - 1].val = _clog2_word(<unsigned long long>a.val & <unsigned long long>mask_for_width(a.width))
                 stack[sp - 1].mask = 0
-                stack[sp - 1].width = 32
+            stack[sp - 1].width = 32
             continue
 
         if op == OP_FUNC_IEEE_RANDOM:

@@ -201,6 +201,7 @@ A wire or other net-type declaration: `wire [3:0] bus`, `tri1 enable`.
 | `signed` | `bool` | Signed declaration |
 | `dimensions` | `list[Range]` | Array dimensions: `wire [7:0] mem [0:15]` |
 | `initial_value` | `Expression \| None` | Net initialization |
+| `data_type` | `str \| None` | A data type that isn't a vector: `"real"`/`"realtime"` (`wire real r`, no `width`) or an integer atom (`wire int n`, whose `width` and `signed` follow from it) |
 | `drivers` | `list[Driver]` | What drives this net (populated by analysis) |
 | `loads` | `list[Load]` | What reads this net (populated by analysis) |
 

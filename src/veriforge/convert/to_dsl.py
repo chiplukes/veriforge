@@ -884,6 +884,9 @@ def _emit_net(lines: list[str], net: Net, v: str) -> None:
         # (Only the first dimension used to be kept.)
         lines.append(f'{net.name} = unsupported("multi-dimensional array {net.name}")')
         return
+    if net.data_type in ("real", "realtime"):  # (as a real variable: the DSL has no reals)
+        lines.append(f'{name} = unsupported("{net.data_type} net {name}")')
+        return
     width = _width_arg(net.width)
     extras = _signed_kwarg(net.signed)
 

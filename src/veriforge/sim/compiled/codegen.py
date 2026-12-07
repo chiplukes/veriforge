@@ -214,6 +214,7 @@ class CythonCodegen(
 
     __slots__ = (
         "_body_tainted_sids",
+        "_boot_only_conts",
         "_call_guards",
         "_combo_ext",
         "_combo_processes",
@@ -284,6 +285,9 @@ class CythonCodegen(
         # Indices into _processes that are idempotent constant drivers (empty
         # sensitivity, e.g. `assign x = 1'b0;`).
         self._const_conts: set[int] = set()
+        # Indices into _processes of assigns that read no signal and call only
+        # system functions (`assign #1 t = $realtime;`): they run at boot only.
+        self._boot_only_conts: set[int] = set()
         self._combo_processes: list[tuple[set[int], object]] = []
         self._combo_start: list[bool] = []  # parallel: runs once at time 0
         # Per combinational process: the sids it reads and writes that another

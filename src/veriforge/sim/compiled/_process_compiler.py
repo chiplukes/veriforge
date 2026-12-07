@@ -150,6 +150,7 @@ class _ProcessCompilerMixin:
         # process an assign compiles to is appended within its own loop
         # iteration below.
         purity_marks: list[tuple[int, bool, bool]] = []
+        boot_only: list[tuple[int, bool]] = []
         for _ca_idx, assign in enumerate(module.continuous_assigns):
             sensitivity: set[int] = set()
             self._walk_signals(assign.rhs, sensitivity)
@@ -157,6 +158,7 @@ class _ProcessCompilerMixin:
             purity_marks.append(
                 (len(self._processes), idempotent and bool(sensitivity), idempotent and not sensitivity)
             )
+            boot_only.append((len(self._processes), not sensitivity and _reads_nothing(assign.rhs)))
 
             if _profile and _ca_idx % _interval == 0:
                 _text_bytes = sum(sum(len(l) for l in lines) for _, lines in self._processes)
@@ -186,6 +188,10 @@ class _ProcessCompilerMixin:
                 self._pure_conts.update(range(start, end))
             if const:
                 self._const_conts.update(range(start, end))
+        boot_only.append((len(self._processes), False))
+        for (start, once), (end, _o) in pairwise(boot_only):
+            if once:
+                self._boot_only_conts.update(range(start, end))
 
         if _profile:
             _text_bytes = sum(sum(len(l) for l in lines) for _, lines in self._processes)
@@ -2037,3 +2043,21 @@ class _ProcessCompilerMixin:
             sens |= ext
             result.append(ext)
         return result
+
+
+def _reads_nothing(expr: Expression) -> bool:
+    """Whether *expr* reads no identifier, calls no user function and calls
+    some system function, so that only a time or random one (`$realtime`,
+    `$random`) can change its value: a continuous assignment of it is
+    evaluated once, at time 0, since no operand of it ever changes (IEEE 1364
+    6.1.2; Icarus does so). (A constant driver, `assign mem[0] = 0;`, keeps
+    running every iteration: it re-asserts its value over an outside write.)"""
+    calls = False
+    for node in expr.walk():
+        if isinstance(node, Identifier):
+            return False
+        if isinstance(node, FunctionCall):
+            if not node.name.startswith("$"):
+                return False
+            calls = True
+    return calls

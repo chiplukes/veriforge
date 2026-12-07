@@ -811,8 +811,17 @@ def lower_reals(module: Module, record: set[str] | None = None) -> Module:
 
     for port in module.ports:
         if _is_real_port(port):
-            port.data_type = "reg" if getattr(port.direction, "value", "") == "output" else None
+            # (`output wire real o` stays a net; `output real o` is a variable)
+            output = getattr(port.direction, "value", "") == "output" and not port.net_type
+            port.data_type = "reg" if output else None
             port.width = _range64()
+    for net in module.nets:
+        if _is_real_kind(net):  # (`wire real r;`: a net of a real's 64 bits)
+            if net.initial_value is not None:
+                net.initial_value = lowerer.real(net.initial_value)
+            net.data_type = None
+            net.width = _range64()
+            net.signed = False
     return module
 
 

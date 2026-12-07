@@ -1548,3 +1548,133 @@ def test_parameters_using_x_bits(engine):
     # (A defined result is an ordinary integer parameter, `c` and `r`'s width
     # included; a parameter using an x-valued one is x-valued too.) Icarus's.
     assert _run(_X_PARAMETER_USES, engine) == ["1 0 2 000001xx 001101xx 0000 111"]
+
+
+_REAL_NETS = """\
+module dbl(input wire real i, output wire real o);
+  assign o = i * 2.0;
+endmodule
+module top;
+  real r;
+  reg [69:0] w;
+  wire real a = r + 0.25;
+  wire real b, c, m;
+  wire [69:0] wi = b;
+  wire real big = w[63:0];
+  wire real arr [1:0];
+  wire int n = -7;
+  assign arr[0] = a * 3.0;
+  assign arr[1] = -a;
+  assign #2 m = a * b;
+  dbl u (.i(a), .o(b));
+  assign c = b > 2.0 ? b : 1.5;
+  always @(c) $display("%0d %f", $stime, c);
+  initial begin
+    r = 1.0; w = 70'h3f_ffff_ffff_ffff_ffff;
+    #1 $display("%f %f %f %0d %f %f %f %f %0d", a, b, c, wi, big, arr[0], arr[1], m, n);
+    #2 $display("%f", m);
+    r = -3.5;
+    #1 $display("%f %f %f %0d %f %f %f %f %0d", a, b, c, wi, big, arr[0], arr[1], m, n);
+    #2 $display("%f", m);
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_real_and_integer_atom_nets(engine):
+    # (`wire real r;`, `input wire real i`, `wire int n;` did not parse: ivtest
+    # has ~30 files with them. A delayed assignment to a real net made 1-bit
+    # copies; compiled had no form for a real converted into a 70-bit net and
+    # never built a `$stime` in a `$display` of an always block.) Icarus's.
+    expected = [
+        "0 2.500000",
+        "1.250000 2.500000 2.500000 3 18446744073709551616.000000 3.750000 -1.250000 0.000000 -7",
+        "3.125000",
+        "3 1.500000",
+        "-3.250000 -6.500000 1.500000 1180591620717411303417 18446744073709551616.000000 -9.750000 3.250000"
+        " 3.125000 -7",
+        "21.125000",
+    ]
+    assert _run(_REAL_NETS, engine) == expected
+    text = emit_design(parse_text(_REAL_NETS))
+    assert "input wire real i, output wire real o" in text
+    assert "wire real arr [1:0];" in text
+    assert "wire int n;" in text
+    assert _run(text, engine) == expected
+
+
+_CLOG2 = """\
+module top;
+  reg [31:0] a;
+  integer i;
+  reg [128:0] w;
+  reg [69:0] v;
+  wire [7:0] ca = $clog2(w);
+  wire [7:0] cb = $clog2(a);
+  wire [7:0] cc = $clog2(i);
+  initial begin
+    a = 32'h8237ca94; i = -1; w = {129{1'b1}}; v = 70'h20_0000_0000_0000_0000;
+    #1 $display("%0d %0d %0d %0d %0d %0d %0d %0d", $clog2(a), $clog2(i), $clog2(w), $clog2(v), $clog2(v + 1), ca, cb, cc);
+    w = 129'h1_0000_0000_0000_0000_0000_0000_0000_0000; a = 1; i = 0; v = 'x;
+    #1 $display("%0d %0d %0d %0d %0d %0d %0d", $clog2(a), $clog2(i), $clog2(w), $clog2(v), ca, cb, cc);
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_clog2_of_unsigned_and_wide_arguments(engine):
+    # (Of the unsigned argument at its width: vm-fast read 32'h8237ca94 as a
+    # negative C int (0), compiled cut every argument to 32 bits and reference
+    # read a signed one as negative (0); ivtest clog2, delayed_sfunc.) Icarus's.
+    assert _run(_CLOG2, engine) == ["32 32 129 69 70 129 32 32", "0 0 128 x 128 0 0"]
+
+
+_TIME_ASSIGNS = """\
+`timescale 1ns/1ns
+module top;
+  wire real rtm;
+  wire [31:0] t1, t2;
+  wire [69:0] t3;
+  assign #1 rtm = $realtime;
+  assign #1 t1 = $time;
+  assign t2 = $stime;
+  assign t3 = {6'h3f, $time};
+  initial begin
+    #3 $display("%0d %0d %0d %0d %h", $time, rtm, t1, t2, t3);
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_assigns_of_only_time_functions_run_once(engine):
+    # (No operand of them ever changes, so they are evaluated at time 0 only,
+    # as Icarus does; compiled reran them on every step, and with a delay
+    # that scheduled the next step forever: ivtest delayed_sfunc.)
+    assert _run(_TIME_ASSIGNS, engine) == ["3 0 0 0 3f0000000000000000"]
+
+
+_UPWARD_WRITE = """\
+module top;
+  reg [69:0] a;
+  initial begin
+    a = 0;
+    #1 a = 70'h3f_0000_0000_0000_0001;
+    #1 $display("%h", a);
+  end
+  always @(a) if (a[69]) begin
+    tb.pass = 1'b0;
+    tb.count <= 2;
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_write_to_unresolvable_upward_reference(engine):
+    # (A module of a test that writes `top.pass`, simulated as the top itself:
+    # compiled refused to build it, the other engines ignore the write; ivtest
+    # pr2976242, pr2728032, pr2688910.)
+    assert _run(_UPWARD_WRITE, engine) == ["3f0000000000000001"]
