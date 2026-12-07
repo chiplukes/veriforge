@@ -1678,3 +1678,93 @@ def test_write_to_unresolvable_upward_reference(engine):
     # compiled refused to build it, the other engines ignore the write; ivtest
     # pr2976242, pr2728032, pr2688910.)
     assert _run(_UPWARD_WRITE, engine) == ["3f0000000000000001"]
+
+
+_FINAL = """\
+module leaf(input [69:0] d);
+  final $display("leaf %m %h", d);
+endmodule
+module mid(input [69:0] d);
+  final $display("mid A %m");
+  leaf l1(d);
+  final $display("mid B %m");
+  leaf l2(~d);
+endmodule
+module top;
+  reg [69:0] x = 1;
+  integer n = 0;
+  function void report();
+    $display("in %m n=%0d", n);
+  endfunction
+  initial #5 x = 70'h3f_0000_0000_0000_0002;
+  always @(x) begin #5 x = x + 1; n = n + 1; end
+  final begin
+    report();
+    $display("x = %h at %0t", x, $time);
+  end
+  mid m1(x);
+  final $display("top B");
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_final_blocks_run_at_the_end_children_first(engine):
+    # (`final` did not parse; `final a = 1;` read as a declaration of `a` of a
+    # type `final`. IEEE 1800 9.2.3; ivtest final, final2, br_gh443. Icarus's
+    # output and order: an instance's final blocks before its parent's.)
+    assert _run(_FINAL, engine) == [
+        "leaf top.m1.l1 3f0000000000000003",
+        "leaf top.m1.l2 00fffffffffffffffc",
+        "mid A top.m1",
+        "mid B top.m1",
+        "in top.report n=1",
+        "x = 3f0000000000000003 at 10",
+        "top B",
+    ]
+
+
+def test_final_blocks_emit_as_written():
+    text = emit_design(parse_text(_FINAL))
+    assert '    final $display("top B");' in text
+    assert "    final begin" in text
+    assert parse_text(text).get_module("top").initial_blocks[-1].__class__.__name__ == "FinalBlock"
+
+
+_FINAL_FINISH = """\
+module top;
+  reg [69:0] x = 70'h3f_0000_0000_0000_0005;
+  final begin
+    $display("first %h", x);
+    $finish(0);
+    $display("FAILED: ran past $finish");
+  end
+  final $display("FAILED: a final block after $finish");
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_finish_in_a_final_block_ends_them_all(engine):
+    assert _run(_FINAL_FINISH, engine) == ["first 3f0000000000000005"]
+    assert _run(_FINAL_FINISH, engine, stepped=True) == ["first 3f0000000000000005"]
+
+
+_FINAL_CLOCK = """\
+module top;
+  reg clk = 0;
+  always #5 clk = ~clk;
+  final $display("final at %0t", $time);
+  initial #12 $finish;
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_final_blocks_wait_for_the_end_of_the_simulation(engine):
+    # (Not when run() only reaches its max_time: the clock still has events.)
+    design = parse_text(_FINAL_CLOCK.replace("  initial #12 $finish;\n", ""))
+    sim = Simulator(design.get_module("top"), engine=engine, design=design)
+    sim.run(max_time=30)
+    assert list(sim.display_output) == []
+    assert _run(_FINAL_CLOCK, engine) == ["final at 12"]

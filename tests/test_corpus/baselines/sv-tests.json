@@ -1450,12 +1450,16 @@
    }
   },
   "chapter-21/21.3--fdisplay": {
-   "parse": "UnexpectedCharacters: No terminal matches '$' in the current parser context, at line 28 col 2",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-21/21.3--fdisplay-boh": {
-   "parse": "UnexpectedCharacters: No terminal matches '$' in the current parser context, at line 29 col 2",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-21/21.3--feof": {
    "parse": null,
@@ -1476,12 +1480,16 @@
    }
   },
   "chapter-21/21.3--fgetc": {
-   "parse": "UnexpectedCharacters: No terminal matches '$' in the current parser context, at line 27 col 2",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-21/21.3--fgets": {
-   "parse": "UnexpectedCharacters: No terminal matches '$' in the current parser context, at line 27 col 2",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-21/21.3--file": {
    "parse": null,
@@ -1490,8 +1498,10 @@
    }
   },
   "chapter-21/21.3--fmonitor": {
-   "parse": "UnexpectedCharacters: No terminal matches '$' in the current parser context, at line 33 col 2",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "error"
+   }
   },
   "chapter-21/21.3--fpos": {
    "parse": null,
@@ -1500,24 +1510,34 @@
    }
   },
   "chapter-21/21.3--fread": {
-   "parse": "UnexpectedCharacters: No terminal matches '$' in the current parser context, at line 28 col 2",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "error"
+   }
   },
   "chapter-21/21.3--fscanf": {
-   "parse": "UnexpectedCharacters: No terminal matches '$' in the current parser context, at line 28 col 2",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-21/21.3--fstrobe": {
-   "parse": "UnexpectedCharacters: No terminal matches '$' in the current parser context, at line 36 col 2",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-21/21.3--fwrite": {
-   "parse": "UnexpectedCharacters: No terminal matches '$' in the current parser context, at line 28 col 2",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-21/21.3--fwrite-boh": {
-   "parse": "UnexpectedCharacters: No terminal matches '$' in the current parser context, at line 29 col 2",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-21/21.3--sscanf": {
    "parse": null,
@@ -1526,8 +1546,10 @@
    }
   },
   "chapter-21/21.3--ungetc": {
-   "parse": "UnexpectedCharacters: No terminal matches '$' in the current parser context, at line 33 col 2",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-21/21.4--readmemb": {
    "parse": null,

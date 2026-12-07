@@ -23,7 +23,7 @@ from .assignments import ContinuousAssign
 from .base import Comment, SourceLocation, VerilogNode
 
 # Behavioral
-from .behavioral import AlwaysBlock, InitialBlock, SensitivityType
+from .behavioral import AlwaysBlock, FinalBlock, InitialBlock, SensitivityType
 
 # Design & Module
 from .design import Design, Module
@@ -145,6 +145,7 @@ __all__ = [
     "EventControl",
     "EventTrigger",
     "Expression",
+    "FinalBlock",
     "ForLoop",
     "ForeachLoop",
     "ForeverLoop",

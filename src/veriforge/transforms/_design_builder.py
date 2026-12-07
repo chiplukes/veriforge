@@ -696,7 +696,7 @@ def _extract_non_declaration_module_item(  # noqa: PLR0912
         _append_optional(items.always_blocks, callbacks.extract_always_ff_construct(node, source_file))
     elif node.data == "always_latch_construct":
         _append_optional(items.always_blocks, callbacks.extract_always_latch_construct(node, source_file))
-    elif node.data == "initial_construct":
+    elif node.data in ("initial_construct", "final_construct"):  # (a FinalBlock goes with them)
         _append_optional(items.initial_blocks, callbacks.extract_initial_construct(node, source_file))
     elif node.data == "function_declaration":
         _append_optional(items.functions, callbacks.extract_function_declaration(node, source_file))

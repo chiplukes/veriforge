@@ -657,6 +657,25 @@ class Scheduler:  # cm:9a7f2c
         # Save signal snapshot for external drive detection on next run()
         self._last_run_signals = self._snapshot_signals()
 
+    def simulation_ended(self) -> bool:
+        """Whether nothing is left to run: ``$finish`` ran (which empties the
+        queue) or no event remains."""
+        return self.event_queue.is_empty()
+
+    def run_final_blocks(self, blocks: list[InitialBlock]) -> None:
+        """Run the bodies of final blocks, in order, at the current time: a
+        ``$finish`` in one ends them all (IEEE 1800 9.2.3)."""
+        self.executor.time = self.time
+        self.ctx.time = self.time
+        for block in blocks:
+            try:
+                self.executor.execute(block.body, self.ctx)
+            except StopExecution:
+                self._finish_requested = True
+                break
+        self.display_output.extend(self.executor.display_output)
+        self.executor.display_output.clear()
+
     def run_step(self) -> bool:
         """Advance simulation by one time step.
 

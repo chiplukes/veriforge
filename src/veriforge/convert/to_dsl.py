@@ -27,7 +27,7 @@ import copy
 import re
 from collections.abc import Callable
 
-from ..model.behavioral import AlwaysBlock, InitialBlock, SensitivityType
+from ..model.behavioral import AlwaysBlock, FinalBlock, InitialBlock, SensitivityType
 from ..model.design import Design, Module
 from ..model.expressions import (
     BinaryOp,
@@ -674,6 +674,9 @@ def module_to_dsl(module: Module, *, module_var: str = "m") -> str:  # noqa: PLR
 
     # --- Initial blocks ---
     for init_blk in module.initial_blocks:
+        if isinstance(init_blk, FinalBlock):
+            lines.append("# UNSUPPORTED: final block")  # (the DSL has no final; not an initial one)
+            continue
         _emit_initial(lines, init_blk, v)
 
     # --- Functions & Tasks (unsupported) ---

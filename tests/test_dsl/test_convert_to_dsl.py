@@ -1305,3 +1305,19 @@ class TestImportCollection:
         assert "m.assign(x, lor(lnot(a), (lor(lnot(b), c))))" in code
         assert "m.assign(y, lnot(a) == lnot(b))" in code
         assert len(_exec_dsl(code).continuous_assigns) == 2
+
+    def test_final_block_is_reported_unsupported(self):
+        # (Not converted as an initial block: it would run at time 0.)
+        mod = _parse_module(
+            verilog_parser(start="module_declaration"),
+            """
+            module fin;
+                reg a;
+                initial a = 0;
+                final $display("a=%b", a);
+            endmodule
+            """,
+        )
+        code = module_to_dsl(mod)
+        assert "# UNSUPPORTED: final block" in code
+        assert len(_exec_dsl(code).initial_blocks) == 1

@@ -84,3 +84,23 @@ class InitialBlock(VerilogNode):  # cm:8c3a1f
         d["type"] = "InitialBlock"
         d["body"] = self.body.to_dict()
         return d
+
+
+class FinalBlock(InitialBlock):  # cm:6e1d9a
+    """A final block (IEEE 1800 9.2.3): ``final statement``, run once when
+    the simulation ends.
+
+    It is kept in ``Module.initial_blocks``, so that every pass that lowers an
+    initial block's body lowers it too; test ``isinstance(b, FinalBlock)`` to
+    tell the two apart. The simulator takes it out before the engines see it
+    (``Simulator`` runs it at the end: ``take_final_blocks``)."""
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return f"FinalBlock({self.body!r})"
+
+    def to_dict(self) -> dict:
+        d = super().to_dict()
+        d["type"] = "FinalBlock"
+        return d

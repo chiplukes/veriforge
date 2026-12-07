@@ -1535,6 +1535,12 @@ def lower_function_outputs(module: Module) -> Module:
                 loc=func.loc,
             )
         )
+        # (`%m` in it names the function, not its task: `top.fnc`, as Icarus.)
+        from .display_format import _LOCAL_SUBPROGRAM_NAME_ATTR  # noqa: PLC0415
+
+        module.tasks[-1].attributes[_LOCAL_SUBPROGRAM_NAME_ATTR] = func.attributes.get(
+            _LOCAL_SUBPROGRAM_NAME_ATTR, func.name
+        )
         tasks[func.name] = tname
         if not is_void(func):
             module.variables.append(

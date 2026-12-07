@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 
 from ..model.assignments import ContinuousAssign
 from ..model.base import Comment, VerilogNode
-from ..model.behavioral import AlwaysBlock, InitialBlock, SensitivityType
+from ..model.behavioral import AlwaysBlock, FinalBlock, InitialBlock, SensitivityType
 from ..model.design import Design, Module
 from ..model.expressions import (
     AssignExpr,
@@ -1471,8 +1471,9 @@ def _emit_always_block(ab: AlwaysBlock, indent: str, current_indent: str) -> str
 
 
 def _emit_initial_block(ib: InitialBlock, indent: str, current_indent: str) -> str:
-    """Emit an initial block."""
-    result = f"{current_indent}initial "
+    """Emit an initial block, or a final block."""
+    keyword = "final" if isinstance(ib, FinalBlock) else "initial"
+    result = f"{current_indent}{keyword} "
     result += _emit_statement_inline(ib.body, indent, current_indent)
     return result
 

@@ -264,6 +264,7 @@ module_or_generate_item: attribute_instance* module_or_generate_item_declaration
     | attribute_instance* udp_instantiation
     | attribute_instance* module_instantiation
     | attribute_instance* initial_construct
+    | attribute_instance* final_construct
     | attribute_instance* always_construct
     | attribute_instance* always_comb_construct
     | attribute_instance* always_ff_construct
@@ -693,7 +694,7 @@ sv_type_declaration: SV_TYPE_NAME dimension* sv_type_var_id ("," sv_type_var_id)
     | scoped_identifier dimension* sv_type_var_id ("," sv_type_var_id)* ";"
 // A type name is never a keyword: with an initializer allowed, `assign y = q;`
 // would otherwise also parse as a declaration of `y` with type `assign`.
-SV_TYPE_NAME: /(?!(?:const|var|pulsestyle_ondetect|pulsestyle_onevent|noshowcancelled|showcancelled|always_latch|endinterface|endprimitive|always_comb|endfunction|endgenerate|macromodule|endpackage|endspecify|localparam|always_ff|automatic|endconfig|endmodule|interface|kw_notif1|parameter|primitive|specparam|deassign|defparam|endtable|function|generate|instance|priority|pulldown|realtime|rtranif0|rtranif1|scalared|shortint|unsigned|vectored|default|disable|endcase|endtask|forever|include|initial|integer|liblist|library|longint|modport|negedge|package|posedge|release|specify|strong0|strong1|supply0|supply1|tranif0|tranif1|typedef|unique0|always|assign|bufif0|bufif1|config|design|export|genvar|highz0|highz1|ifnone|import|inside|medium|module|notif0|output|packed|pullup|repeat|return|break|continue|signed|struct|triand|trireg|unique|begin|casex|casez|event|force|inout|input|large|logic|pull0|pull1|rcmos|rnmos|rpmos|rtran|small|table|trior|union|uwire|weak0|weak1|while|byte|case|cell|cmos|edge|else|enum|fork|join_any|join_none|join|nand|nmos|pmos|real|task|time|tran|tri0|tri1|void|wait|wand|wire|xnor|and|bit|buf|end|for|int|nor|not|reg|tri|use|wor|xor|if|or)(?![a-zA-Z0-9_$]))[a-zA-Z_][a-zA-Z0-9_$]*/
+SV_TYPE_NAME: /(?!(?:const|var|pulsestyle_ondetect|pulsestyle_onevent|noshowcancelled|showcancelled|always_latch|endinterface|endprimitive|always_comb|endfunction|endgenerate|macromodule|endpackage|endspecify|localparam|always_ff|automatic|endconfig|endmodule|interface|kw_notif1|parameter|primitive|specparam|deassign|defparam|endtable|function|generate|instance|priority|pulldown|realtime|rtranif0|rtranif1|scalared|shortint|unsigned|vectored|default|disable|endcase|endtask|forever|include|initial|final|integer|liblist|library|longint|modport|negedge|package|posedge|release|specify|strong0|strong1|supply0|supply1|tranif0|tranif1|typedef|unique0|always|assign|bufif0|bufif1|config|design|export|genvar|highz0|highz1|ifnone|import|inside|medium|module|notif0|output|packed|pullup|repeat|return|break|continue|signed|struct|triand|trireg|unique|begin|casex|casez|event|force|inout|input|large|logic|pull0|pull1|rcmos|rnmos|rpmos|rtran|small|table|trior|union|uwire|weak0|weak1|while|byte|case|cell|cmos|edge|else|enum|fork|join_any|join_none|join|nand|nmos|pmos|real|task|time|tran|tri0|tri1|void|wait|wand|wire|xnor|and|bit|buf|end|for|int|nor|not|reg|tri|use|wor|xor|if|or)(?![a-zA-Z0-9_$]))[a-zA-Z_][a-zA-Z0-9_$]*/
 // SUPPORT: YES
 sv_type_var_id: VARIABLE_IDENTIFIER dimension* ( "=" expression )?  // `n_t s = '{a: 1, b: 2};` (IEEE: any expression)
 
@@ -1208,7 +1209,7 @@ block_item_declaration: attribute_instance* KW_REG (KW_SIGNED | _KW_UNSIGNED)? r
 // plain IDENTIFIER, a function's scalar `input j;` also parsed as a local
 // variable `j` of "type" `input`, so the argument was never bound, and (once
 // a function body could be empty) `return x;` as a variable `x` of type `return`.
-TYPE_IDENTIFIER: /(?!(?:ref|const|var|pulsestyle_ondetect|pulsestyle_onevent|noshowcancelled|showcancelled|always_latch|endinterface|endprimitive|always_comb|endfunction|endgenerate|macromodule|endpackage|endspecify|localparam|always_ff|automatic|endconfig|endmodule|interface|kw_notif1|parameter|primitive|specparam|deassign|defparam|endtable|function|generate|instance|priority|pulldown|realtime|rtranif0|rtranif1|scalared|shortint|unsigned|vectored|default|disable|endcase|endtask|forever|include|initial|integer|liblist|library|longint|modport|negedge|package|posedge|release|specify|strong0|strong1|supply0|supply1|tranif0|tranif1|typedef|unique0|always|assign|bufif0|bufif1|config|design|export|genvar|highz0|highz1|ifnone|import|inside|medium|module|notif0|output|packed|pullup|repeat|return|break|continue|signed|struct|triand|trireg|unique|begin|casex|casez|event|force|inout|input|large|logic|pull0|pull1|rcmos|rnmos|rpmos|rtran|small|table|trior|union|uwire|weak0|weak1|while|byte|case|cell|cmos|edge|else|enum|fork|join_any|join_none|join|nand|nmos|pmos|real|task|time|tran|tri0|tri1|void|wait|wand|wire|xnor|and|bit|buf|end|for|int|nor|not|reg|tri|use|wor|xor|if|or)(?![a-zA-Z0-9_$]))[a-zA-Z_][a-zA-Z0-9_$]*/
+TYPE_IDENTIFIER: /(?!(?:ref|const|var|pulsestyle_ondetect|pulsestyle_onevent|noshowcancelled|showcancelled|always_latch|endinterface|endprimitive|always_comb|endfunction|endgenerate|macromodule|endpackage|endspecify|localparam|always_ff|automatic|endconfig|endmodule|interface|kw_notif1|parameter|primitive|specparam|deassign|defparam|endtable|function|generate|instance|priority|pulldown|realtime|rtranif0|rtranif1|scalared|shortint|unsigned|vectored|default|disable|endcase|endtask|forever|include|initial|final|integer|liblist|library|longint|modport|negedge|package|posedge|release|specify|strong0|strong1|supply0|supply1|tranif0|tranif1|typedef|unique0|always|assign|bufif0|bufif1|config|design|export|genvar|highz0|highz1|ifnone|import|inside|medium|module|notif0|output|packed|pullup|repeat|return|break|continue|signed|struct|triand|trireg|unique|begin|casex|casez|event|force|inout|input|large|logic|pull0|pull1|rcmos|rnmos|rpmos|rtran|small|table|trior|union|uwire|weak0|weak1|while|byte|case|cell|cmos|edge|else|enum|fork|join_any|join_none|join|nand|nmos|pmos|real|task|time|tran|tri0|tri1|void|wait|wand|wire|xnor|and|bit|buf|end|for|int|nor|not|reg|tri|use|wor|xor|if|or)(?![a-zA-Z0-9_$]))[a-zA-Z_][a-zA-Z0-9_$]*/
 
 // BNF: list_of_block_variable_identifiers ::= block_variable_type { , block_variable_type }
 // PRIORITY: HIGH
@@ -1872,6 +1873,13 @@ net_assignment: net_lvalue "=" expression
 // EXAMPLE: initial begin clk = 0; end
 // SUPPORT: YES
 initial_construct: KW_INITIAL statement
+// SV: IEEE 1800 9.2.3 final_construct ::= final function_statement
+// PRIORITY: MEDIUM
+// SYNTHESIZABLE: NO
+// EXAMPLE: final $display("done");
+// EXAMPLE: final begin if (errors) $display("FAILED"); end
+// SUPPORT: YES
+final_construct: KW_FINAL statement
 // BNF: always_construct ::= always statement
 // PRIORITY: HIGH
 // SYNTHESIZABLE: YES
@@ -3961,6 +3969,7 @@ KW_IMPORT: /import(?![a-zA-Z0-9_$])/
 KW_INCDIR: "-incdir"
 KW_INCLUDE: /include(?![a-zA-Z0-9_$])/
 KW_INITIAL: /initial(?![a-zA-Z0-9_$])/
+KW_FINAL: /final(?![a-zA-Z0-9_$])/
 KW_INOUT: /inout(?![a-zA-Z0-9_$])/
 KW_INPUT: /input(?![a-zA-Z0-9_$])/
 KW_INSTANCE: /instance(?![a-zA-Z0-9_$])/

@@ -15,10 +15,12 @@ import re
 from typing import TYPE_CHECKING
 
 from veriforge._recursion import ensure_deep_recursion
+from veriforge.model.behavioral import FinalBlock, InitialBlock
 from veriforge.model.design import Design, Module
 from veriforge.model.ports import PortDirection
 
 from .elaborate import (
+    FINAL_SCOPE_ATTR,
     _resolve_top_references,
     _validate_hierarchical_calls,
     resolve_parameter_signedness,
@@ -226,6 +228,8 @@ class Simulator:  # cm:a5c8f4
         "_clock_next_edge",
         "_clocks",
         "_engine",
+        "_final_blocks",
+        "_finals_ran",
         "_memory_lows",
         "_memory_shapes",
         "_module",
@@ -366,6 +370,10 @@ class Simulator:  # cm:a5c8f4
         check_signed_declarations(module)
         check_input_port_init(module, design)
         check_system_calls(module)  # (an unknown one read x or did nothing)
+        # (Lowered with the initial blocks, run by none of the engines: `run()`
+        # and `run_step()` run them when the simulation ends.)
+        self._final_blocks = take_final_blocks(module)
+        self._finals_ran = False
 
         if engine in ("vm", "vm-fast"):
             from .vm.vm_scheduler import VMScheduler as _VMSched
@@ -637,6 +645,7 @@ class Simulator:  # cm:a5c8f4
 
         # Run the event loop
         self._sched.run(max_time=max_time)
+        self._run_final_blocks()
 
     @_reports_failures
     def run_step(self, *, max_time: int = 1_000_000) -> bool:
@@ -661,21 +670,20 @@ class Simulator:  # cm:a5c8f4
             # samples the old values while the endpoint counts the beat as
             # offered and retires it.
             self._sched.settle()
-        if self._engine == "reference":
-            return self._sched.run_step()
-        if self._engine in ("vm", "vm-fast"):
-            from .vm.vm_scheduler import VMScheduler as _VMSched
+        if self._engine not in ("reference", "vm", "vm-fast", "compiled"):
+            raise NotImplementedError(f"run_step() not supported for engine {self._engine!r}")
+        more = self._sched.run_step()
+        if not more:
+            self._run_final_blocks()
+        return more
 
-            sched = self._sched
-            assert isinstance(sched, _VMSched)  # noqa: S101
-            return sched.run_step()
-        if self._engine == "compiled":
-            from .compiled.compiled_scheduler import CompiledScheduler as _CSched
-
-            sched = self._sched
-            assert isinstance(sched, _CSched)  # noqa: S101
-            return sched.run_step()
-        raise NotImplementedError(f"run_step() not supported for engine {self._engine!r}")
+    def _run_final_blocks(self) -> None:
+        """Run the final blocks, once, if the simulation has ended: ``$finish``
+        ran or no event is left (not when ``run()`` only reached its
+        ``max_time``). Their writes wake nothing: nothing runs after them."""
+        if self._final_blocks and not self._finals_ran and self._sched.simulation_ended():
+            self._finals_ran = True
+            self._sched.run_final_blocks(self._final_blocks)
 
     def add_pre_step_callback(self, callback: Callable[[], None]) -> Callable[[], None]:
         """Call *callback* (after settling pending drives) before every
@@ -1007,3 +1015,33 @@ class _ClockToggle:
     @property
     def id(self) -> int:
         return -1  # special ID for clock processes
+
+
+# cm:3b8f0c
+def take_final_blocks(module: Module) -> list[InitialBlock]:
+    """Remove the final blocks (``FinalBlock``, IEEE 1800 9.2.3) from
+    *module*'s initial blocks and return them, in order.
+
+    The parser keeps them with the initial blocks so that every lowering pass
+    treats their bodies as it does an initial block's; no engine runs them,
+    the ``Simulator`` does at the end of the simulation."""
+    finals = [block for block in module.initial_blocks if isinstance(block, FinalBlock)]
+    if not finals:
+        return finals
+    module.initial_blocks = [block for block in module.initial_blocks if not isinstance(block, FinalBlock)]
+    # Icarus runs them children first: an instance's (its instances' before
+    # its own) ahead of its parent's, instances in order, a scope's own in
+    # declaration order. Flattening listed each scope's own first. So: each
+    # instance path ranks by its first appearance, and a scope's own blocks
+    # sort after everything below it.
+    rank: dict[str, int] = {}
+    paths = []
+    for block in finals:
+        path = block.attributes.get(FINAL_SCOPE_ATTR, "")
+        parts = path.split(".") if path else []
+        prefixes = [".".join(parts[: i + 1]) for i in range(len(parts))]
+        for prefix in prefixes:
+            rank.setdefault(prefix, len(rank))
+        paths.append(prefixes)
+    order = sorted(range(len(finals)), key=lambda i: ([rank[p] for p in paths[i]] + [len(rank)], i))
+    return [finals[i] for i in order]

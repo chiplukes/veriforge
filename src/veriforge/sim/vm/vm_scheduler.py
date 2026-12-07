@@ -31,7 +31,7 @@ from ..event_queue import (
     reference_always_body,
     timed_always_body,
 )
-from ..executor import StatementExecutor
+from ..executor import StatementExecutor, StopExecution
 from ..scheduler import init_declaration_info
 from ..trace import flush_dump, start_dump
 from ..value import Value
@@ -1029,6 +1029,30 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
         if self.interpreter:
             self.display_output.extend(self.interpreter.display_output)
             self.interpreter.display_output.clear()
+
+    def simulation_ended(self) -> bool:
+        """Whether nothing is left to run: ``$finish`` ran or no event remains."""
+        return not self._event_queue or self._finish_requested
+
+    def run_final_blocks(self, blocks: list) -> None:
+        """Run the bodies of final blocks, in order, at the current time, on
+        the reference executor (as a timed initial block): a ``$finish`` in
+        one ends them all (IEEE 1800 9.2.3)."""
+        if self._ref_executor is None or self._ref_ctx is None:
+            return
+        self._coro_sync_in(None)
+        self._ref_executor.time = self.time
+        self._ref_ctx.time = self.time
+        try:
+            for block in blocks:
+                try:
+                    self._ref_executor.execute(block.body, self._ref_ctx)
+                except StopExecution:
+                    self._finish_requested = True
+                    break
+        finally:
+            self._coro_sync_out(None)
+            self._coro_post_resume()
 
     def run_step(self) -> bool:  # noqa: PLR0912, PLR0915
         """Advance simulation by one time step.

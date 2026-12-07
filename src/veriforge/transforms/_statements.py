@@ -11,7 +11,7 @@ from lark import Token, Tree
 
 from ..model.assignments import ContinuousAssign
 from ..model.base import SourceLocation
-from ..model.behavioral import AlwaysBlock, InitialBlock, SensitivityType
+from ..model.behavioral import AlwaysBlock, FinalBlock, InitialBlock, SensitivityType
 from ..model.expressions import AssignExpr, BinaryOp, EmptyArgument, Expression, Identifier, Literal
 from ..model.statements import (
     ProceduralContinuousAssign,
@@ -221,14 +221,16 @@ def _extract_initial_construct(
     source_file: str | None,
     callbacks: _StatementCallbacks,
 ) -> InitialBlock | None:
-    """Extract an InitialBlock from an initial_construct parse tree."""
+    """Extract an InitialBlock from an initial_construct parse tree, or a
+    FinalBlock from a final_construct one."""
     loc = _loc_from_tree(tree, source_file)
+    kind = FinalBlock if tree.data == "final_construct" else InitialBlock
 
     for child in tree.children:
         if isinstance(child, Tree) and child.data == "statement":
             body = _extract_statement_from_tree(child, source_file, callbacks)
             if body:
-                return InitialBlock(body=body, loc=loc)
+                return kind(body=body, loc=loc)
 
     return None
 

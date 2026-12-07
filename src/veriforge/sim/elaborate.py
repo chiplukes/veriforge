@@ -26,7 +26,7 @@ from lark.exceptions import UnexpectedInput
 
 from ..model.assignments import ContinuousAssign
 from ..model.base import VerilogNode
-from ..model.behavioral import AlwaysBlock, InitialBlock
+from ..model.behavioral import AlwaysBlock, FinalBlock, InitialBlock
 from ..model.design import Design, Module
 from ..model.package import UNIT_PACKAGE, ImportDecl
 from ..model.functions import FunctionDecl, TaskDecl
@@ -85,6 +85,10 @@ SYNTH_LOCAL_BLOCK_PREFIX = "__vt_local_blk_"
 # name `signal_names()` returns, and this one leaking through named a
 # meaningless internal signal right alongside the design's own.
 SYNTH_MEM_MARKER_PREFIX = "__mem_"
+
+# A FinalBlock's instance path in the flattened module (`m1.l1`; absent in
+# the top), recorded by _inline_logic for testbench.take_final_blocks.
+FINAL_SCOPE_ATTR = "__vf_final_scope"
 
 
 def check_signed_declarations(module: Module) -> None:
@@ -1584,6 +1588,11 @@ def _inline_logic(flat: Module, sub: Module, prefix: str, sub_signals: set[str])
     for ib in sub.initial_blocks:
         ib_copy = copy.deepcopy(ib)
         _prefix_identifiers(ib_copy, prefix, sub_signals)
+        if isinstance(ib_copy, FinalBlock):
+            # (Its instance path, outer levels prepending theirs: the final
+            # blocks run children first, as in Icarus -- take_final_blocks.)
+            inner = ib_copy.attributes.get(FINAL_SCOPE_ATTR)
+            ib_copy.attributes[FINAL_SCOPE_ATTR] = f"{prefix}.{inner}" if inner else prefix
         flat.initial_blocks.append(ib_copy)
 
     # %m: record this instance's path on the copied display tasks (outer

@@ -102,6 +102,7 @@ Design
  │    │    └── Statement tree       (if, case, assign, loops, ...)
  │    ├── InitialBlock              (initial ...)
  │    │    └── Statement tree
+ │    ├── FinalBlock                (final ...; kept in initial_blocks)
  │    ├── FunctionDecl              (function ... endfunction)
  │    ├── TaskDecl                  (task ... endtask)
  │    ├── GenerateFor / If / Case   (generate constructs)
@@ -152,7 +153,7 @@ for all design content.
 | `instances` | `list[Instance]` | Sub-module instantiations |
 | `continuous_assigns` | `list[ContinuousAssign]` | `assign` statements |
 | `always_blocks` | `list[AlwaysBlock]` | `always` blocks |
-| `initial_blocks` | `list[InitialBlock]` | `initial` blocks |
+| `initial_blocks` | `list[InitialBlock]` | `initial` blocks, and `final` blocks (`FinalBlock`, a subclass) in source order |
 | `functions` | `list[FunctionDecl]` | Function declarations |
 | `tasks` | `list[TaskDecl]` | Task declarations |
 | `generate_blocks` | `list[...]` | Generate for/if/case + genvar decls |
@@ -330,6 +331,17 @@ The sensitivity classification is automatically inferred:
 
 `initial begin ... end` — simulation-time initialization. Holds a `body`
 statement tree.
+
+### FinalBlock
+
+`final ...` (IEEE 1800 9.2.3) — runs once when the simulation ends. A
+subclass of `InitialBlock`, kept in `Module.initial_blocks` so that every
+pass that rewrites an initial block's body rewrites it too; test
+`isinstance(block, FinalBlock)` to tell the two apart. The simulator removes
+final blocks before the engines see them (`take_final_blocks`) and runs them
+after `$finish`, or when no event is left, at the end of `run()` or
+`run_step()` (not when `run()` only reaches its `max_time`). A `$finish` in
+one skips the rest.
 
 ---
 
@@ -705,6 +717,7 @@ All model classes use `__slots__` for memory efficiency / Cython compatibility.
 | `ParameterBinding` | `model.instances` | name, value |
 | `AlwaysBlock` | `model.behavioral` | sensitivity_list, sensitivity_type, body (Statement) |
 | `InitialBlock` | `model.behavioral` | body (Statement) |
+| `FinalBlock` | `model.behavioral` | body (Statement); subclass of `InitialBlock` |
 | `Statement` | `model.statements` | (base class for all statements) |
 | `BlockingAssign` | `model.statements` | lhs, rhs (Expression) |
 | `NonblockingAssign` | `model.statements` | lhs, rhs (Expression) |

@@ -94,6 +94,9 @@ All 3 engines share primitives from `event_queue.py`:
   Each engine implements 3 hooks: `_sig_map()`, `_read_sid()`, `_write_sid()`.
 - **Public API** — `drive_signal()`, `read_signal()`, `signal_names()`, `schedule_at()`
 - **Bootstrap sequence** — initial blocks → continuous assigns → combinational always → delta settle
+- **Final blocks** — no engine schedules them: `Simulator` takes them out (`take_final_blocks`) and, once
+  `simulation_ended()` (`$finish` ran or no event is left), calls `run_final_blocks()`, which runs their
+  bodies on the reference executor (vm and compiled sync their state in and out, as for a fallback initial block)
 
 ### Engine-Specific Hooks
 

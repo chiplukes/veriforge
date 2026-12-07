@@ -1167,6 +1167,18 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
         if self._ref_executor is not None:
             flush_dump(self._ref_executor)
 
+    def simulation_ended(self) -> bool:
+        """Whether nothing is left to run: ``$finish`` ran or no event remains."""
+        return not self._event_queue or self._sim.is_finished() or self._finish_requested
+
+    def run_final_blocks(self, blocks: list) -> None:
+        """Run the bodies of final blocks, in order, at the current time, on
+        the reference executor (as a simple initial block): a ``$finish`` in
+        one ends them all (IEEE 1800 9.2.3)."""
+        for block in blocks:
+            if self._execute_initial_simple(block):
+                break
+
     def run_step(self) -> bool:
         """Advance one time step. Returns True if events remain."""
         if not self._event_queue or self._sim.is_finished() or self._finish_requested:

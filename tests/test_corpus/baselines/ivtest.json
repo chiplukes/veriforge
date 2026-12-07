@@ -3527,8 +3527,16 @@
    "modules": {}
   },
   "ivltests/br_gh443": {
-   "parse": "UnexpectedCharacters: No terminal matches 'f' in the current parser context, at line 20 col 5",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/br_gh445": {
    "parse": "UnexpectedCharacters: No terminal matches 'v' in the current parser context, at line 3 col 3",
@@ -5895,7 +5903,7 @@
    "parse": null,
    "modules": {
     "lwr": "agree",
-    "top": "mismatch"
+    "top": "agree"
    },
    "gold": {
     "reference": false,
@@ -6726,12 +6734,18 @@
    }
   },
   "ivltests/final": {
-   "parse": "UnexpectedCharacters: No terminal matches 'i' in the current parser context, at line 8 col 4",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "t": "agree",
+    "t2": "agree"
+   }
   },
   "ivltests/final2": {
-   "parse": "UnexpectedCharacters: No terminal matches '$' in the current parser context, at line 2 col 9",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "t": "agree",
+    "t2": "agree"
+   }
   },
   "ivltests/first_last_num": {
    "parse": null,
@@ -14593,7 +14607,7 @@
   "ivltests/pr2688910": {
    "parse": null,
    "modules": {
-    "lwr": "engine-error",
+    "lwr": "agree",
     "top": "agree"
    },
    "gold": {
@@ -14774,13 +14788,13 @@
   "ivltests/pr2728032": {
    "parse": null,
    "modules": {
-    "const_1": "engine-error",
-    "const_2a": "engine-error",
-    "const_2b": "engine-error",
-    "const_3": "engine-error",
+    "const_1": "agree",
+    "const_2a": "agree",
+    "const_2b": "agree",
+    "const_3": "agree",
     "top": "agree",
-    "var_1": "engine-error",
-    "var_3": "engine-error"
+    "var_1": "agree",
+    "var_3": "agree"
    },
    "gold": {
     "reference": true,
@@ -15587,12 +15601,12 @@
   "ivltests/pr2976242": {
    "parse": null,
    "modules": {
-    "bit_to_real": "engine-error",
-    "real_to_bit": "engine-error",
-    "real_to_real": "engine-error",
-    "real_to_vec": "engine-error",
+    "bit_to_real": "agree",
+    "real_to_bit": "agree",
+    "real_to_real": "agree",
+    "real_to_vec": "agree",
     "top": "agree",
-    "vec_to_real": "engine-error"
+    "vec_to_real": "agree"
    },
    "gold": {
     "reference": true,
