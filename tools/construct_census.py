@@ -139,7 +139,8 @@ def _parse_source(path: str, include_paths: list[str]) -> dict:
         text = preprocess(text, include_paths=include_paths, source_file=path)
         tree = _get_parser().build_tree(text)
     except Exception as exc:  # noqa: BLE001 -- every failure is a census result
-        msg = str(exc).strip().splitlines()
+        summary = getattr(exc, "summary", None)
+        msg = [summary] if isinstance(summary, str) else str(exc).strip().splitlines()
         return {
             "path": path,
             "ok": False,

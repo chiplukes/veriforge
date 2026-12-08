@@ -137,18 +137,7 @@ def preprocess(  # noqa: PLR0913  # cm:8f2d5b
     Returns:
         Preprocessed source text, or (text, defines) if return_defines=True.
     """
-    ctx = _PreprocessContext(
-        defines=dict(defines) if defines else {},
-        include_paths=[Path(p) for p in include_paths] if include_paths else [],
-        source_file=source_file,
-        depth=_depth,
-        parent_files=_parent_files or frozenset(),
-    )
-
-    if source_file:
-        src_dir = Path(source_file).parent
-        if src_dir not in ctx.include_paths:
-            ctx.include_paths.insert(0, src_dir)
+    ctx = _new_context(defines, include_paths, source_file, _depth, _parent_files)
 
     if strip_comments:
         source = _strip_comments(source)
@@ -158,6 +147,66 @@ def preprocess(  # noqa: PLR0913  # cm:8f2d5b
     if return_defines:
         return output, ctx.defines
     return output
+
+
+def _new_context(
+    defines: dict[str, str] | None,
+    include_paths: list[str | Path] | None,
+    source_file: str | None,
+    depth: int = 0,
+    parent_files: frozenset[str] | None = None,
+) -> _PreprocessContext:
+    ctx = _PreprocessContext(
+        defines=dict(defines) if defines else {},
+        include_paths=[Path(p) for p in include_paths] if include_paths else [],
+        source_file=source_file,
+        depth=depth,
+        parent_files=parent_files or frozenset(),
+    )
+    if source_file:
+        src_dir = Path(source_file).parent
+        if src_dir not in ctx.include_paths:
+            ctx.include_paths.insert(0, src_dir)
+    return ctx
+
+
+class LineMap:  # cm:4b7e21
+    """Where each line of preprocessed text came from.
+
+    An `include inserts another file's lines, and a multi-line macro
+    invocation or a `define continued with backslashes changes the line
+    count, so a parse error's line in the preprocessed text is not always the
+    line in the file the user wrote.
+    """
+
+    __slots__ = ("_origins",)
+
+    def __init__(self, origins: list[tuple[str | None, int, bool]]) -> None:
+        self._origins = origins
+
+    def lookup(self, line: int) -> tuple[str | None, int, bool]:
+        """Return ``(file, line, exact)`` for 1-based preprocessed line *line*.
+
+        *exact* is true when the line's text is unchanged from the source, so
+        its columns are the source's columns; it is false for a line a macro
+        expanded.
+        """
+        if 1 <= line <= len(self._origins):
+            return self._origins[line - 1]
+        return None, line, False
+
+
+def preprocess_with_line_map(
+    source: str,
+    *,
+    defines: dict[str, str] | None = None,
+    include_paths: list[str | Path] | None = None,
+    source_file: str | None = None,
+) -> tuple[str, LineMap]:
+    """`preprocess` that also returns a `LineMap` back to the source lines."""
+    ctx = _new_context(defines, include_paths, source_file)
+    output = _process_source(source, ctx)
+    return output, LineMap(ctx.line_map)
 
 
 def preprocess_file(  # noqa: PLR0913
@@ -219,7 +268,7 @@ def strip_parser_blocking_directives(source: str) -> str:
 class _PreprocessContext:
     """Mutable state carried through preprocessing."""
 
-    __slots__ = ("defines", "depth", "include_paths", "lineno", "parent_files", "source_file")
+    __slots__ = ("defines", "depth", "include_paths", "line_map", "lineno", "parent_files", "source_file")
 
     def __init__(
         self,
@@ -235,12 +284,30 @@ class _PreprocessContext:
         self.depth = depth
         self.parent_files = parent_files
         self.lineno = 0  # the line being expanded, for `__LINE__
+        # (file, line, exact) for each output line; see LineMap
+        self.line_map: list[tuple[str | None, int, bool]] = []
 
 
 def _process_source(source: str, ctx: _PreprocessContext) -> str:  # noqa: PLR0912, PLR0915
     """Core preprocessing loop — processes source line by line."""
     lines = source.split("\n")
     output_lines: list[str] = []
+    line_map = ctx.line_map
+
+    def emit(text: str, line: int, *, exact: bool = True, spread: bool = False) -> None:
+        # Record where each output line came from: *line*, or line + k for the
+        # k-th line of *text* when it stands for consecutive source lines.
+        output_lines.append(text)
+        count = text.count("\n") + 1
+        if spread:
+            line_map.extend((ctx.source_file, line + k, exact) for k in range(count))
+        else:
+            line_map.extend([(ctx.source_file, line, exact)] * count)
+
+    def blank() -> None:
+        # One empty line per source line consumed (a `define continued with
+        # backslashes takes several), so later lines keep their numbers.
+        emit("\n" * (i + 1 - start), start, spread=True)
 
     # ifdef/ifndef stack: list of (active, seen_true_branch, in_else)
     # active: whether current branch is emitting output
@@ -251,6 +318,7 @@ def _process_source(source: str, ctx: _PreprocessContext) -> str:  # noqa: PLR09
     i = 0
     while i < len(lines):
         line = lines[i]
+        start = i + 1
 
         # Handle line continuations in `define
         # (backslash at end of line joins with next)
@@ -270,7 +338,7 @@ def _process_source(source: str, ctx: _PreprocessContext) -> str:  # noqa: PLR09
                 if not cond_stack:
                     raise PreprocessorError("`endif without matching `ifdef/`ifndef", ctx.source_file, lineno)
                 cond_stack.pop()
-                output_lines.append("")  # blank line preserves line numbers
+                blank()  # blank line preserves line numbers
                 i += 1
                 continue
 
@@ -284,7 +352,7 @@ def _process_source(source: str, ctx: _PreprocessContext) -> str:  # noqa: PLR09
                 parent_active = _parent_active(cond_stack)
                 new_active = parent_active and not seen_true
                 cond_stack[-1] = (new_active, seen_true or new_active, True)
-                output_lines.append("")
+                blank()
                 i += 1
                 continue
 
@@ -301,7 +369,7 @@ def _process_source(source: str, ctx: _PreprocessContext) -> str:  # noqa: PLR09
                 condition = macro_name in ctx.defines
                 new_active = parent_active and not seen_true and condition
                 cond_stack[-1] = (new_active, seen_true or new_active, False)
-                output_lines.append("")
+                blank()
                 i += 1
                 continue
 
@@ -316,20 +384,20 @@ def _process_source(source: str, ctx: _PreprocessContext) -> str:  # noqa: PLR09
                     condition = macro_name not in ctx.defines
                 active = parent_active and condition
                 cond_stack.append((active, active, False))
-                output_lines.append("")
+                blank()
                 i += 1
                 continue
 
             # For all other directives, check if we're in an active branch
             if not _all_active(cond_stack):
-                output_lines.append("")
+                blank()
                 i += 1
                 continue
 
             # Active branch — process directive
             if directive_name == "define":
                 _handle_define(directive_args, ctx, lineno)
-                output_lines.append("")
+                blank()
                 i += 1
                 continue
 
@@ -338,16 +406,15 @@ def _process_source(source: str, ctx: _PreprocessContext) -> str:  # noqa: PLR09
                 if not macro_name:
                     raise PreprocessorError("`undef requires a macro name", ctx.source_file, lineno)
                 ctx.defines.pop(macro_name, None)
-                output_lines.append("")
+                blank()
                 i += 1
                 continue
 
             if directive_name == "include":
-                included = _handle_include(directive_args, ctx, lineno)
-                # Included content may contain multiple lines
-                inc_lines = included.split("\n")
-                # First included line replaces the `include line
-                output_lines.extend(inc_lines)
+                # The included text replaces the `include line
+                included, included_map = _handle_include(directive_args, ctx, lineno)
+                output_lines.append(included)
+                line_map.extend(included_map)
                 i += 1
                 continue
 
@@ -365,29 +432,29 @@ def _process_source(source: str, ctx: _PreprocessContext) -> str:  # noqa: PLR09
                 "end_keywords",
             ):
                 # Strip these directives — emit blank to preserve line numbers
-                output_lines.append("")
+                blank()
                 i += 1
                 continue
 
             # Unknown directive — leave as-is (may be a macro invocation
             # that starts a line, like `MACRO_NAME)
             if not _all_active(cond_stack):
-                output_lines.append("")
+                blank()
             else:
                 expanded_line = full_line
                 if "`" in expanded_line:
                     expanded_line, extra_lines = _join_multiline_macro(expanded_line, lines, i)
                     for _ in range(extra_lines):
                         i += 1
-                        output_lines.append("")
+                        emit("", i + 1)
                 expanded = _expand_macros(expanded_line, ctx)
-                output_lines.append(expanded)
+                emit(expanded, start, exact=expanded == line)
             i += 1
             continue
 
         # Not a directive line
         if not _all_active(cond_stack):
-            output_lines.append("")  # blank line preserves line count
+            blank()  # blank line preserves line count
         else:
             # Handle multi-line macro invocations: if line has an unbalanced
             # macro call (backtick + name + open paren without close), join
@@ -397,9 +464,9 @@ def _process_source(source: str, ctx: _PreprocessContext) -> str:  # noqa: PLR09
                 expanded_line, extra_lines = _join_multiline_macro(expanded_line, lines, i)
                 for _ in range(extra_lines):
                     i += 1
-                    output_lines.append("")  # blank to preserve line numbers
+                    emit("", i + 1)  # blank to preserve line numbers
             expanded = _expand_macros(expanded_line, ctx)
-            output_lines.append(expanded)
+            emit(expanded, start, exact=expanded == line)
 
         i += 1
 
@@ -471,15 +538,21 @@ def _handle_define(args: str, ctx: _PreprocessContext, lineno: int) -> None:
     # Strip trailing // line comments (but not inside string literals)
     value = _strip_define_comment(value)
     if params_str is not None:
-        # Parameterized macro: store as (param_names, body)
-        param_names = [p.strip() for p in params_str[1:-1].split(",") if p.strip()]
-        ctx.defines[name] = (param_names, value)  # type: ignore[assignment]
+        # Parameterized macro: store as (param_names, body, defaults)
+        param_names: list[str] = []
+        defaults: list[str | None] = []
+        for param in params_str[1:-1].split(","):
+            pname, eq, default = param.partition("=")
+            if pname.strip():
+                param_names.append(pname.strip())
+                defaults.append(default.strip() if eq else None)
+        ctx.defines[name] = (param_names, value, defaults)  # type: ignore[assignment]
     else:
         ctx.defines[name] = value
 
 
-def _handle_include(args: str, ctx: _PreprocessContext, lineno: int) -> str:
-    """Process an `include directive — returns the preprocessed content."""
+def _handle_include(args: str, ctx: _PreprocessContext, lineno: int) -> tuple[str, list[tuple[str | None, int, bool]]]:
+    """Process an `include directive — returns the preprocessed content and its line map."""
     m = _INCLUDE_RE.match(args)
     if not m:
         raise PreprocessorError(f"invalid `include syntax: `include{args}", ctx.source_file, lineno)
@@ -504,7 +577,7 @@ def _handle_include(args: str, ctx: _PreprocessContext, lineno: int) -> str:
     resolved_str = str(resolved)
     if resolved_str in ctx.parent_files:
         log.warning("Skipping recursive include of %s", resolved_str)
-        return ""
+        return "", [(ctx.source_file, lineno, True)]
 
     log.debug("Including %s (depth=%d)", resolved_str, ctx.depth + 1)
     inc_source = resolved.read_text(encoding="utf-8")
@@ -523,7 +596,7 @@ def _handle_include(args: str, ctx: _PreprocessContext, lineno: int) -> str:
     if inc_dir not in inc_ctx.include_paths:
         inc_ctx.include_paths.insert(0, inc_dir)
 
-    return _process_source(inc_source, inc_ctx)
+    return _process_source(inc_source, inc_ctx), inc_ctx.line_map
 
 
 def _resolve_include(filename: str, ctx: _PreprocessContext) -> Path | None:
@@ -595,6 +668,63 @@ def _join_multiline_macro(line: str, all_lines: list[str], current_idx: int) -> 
     return joined, extra
 
 
+# A macro body's tokens, for argument substitution (IEEE 1800-2017 22.5.1):
+# `\`"` (an escaped quote inside a stringified argument), `` `" `` (a quote
+# whose string still gets arguments substituted), ``` `` ``` (token pasting),
+# a string literal (no substitution inside), a macro use, an identifier,
+# anything else.
+_MACRO_BODY_TOKEN = re.compile(r'`\\`"|`"|``|"(?:\\.|[^"\\])*"|`[A-Za-z_]\w*|[A-Za-z_][\w$]*|.', re.DOTALL)
+
+
+def _substitute_macro_body(body: str, values: dict[str, str], macros: dict | None = None) -> str:
+    """Replace each whole-identifier parameter in *body* by its value, in one pass.
+
+    Text inside string literals is left alone, `` `" `` becomes ``"`` (its
+    string does get arguments), an escaped `` `\\`" `` becomes an escaped
+    quote, and ``` `` ``` joins the tokens on either side. ``` `` ``` also
+    ends a macro name: pasting runs left to right, and whenever the text
+    joined so far, or the next piece, is a use of a simple macro in *macros*,
+    it is expanded before the join (`` `PREFIX``_``x `` with ``PREFIX_``
+    defined gives its value then ``x``), as Icarus does.
+    """
+    if "`" not in body and not values:
+        return body
+    pieces: list[str] = []
+    pasting = False
+    for m in _MACRO_BODY_TOKEN.finditer(body):
+        tok = m.group()
+        if tok == "``":
+            pasting = True
+            continue
+        if tok == '`\\`"':
+            tok = '\\"'
+        elif tok == '`"':
+            tok = '"'
+        elif tok[0] == "`" and tok[1:] in values:
+            tok = "`" + values[tok[1:]]  # `ARG: a macro name built from an argument
+        else:
+            tok = values.get(tok, tok)
+        if pasting and pieces:
+            left = _expand_simple_macro(pieces[-1], macros)
+            pieces[-1] = left + _expand_simple_macro(tok, macros)
+        else:
+            pieces.append(tok)
+        pasting = False
+    return "".join(pieces)
+
+
+def _expand_simple_macro(text: str, macros: dict | None) -> str:
+    """*text* expanded when it is exactly a use of a simple (argument-less) macro."""
+    if macros and text.startswith("`") and _SIMPLE_MACRO_USE.fullmatch(text):
+        defn = macros.get(text[1:])
+        if isinstance(defn, str):
+            return _substitute_macro_body(defn, {}, macros)
+    return text
+
+
+_SIMPLE_MACRO_USE = re.compile(r"`[A-Za-z_]\w*")
+
+
 def _expand_macros(line: str, ctx: _PreprocessContext) -> str:
     """Expand macro invocations in a line of source text.
 
@@ -642,14 +772,16 @@ def _expand_macros_once(line: str, ctx: _PreprocessContext) -> str:
                 defn = ctx.defines[name]
                 if isinstance(defn, tuple):
                     # Parameterized macro — look for (args)
-                    param_names, body = defn
+                    param_names, body, defaults = defn
                     if j < len(line) and line[j] == "(":
                         args, end = _parse_macro_args(line, j)
-                        # Substitute parameters in body
-                        expanded_body = body
-                        for pname, aval in zip(param_names, args, strict=False):
-                            expanded_body = expanded_body.replace(pname, aval)
-                        result.append(expanded_body)
+                        values = {}
+                        for k, pname in enumerate(param_names):
+                            # Macros in an argument expand before it is substituted, so a
+                            # stringified argument (`"x`") holds the expansion (Icarus does this).
+                            actual = _expand_macros(args[k], ctx).strip() if k < len(args) else ""
+                            values[pname] = actual if actual or defaults[k] is None else defaults[k]
+                        result.append(_substitute_macro_body(body, values, ctx.defines))
                         i = end
                         continue
                     else:
@@ -659,7 +791,7 @@ def _expand_macros_once(line: str, ctx: _PreprocessContext) -> str:
                         continue
                 else:
                     # Simple macro
-                    result.append(defn)
+                    result.append(_substitute_macro_body(defn, {}, ctx.defines))
                     i = j
                     continue
 

@@ -107,7 +107,7 @@ detailed DSL-specific notes.
 | Specify timing execution | Out of scope | Specify blocks may be parsed and emitted opaquely, but timing semantics are not executed. |
 | Gate / UDP / config-library source text | Partial / parse-oriented | Not the main RTL-oriented execution target. |
 | Full strength and tristate resolution | Partial / low priority | Modern internal RTL often avoids this style. |
-| SV verification features: classes, assertions/SVA, covergroups, constraints/randomize, dynamic arrays, queues, bind, program blocks | Out of scope | These are outside the current RTL-oriented subset. |
+| SV verification features: classes, assertions/SVA, covergroups, constraints/randomize, dynamic arrays, queues, bind, program blocks | Out of scope | These are outside the current RTL-oriented subset. Parsing one gives an error naming the construct at its location (`UNSUPPORTED_CONSTRUCTS` in `src/veriforge/syntax_errors.py`). |
 
 ## Maintenance rules
 

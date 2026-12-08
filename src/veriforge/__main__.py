@@ -29,6 +29,8 @@ from .refactor import (
     preview_hierarchy_push_down,
     preview_hierarchy_pull_up,
 )
+from .preprocessor import PreprocessorError
+from .syntax_errors import VerilogSyntaxError
 from .verilog_parser import VerilogParser
 from .sim.bench import PlannerOverrides
 
@@ -1024,7 +1026,7 @@ def _print_json_result(command: str, result: dict[str, object]) -> None:
     )
 
 
-def _print_json_error(command: str, error_type: str, message: str) -> None:
+def _print_json_error(command: str, error_type: str, message: str, details: dict | None = None) -> None:
     print(
         json.dumps(
             {
@@ -1033,6 +1035,7 @@ def _print_json_error(command: str, error_type: str, message: str) -> None:
                 "error": {
                     "type": error_type,
                     "message": message,
+                    **(details or {}),
                 },
             },
             indent=2,
@@ -1428,9 +1431,38 @@ def main(argv: list[str] | None = None) -> int:  # cm:7f9a8c
         raise
     _configure_logging(args.log)
 
+    try:
+        return _run(args)
+    except (VerilogSyntaxError, PreprocessorError) as exc:
+        # A problem in the user's source, not in veriforge: report it like a
+        # compiler would, without a traceback.
+        if _should_emit_json_error(args):
+            _print_json_error(args.command, type(exc).__name__, str(exc), _source_error_details(exc))
+        else:
+            print(exc, file=sys.stderr)
+        return 1
+
+
+def _source_error_details(exc: Exception) -> dict:
+    if isinstance(exc, VerilogSyntaxError):
+        return {
+            "file": exc.source_file,
+            "line": exc.line,
+            "column": exc.column,
+            "summary": exc.message,
+            "unsupported_construct": exc.construct.name if exc.construct else None,
+        }
+    if isinstance(exc, PreprocessorError):
+        return {"file": exc.file, "line": exc.line}
+    return {}
+
+
+def _run(args: argparse.Namespace) -> int:
     if hasattr(args, "command"):
         try:
             return _run_subcommand(args)
+        except (VerilogSyntaxError, PreprocessorError):
+            raise
         except Exception as exc:
             if _should_emit_json_error(args):
                 _print_json_error(args.command, type(exc).__name__, str(exc))

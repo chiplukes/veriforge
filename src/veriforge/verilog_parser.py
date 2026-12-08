@@ -1,12 +1,17 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from lark import Lark
+from lark.exceptions import UnexpectedInput
 from lark.reconstruct import Reconstructor
 
 from .preprocessor import strip_parser_blocking_directives
+from .syntax_errors import from_lark, terminal_names
+
+if TYPE_CHECKING:
+    from .preprocessor import LineMap
 
 
 # cm:1c7a4e
@@ -23,6 +28,7 @@ class VerilogParser:
                 "Transformer is only compatible with the LALR parser, which does not support the Verilog EBNF grammar."
             )
 
+        self._terminals: dict[str, str | None] | None = None
         with open(Path(__file__).parent.absolute() / "lark_file" / "verilog.lark", encoding="utf-8") as f:
             if transformer:
                 self.parser = Lark(
@@ -44,9 +50,21 @@ class VerilogParser:
                 )
 
     # cm:d5f3b8
-    def build_tree(self, text: str | Path | None = None) -> Any:
-        """Build AST from *text* (string or file path)."""
+    def build_tree(
+        self,
+        text: str | Path | None = None,
+        *,
+        source_file: str | Path | None = None,
+        line_map: LineMap | None = None,
+    ) -> Any:
+        """Build AST from *text* (string or file path).
+
+        A parse failure raises `VerilogSyntaxError` (a Lark ``UnexpectedInput``)
+        with a readable message, located in *source_file* (or the file *text*
+        names), through *line_map* when *text* was preprocessed.
+        """
         if isinstance(text, Path):
+            source_file = source_file or text
             with open(file=text, encoding="utf-8") as f:
                 netlist = f.read()
         elif isinstance(text, str):
@@ -55,7 +73,18 @@ class VerilogParser:
             raise TypeError(f"input to parser expects str or Path, got {type(text).__name__!r}")
 
         netlist = strip_parser_blocking_directives(netlist)
-        return self.parser.parse(netlist)
+        try:
+            return self.parser.parse(netlist)
+        except UnexpectedInput as exc:
+            if self._terminals is None:
+                self._terminals = terminal_names(self.parser)
+            raise from_lark(
+                exc,
+                netlist,
+                terminals=self._terminals,
+                source_file=str(source_file) if source_file is not None else None,
+                line_map=line_map,
+            ) from exc
 
     def reconstruct(self, tree: Any = None) -> str:
         """Reconstruct Verilog source text from a parse tree."""

@@ -106,7 +106,7 @@
    }
   },
   "chapter-11/11.12--let_construct": {
-   "parse": "UnexpectedCharacters: No terminal matches '=' in the current parser context, at line 22 col 17",
+   "parse": "VerilogSyntaxError: line 22 col 17: unexpected '=', expected ',' or ';'",
    "modules": {}
   },
   "chapter-11/11.3.5--expr_short_circuit": {
@@ -224,7 +224,7 @@
    }
   },
   "chapter-11/11.4.12--concat_op-bit_select": {
-   "parse": "UnexpectedCharacters: No terminal matches '[' in the current parser context, at line 23 col 12",
+   "parse": "VerilogSyntaxError: line 23 col 12: unexpected '['",
    "modules": {}
   },
   "chapter-11/11.4.12--concat_op-sim": {
@@ -342,15 +342,15 @@
    }
   },
   "chapter-11/11.4.14.4--dynamic_array_stream": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 20 col 13",
+   "parse": "VerilogSyntaxError: line 20 col 6: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "chapter-11/11.4.14.4--dynamic_array_stream-sim": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 21 col 13",
+   "parse": "VerilogSyntaxError: line 21 col 6: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "chapter-11/11.4.14.4--dynamic_array_stream_with": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 20 col 13",
+   "parse": "VerilogSyntaxError: line 20 col 6: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "chapter-11/11.4.2--unary_op_dec": {
@@ -480,15 +480,15 @@
    }
   },
   "chapter-11/11.9--tagged_union": {
-   "parse": "UnexpectedCharacters: No terminal matches 't' in the current parser context, at line 17 col 15",
+   "parse": "VerilogSyntaxError: line 17 col 15: tagged unions are not supported (IEEE 1800-2017 7.3.2)",
    "modules": {}
   },
   "chapter-11/11.9--tagged_union_member_access": {
-   "parse": "UnexpectedCharacters: No terminal matches 't' in the current parser context, at line 17 col 15",
+   "parse": "VerilogSyntaxError: line 17 col 15: tagged unions are not supported (IEEE 1800-2017 7.3.2)",
    "modules": {}
   },
   "chapter-11/11.9--tagged_union_member_access-sim": {
-   "parse": "UnexpectedCharacters: No terminal matches 't' in the current parser context, at line 18 col 15",
+   "parse": "VerilogSyntaxError: line 18 col 15: tagged unions are not supported (IEEE 1800-2017 7.3.2)",
    "modules": {}
   },
   "chapter-11/simple/11.4.11--simple_cond_op-sim": {
@@ -570,15 +570,15 @@
    }
   },
   "chapter-12/12.4.2--priority_if": {
-   "parse": "UnexpectedCharacters: No terminal matches 'i' in the current parser context, at line 19 col 12",
+   "parse": "VerilogSyntaxError: line 19 col 12: unexpected 'if'",
    "modules": {}
   },
   "chapter-12/12.4.2--unique0_if": {
-   "parse": "UnexpectedCharacters: No terminal matches 'i' in the current parser context, at line 19 col 11",
+   "parse": "VerilogSyntaxError: line 19 col 11: unexpected 'if'",
    "modules": {}
   },
   "chapter-12/12.4.2--unique_if": {
-   "parse": "UnexpectedCharacters: No terminal matches 'i' in the current parser context, at line 19 col 10",
+   "parse": "VerilogSyntaxError: line 19 col 10: unexpected 'if'",
    "modules": {}
   },
   "chapter-12/12.5--case": {
@@ -606,27 +606,27 @@
    }
   },
   "chapter-12/12.5.4--case_set": {
-   "parse": "UnexpectedCharacters: No terminal matches '1' in the current parser context, at line 20 col 4",
+   "parse": "VerilogSyntaxError: line 20 col 4: unexpected '1'",
    "modules": {}
   },
   "chapter-12/12.6.1--case_pattern": {
-   "parse": "UnexpectedCharacters: No terminal matches 't' in the current parser context, at line 17 col 16",
+   "parse": "VerilogSyntaxError: line 17 col 16: tagged unions are not supported (IEEE 1800-2017 7.3.2)",
    "modules": {}
   },
   "chapter-12/12.6.1--casex_pattern": {
-   "parse": "UnexpectedCharacters: No terminal matches 't' in the current parser context, at line 17 col 16",
+   "parse": "VerilogSyntaxError: line 17 col 16: tagged unions are not supported (IEEE 1800-2017 7.3.2)",
    "modules": {}
   },
   "chapter-12/12.6.1--casez_pattern": {
-   "parse": "UnexpectedCharacters: No terminal matches 't' in the current parser context, at line 17 col 16",
+   "parse": "VerilogSyntaxError: line 17 col 16: tagged unions are not supported (IEEE 1800-2017 7.3.2)",
    "modules": {}
   },
   "chapter-12/12.6.2--if_pattern": {
-   "parse": "UnexpectedCharacters: No terminal matches 't' in the current parser context, at line 17 col 16",
+   "parse": "VerilogSyntaxError: line 17 col 16: tagged unions are not supported (IEEE 1800-2017 7.3.2)",
    "modules": {}
   },
   "chapter-12/12.6.3--conditional_pattern": {
-   "parse": "UnexpectedCharacters: No terminal matches 't' in the current parser context, at line 17 col 16",
+   "parse": "VerilogSyntaxError: line 17 col 16: tagged unions are not supported (IEEE 1800-2017 7.3.2)",
    "modules": {}
   },
   "chapter-12/12.7.1--for": {
@@ -774,79 +774,79 @@
    }
   },
   "chapter-14/14.3--clocking-block": {
-   "parse": "UnexpectedCharacters: No terminal matches '@' in the current parser context, at line 18 col 14",
+   "parse": "VerilogSyntaxError: line 18 col 1: clocking blocks are not supported (IEEE 1800-2017 14)",
    "modules": {}
   },
   "chapter-14/14.3--clocking-block-signals": {
-   "parse": "UnexpectedCharacters: No terminal matches '@' in the current parser context, at line 18 col 14",
+   "parse": "VerilogSyntaxError: line 18 col 1: clocking blocks are not supported (IEEE 1800-2017 14)",
    "modules": {}
   },
   "chapter-14/14.3--default-clocking-block": {
-   "parse": "UnexpectedCharacters: No terminal matches '@' in the current parser context, at line 18 col 18",
+   "parse": "VerilogSyntaxError: line 18 col 1: clocking blocks are not supported (IEEE 1800-2017 14)",
    "modules": {}
   },
   "chapter-14/14.3--global-clocking-block": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 18 col 17",
+   "parse": "VerilogSyntaxError: line 18 col 8: clocking blocks are not supported (IEEE 1800-2017 14)",
    "modules": {}
   },
   "chapter-15/15.4--mailbox-blocking": {
-   "parse": "UnexpectedCharacters: No terminal matches ';' in the current parser context, at line 18 col 20",
+   "parse": "VerilogSyntaxError: line 18 col 1: mailboxes, semaphores and process objects are not supported (IEEE 1800-2017 15, 9.7)",
    "modules": {}
   },
   "chapter-15/15.4--mailbox-non-blocking": {
-   "parse": "UnexpectedCharacters: No terminal matches ';' in the current parser context, at line 18 col 20",
+   "parse": "VerilogSyntaxError: line 18 col 1: mailboxes, semaphores and process objects are not supported (IEEE 1800-2017 15, 9.7)",
    "modules": {}
   },
   "chapter-15/15.5.1--named-event-trigger-blocking": {
-   "parse": "UnexpectedCharacters: No terminal matches '>' in the current parser context, at line 32 col 4",
+   "parse": "VerilogSyntaxError: line 32 col 4: unexpected '>', expected an identifier",
    "modules": {}
   },
   "chapter-15/15.5.1--named-event-trigger-non-blocking": {
-   "parse": "UnexpectedCharacters: No terminal matches '>' in the current parser context, at line 21 col 5",
+   "parse": "VerilogSyntaxError: line 21 col 5: unexpected '>', expected an identifier",
    "modules": {}
   },
   "chapter-15/15.5.2--named-event-wait": {
-   "parse": "UnexpectedCharacters: No terminal matches 'f' in the current parser context, at line 36 col 7",
+   "parse": "VerilogSyntaxError: line 36 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-16/16.10--property-local-var": {
-   "parse": "UnexpectedCharacters: No terminal matches '@' in the current parser context, at line 65 col 9",
+   "parse": "VerilogSyntaxError: line 65 col 9: unexpected '@'",
    "modules": {}
   },
   "chapter-16/16.10--sequence-local-var": {
-   "parse": "UnexpectedCharacters: No terminal matches '@' in the current parser context, at line 65 col 9",
+   "parse": "VerilogSyntaxError: line 65 col 9: unexpected '@'",
    "modules": {}
   },
   "chapter-16/16.12--property": {
-   "parse": "UnexpectedCharacters: No terminal matches '@' in the current parser context, at line 20 col 19",
+   "parse": "VerilogSyntaxError: line 20 col 1: concurrent assertions are not supported (IEEE 1800-2017 16)",
    "modules": {}
   },
   "chapter-16/16.12--property-disable-iff": {
-   "parse": "UnexpectedCharacters: No terminal matches '@' in the current parser context, at line 22 col 19",
+   "parse": "VerilogSyntaxError: line 22 col 1: concurrent assertions are not supported (IEEE 1800-2017 16)",
    "modules": {}
   },
   "chapter-16/16.12--property-disj": {
-   "parse": "UnexpectedCharacters: No terminal matches '@' in the current parser context, at line 21 col 19",
+   "parse": "VerilogSyntaxError: line 21 col 1: concurrent assertions are not supported (IEEE 1800-2017 16)",
    "modules": {}
   },
   "chapter-16/16.12--property-iff": {
-   "parse": "UnexpectedCharacters: No terminal matches '@' in the current parser context, at line 21 col 19",
+   "parse": "VerilogSyntaxError: line 21 col 1: concurrent assertions are not supported (IEEE 1800-2017 16)",
    "modules": {}
   },
   "chapter-16/16.12--property-prec": {
-   "parse": "UnexpectedCharacters: No terminal matches '@' in the current parser context, at line 21 col 19",
+   "parse": "VerilogSyntaxError: line 21 col 1: concurrent assertions are not supported (IEEE 1800-2017 16)",
    "modules": {}
   },
   "chapter-16/16.14--assume-property": {
-   "parse": "UnexpectedCharacters: No terminal matches '@' in the current parser context, at line 20 col 19",
+   "parse": "VerilogSyntaxError: line 20 col 1: concurrent assertions are not supported (IEEE 1800-2017 16)",
    "modules": {}
   },
   "chapter-16/16.15--property-disable-iff": {
-   "parse": "UnexpectedCharacters: No terminal matches '@' in the current parser context, at line 51 col 9",
+   "parse": "VerilogSyntaxError: line 51 col 9: unexpected '@'",
    "modules": {}
   },
   "chapter-16/16.17--expect": {
-   "parse": "UnexpectedCharacters: No terminal matches '@' in the current parser context, at line 23 col 13",
+   "parse": "VerilogSyntaxError: line 23 col 13: unexpected '@'",
    "modules": {}
   },
   "chapter-16/16.2--assert": {
@@ -862,7 +862,7 @@
    }
   },
   "chapter-16/16.2--assert0": {
-   "parse": "UnexpectedCharacters: No terminal matches '!' in the current parser context, at line 19 col 14",
+   "parse": "VerilogSyntaxError: line 19 col 14: unexpected '!', expected ',', '.' or '['",
    "modules": {}
   },
   "chapter-16/16.2--assume": {
@@ -878,7 +878,7 @@
    }
   },
   "chapter-16/16.2--assume0": {
-   "parse": "UnexpectedCharacters: No terminal matches '!' in the current parser context, at line 17 col 14",
+   "parse": "VerilogSyntaxError: line 17 col 14: unexpected '!', expected ',', '.' or '['",
    "modules": {}
   },
   "chapter-16/16.2--cover": {
@@ -894,247 +894,247 @@
    }
   },
   "chapter-16/16.2--cover0": {
-   "parse": "UnexpectedCharacters: No terminal matches '!' in the current parser context, at line 19 col 13",
+   "parse": "VerilogSyntaxError: line 19 col 13: unexpected '!', expected ',', '.' or '['",
    "modules": {}
   },
   "chapter-16/16.7--sequence": {
-   "parse": "UnexpectedCharacters: No terminal matches '@' in the current parser context, at line 24 col 5",
+   "parse": "VerilogSyntaxError: line 24 col 5: unexpected '@'",
    "modules": {}
   },
   "chapter-16/16.9--sequence-cons-repetition": {
-   "parse": "UnexpectedCharacters: No terminal matches '@' in the current parser context, at line 24 col 5",
+   "parse": "VerilogSyntaxError: line 24 col 5: unexpected '@'",
    "modules": {}
   },
   "chapter-16/16.9--sequence-goto-repetition": {
-   "parse": "UnexpectedCharacters: No terminal matches '@' in the current parser context, at line 24 col 5",
+   "parse": "VerilogSyntaxError: line 24 col 5: unexpected '@'",
    "modules": {}
   },
   "chapter-16/16.9--sequence-noncons-repetition": {
-   "parse": "UnexpectedCharacters: No terminal matches '@' in the current parser context, at line 24 col 5",
+   "parse": "VerilogSyntaxError: line 24 col 5: unexpected '@'",
    "modules": {}
   },
   "chapter-18/18.12--randomization-of-scope-variables_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.12.1--adding-constraints-to-scope-variables_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.13.1--urandom_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.13.1--urandom_2": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.13.2--urandom_range_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.15--manually-seeding-randomize_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 17 col 1",
+   "parse": "VerilogSyntaxError: line 17 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.16--random-weighted-case-randcase_0": {
-   "parse": "UnexpectedCharacters: No terminal matches '0' in the current parser context, at line 20 col 9",
+   "parse": "VerilogSyntaxError: line 19 col 5: randcase is not supported (IEEE 1800-2017 18.16)",
    "modules": {}
   },
   "chapter-18/18.16--random-weighted-case-randcase_2": {
-   "parse": "UnexpectedCharacters: No terminal matches '-' in the current parser context, at line 20 col 11",
+   "parse": "VerilogSyntaxError: line 19 col 5: randcase is not supported (IEEE 1800-2017 18.16)",
    "modules": {}
   },
   "chapter-18/18.17--random-sequence-generation-randsequence_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'm' in the current parser context, at line 21 col 9",
+   "parse": "VerilogSyntaxError: line 20 col 5: randsequence is not supported (IEEE 1800-2017 18.17)",
    "modules": {}
   },
   "chapter-18/18.17--random-sequence-generation-randsequence_2": {
-   "parse": "UnexpectedCharacters: No terminal matches 'm' in the current parser context, at line 21 col 9",
+   "parse": "VerilogSyntaxError: line 20 col 5: randsequence is not supported (IEEE 1800-2017 18.17)",
    "modules": {}
   },
   "chapter-18/18.17.1--random-production-weights_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'm' in the current parser context, at line 21 col 9",
+   "parse": "VerilogSyntaxError: line 20 col 5: randsequence is not supported (IEEE 1800-2017 18.17)",
    "modules": {}
   },
   "chapter-18/18.17.2--if-else-production-statements_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'm' in the current parser context, at line 22 col 7",
+   "parse": "VerilogSyntaxError: line 21 col 5: randsequence is not supported (IEEE 1800-2017 18.17)",
    "modules": {}
   },
   "chapter-18/18.17.2--if-else-production-statements_2": {
-   "parse": "UnexpectedCharacters: No terminal matches 'm' in the current parser context, at line 22 col 7",
+   "parse": "VerilogSyntaxError: line 21 col 5: randsequence is not supported (IEEE 1800-2017 18.17)",
    "modules": {}
   },
   "chapter-18/18.17.3--case-production-statements_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'm' in the current parser context, at line 22 col 7",
+   "parse": "VerilogSyntaxError: line 21 col 5: randsequence is not supported (IEEE 1800-2017 18.17)",
    "modules": {}
   },
   "chapter-18/18.17.4--repeat-production-statements_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'm' in the current parser context, at line 21 col 7",
+   "parse": "VerilogSyntaxError: line 20 col 5: randsequence is not supported (IEEE 1800-2017 18.17)",
    "modules": {}
   },
   "chapter-18/18.17.5--interleaving-productions-rand-join_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'm' in the current parser context, at line 21 col 7",
+   "parse": "VerilogSyntaxError: line 20 col 5: randsequence is not supported (IEEE 1800-2017 18.17)",
    "modules": {}
   },
   "chapter-18/18.17.5--interleaving-productions-rand-join_2": {
-   "parse": "UnexpectedCharacters: No terminal matches 'm' in the current parser context, at line 21 col 7",
+   "parse": "VerilogSyntaxError: line 20 col 5: randsequence is not supported (IEEE 1800-2017 18.17)",
    "modules": {}
   },
   "chapter-18/18.17.6--aborting-productions-break-and-return_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'm' in the current parser context, at line 23 col 7",
+   "parse": "VerilogSyntaxError: line 22 col 5: randsequence is not supported (IEEE 1800-2017 18.17)",
    "modules": {}
   },
   "chapter-18/18.17.6--aborting-productions-break-and-return_2": {
-   "parse": "UnexpectedCharacters: No terminal matches 'm' in the current parser context, at line 22 col 7",
+   "parse": "VerilogSyntaxError: line 21 col 5: randsequence is not supported (IEEE 1800-2017 18.17)",
    "modules": {}
   },
   "chapter-18/18.17.7--value-passing-between-productions_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'm' in the current parser context, at line 21 col 7",
+   "parse": "VerilogSyntaxError: line 20 col 5: randsequence is not supported (IEEE 1800-2017 18.17)",
    "modules": {}
   },
   "chapter-18/18.4.1--rand-modifier": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.4.2--randc-modifier": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.5--constraint-blocks_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.5.1--explicit-external-constraint_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.5.1--implicit-external-constraint_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.5.1--implicit-external-constraint_1": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.5.10--variable-ordering_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.5.11--static-constraint-blocks_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 17 col 1",
+   "parse": "VerilogSyntaxError: line 17 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.5.12--functions-in-constraint_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.5.13--constraint-guards_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.5.14--soft-constraints_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 17 col 1",
+   "parse": "VerilogSyntaxError: line 17 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.5.14.1--soft-constraint-priorities_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 17 col 1",
+   "parse": "VerilogSyntaxError: line 17 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.5.14.1--soft-constraint-priorities_2": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 17 col 1",
+   "parse": "VerilogSyntaxError: line 17 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.5.14.2--discarding-soft-constraints_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 17 col 1",
+   "parse": "VerilogSyntaxError: line 17 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.5.14.2--discarding-soft-constraints_2": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 17 col 1",
+   "parse": "VerilogSyntaxError: line 17 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.5.2--constraint-inheritance_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.5.2--pure-constraint_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'v' in the current parser context, at line 17 col 1",
+   "parse": "VerilogSyntaxError: line 17 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.5.2--pure-constraint_3": {
-   "parse": "UnexpectedCharacters: No terminal matches 'v' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.5.3--set-membership_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.5.4--distribution_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.5.5--uniqueness-constraints_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.5.6--implication_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.5.7--if-else-constraints_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.5.7--if-else-constraints_1": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.5.7--if-else-constraints_2": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.5.7--if-else-constraints_3": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.5.8.1--foreach-iterative-constraints_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 17 col 1",
+   "parse": "VerilogSyntaxError: line 17 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.5.8.2--array-reduction-iterative-constraints_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.5.9--global-constraints_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.6.2--post-randomize_method_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.6.2--pre-randomize-method_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.6.3--behavior-of-randomization-methods_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 17 col 1",
+   "parse": "VerilogSyntaxError: line 17 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.7--in-line-constraints--randomize_1": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 17 col 1",
+   "parse": "VerilogSyntaxError: line 17 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.7--in-line-constraints--randomize_3": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.7--in-line-constraints--randomize_5": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-18/18.7.1--local-scope-resolution_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-20/20.10--error": {
@@ -1162,7 +1162,7 @@
    }
   },
   "chapter-20/20.14--coverage": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 28 col 31",
+   "parse": "VerilogSyntaxError: line 28 col 31: undefined macro `SV_COV_CHECK",
    "modules": {}
   },
   "chapter-20/20.15--dist_chi_square": {
@@ -1306,7 +1306,7 @@
    }
   },
   "chapter-20/20.6--isunbounded": {
-   "parse": "UnexpectedCharacters: No terminal matches ';' in the current parser context, at line 18 col 20",
+   "parse": "VerilogSyntaxError: line 18 col 20: unexpected ';', expected '('",
    "modules": {}
   },
   "chapter-20/20.6--typename": {
@@ -1664,7 +1664,7 @@
    }
   },
   "chapter-22/22.4--include_via_define": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 19 col 1",
+   "parse": "VerilogSyntaxError: line 19 col 1: undefined macro `include",
    "modules": {}
   },
   "chapter-22/22.4--include_with_comment": {
@@ -1676,35 +1676,37 @@
    "modules": {}
   },
   "chapter-22/22.5.1--define-expansion_1": {
-   "parse": "UnexpectedCharacters: No terminal matches '\"' in the current parser context, at line 18 col 16",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-22/22.5.1--define-expansion_10": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 18 col 1",
+   "parse": "VerilogSyntaxError: line 18 col 1: undefined macro `MACRO1",
    "modules": {}
   },
   "chapter-22/22.5.1--define-expansion_11": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 18 col 1",
+   "parse": "VerilogSyntaxError: line 18 col 1: undefined macro `MACRO1",
    "modules": {}
   },
   "chapter-22/22.5.1--define-expansion_13": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 18 col 1",
+   "parse": "VerilogSyntaxError: line 18 col 1: undefined macro `MACRO2",
    "modules": {}
   },
   "chapter-22/22.5.1--define-expansion_14": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 18 col 1",
+   "parse": "VerilogSyntaxError: line 18 col 1: undefined macro `MACRO2",
    "modules": {}
   },
   "chapter-22/22.5.1--define-expansion_15": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 18 col 1",
+   "parse": "VerilogSyntaxError: line 18 col 1: undefined macro `MACRO2",
    "modules": {}
   },
   "chapter-22/22.5.1--define-expansion_16": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 18 col 1",
+   "parse": "VerilogSyntaxError: line 18 col 1: undefined macro `MACRO3",
    "modules": {}
   },
   "chapter-22/22.5.1--define-expansion_17": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 18 col 1",
+   "parse": "VerilogSyntaxError: line 18 col 1: undefined macro `MACRO3",
    "modules": {}
   },
   "chapter-22/22.5.1--define-expansion_19": {
@@ -1716,7 +1718,7 @@
   "chapter-22/22.5.1--define-expansion_2": {
    "parse": null,
    "modules": {
-    "top": "error"
+    "top": "agree"
    }
   },
   "chapter-22/22.5.1--define-expansion_20": {
@@ -1736,31 +1738,35 @@
    }
   },
   "chapter-22/22.5.1--define-expansion_25": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 18 col 18",
+   "parse": "VerilogSyntaxError: line 18 col 32: unexpected 'right'",
    "modules": {}
   },
   "chapter-22/22.5.1--define-expansion_26": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 18 col 23",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-22/22.5.1--define-expansion_3": {
-   "parse": "UnexpectedCharacters: No terminal matches '\"' in the current parser context, at line 18 col 16",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-22/22.5.1--define-expansion_4": {
    "parse": null,
    "modules": {
-    "top": "error"
+    "top": "agree"
    }
   },
   "chapter-22/22.5.1--define-expansion_5": {
    "parse": null,
    "modules": {
-    "top": "error"
+    "top": "agree"
    }
   },
   "chapter-22/22.5.1--define-expansion_9": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 18 col 1",
+   "parse": "VerilogSyntaxError: line 18 col 1: undefined macro `MACRO1",
    "modules": {}
   },
   "chapter-22/22.5.1--define_and_resetall": {
@@ -1782,11 +1788,11 @@
    "modules": {}
   },
   "chapter-22/22.5.3--undefineall-and-redefine": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 17 col 1",
+   "parse": "VerilogSyntaxError: line 17 col 1: undefined macro `undefineall",
    "modules": {}
   },
   "chapter-22/22.5.3--undefineall-basic": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: undefined macro `undefineall",
    "modules": {}
   },
   "chapter-22/22.6--ifdef-behavioral": {
@@ -1850,7 +1856,7 @@
    "modules": {}
   },
   "chapter-23/23.2--macromodule-definition": {
-   "parse": "UnexpectedCharacters: No terminal matches 'm' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: unexpected 'macromodule'",
    "modules": {}
   },
   "chapter-23/23.2--module-definition": {
@@ -1866,7 +1872,7 @@
    }
   },
   "chapter-24/24.3--program": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 17 col 1",
+   "parse": "VerilogSyntaxError: line 17 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "chapter-25/25.3-interface": {
@@ -1895,7 +1901,7 @@
    }
   },
   "chapter-5/5.10-structure-replication": {
-   "parse": "UnexpectedCharacters: No terminal matches '{' in the current parser context, at line 16 col 32",
+   "parse": "VerilogSyntaxError: line 16 col 32: unexpected '{'",
    "modules": {}
   },
   "chapter-5/5.10-structures": {
@@ -1905,15 +1911,15 @@
    }
   },
   "chapter-5/5.11-arrays": {
-   "parse": "UnexpectedCharacters: No terminal matches '{' in the current parser context, at line 16 col 35",
+   "parse": "VerilogSyntaxError: line 16 col 35: unexpected '{'",
    "modules": {}
   },
   "chapter-5/5.11-arrays-key-index": {
-   "parse": "UnexpectedCharacters: No terminal matches '[' in the current parser context, at line 16 col 22",
+   "parse": "VerilogSyntaxError: line 16 col 22: unexpected '[', expected ';'",
    "modules": {}
   },
   "chapter-5/5.11-arrays-replication": {
-   "parse": "UnexpectedCharacters: No terminal matches '{' in the current parser context, at line 16 col 24",
+   "parse": "VerilogSyntaxError: line 16 col 24: unexpected '{'",
    "modules": {}
   },
   "chapter-5/5.12-attributes-case": {
@@ -1961,7 +1967,7 @@
    }
   },
   "chapter-5/5.6--identifiers": {
-   "parse": "UnexpectedCharacters: No terminal matches '$' in the current parser context, at line 21 col 8",
+   "parse": "VerilogSyntaxError: line 21 col 8: unexpected '$657', expected '(', ',', ';', '=' or '['",
    "modules": {}
   },
   "chapter-5/5.6.1--escaped-identifiers": {
@@ -1996,7 +2002,7 @@
    }
   },
   "chapter-5/5.6.4--compiler-directives-debug": {
-   "parse": "UnexpectedCharacters: No terminal matches ';' in the current parser context, at line 18 col 10",
+   "parse": "VerilogSyntaxError: line 18 col 10: unexpected ';'",
    "modules": {}
   },
   "chapter-5/5.6.4--compiler-directives-debug-line": {
@@ -2012,7 +2018,7 @@
    }
   },
   "chapter-5/5.6.4--compiler-directives-define": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 30 col 1",
+   "parse": "VerilogSyntaxError: line 30 col 1: undefined macro `undefineall",
    "modules": {}
   },
   "chapter-5/5.6.4--compiler-directives-include": {
@@ -2026,11 +2032,11 @@
    }
   },
   "chapter-5/5.6.4--compiler-directives-preprocessor-macro_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'T' in the current parser context, at line 20 col 1",
+   "parse": "VerilogSyntaxError: line 20 col 1: unexpected 'TEST_VAR'",
    "modules": {}
   },
   "chapter-5/5.6.4--compiler-directives-preprocessor-macro_1": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 18 col 9",
+   "parse": "VerilogSyntaxError: line 18 col 9: undefined macro `VAR_1",
    "modules": {}
   },
   "chapter-5/5.6.4--compiler-directives-resetall": {
@@ -2106,7 +2112,7 @@
    }
   },
   "chapter-5/5.8-time-literals": {
-   "parse": "UnexpectedCharacters: No terminal matches 'f' in the current parser context, at line 23 col 10",
+   "parse": "VerilogSyntaxError: line 23 col 10: unexpected 'fs'",
    "modules": {}
   },
   "chapter-5/5.9-string-assignment": {
@@ -2134,7 +2140,7 @@
    }
   },
   "chapter-5/5.9.1-string-special-chars": {
-   "parse": "UnexpectedCharacters: No terminal matches '\"' in the current parser context, at line 21 col 23",
+   "parse": "VerilogSyntaxError: line 21 col 23: unexpected '\"'",
    "modules": {}
   },
   "chapter-6/6.10--implicit_continuous_assignment": {
@@ -2199,7 +2205,7 @@
    }
   },
   "chapter-6/6.16.10--string_atoreal": {
-   "parse": "UnexpectedCharacters: No terminal matches '.' in the current parser context, at line 18 col 12",
+   "parse": "VerilogSyntaxError: line 18 col 12: unexpected '.'",
    "modules": {}
   },
   "chapter-6/6.16.11--string_itoa": {
@@ -2329,11 +2335,11 @@
    }
   },
   "chapter-6/6.19.2--enum_sequence": {
-   "parse": "UnexpectedCharacters: No terminal matches '[' in the current parser context, at line 16 col 22",
+   "parse": "VerilogSyntaxError: line 16 col 22: unexpected '[', expected ',', '=' or '}'",
    "modules": {}
   },
   "chapter-6/6.19.2--enum_sequence_range": {
-   "parse": "UnexpectedCharacters: No terminal matches '[' in the current parser context, at line 16 col 22",
+   "parse": "VerilogSyntaxError: line 16 col 22: unexpected '[', expected ',', '=' or '}'",
    "modules": {}
   },
   "chapter-6/6.19.3--enum_type_checking": {
@@ -2409,7 +2415,7 @@
    }
   },
   "chapter-6/6.20.2--parameter_port_list": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 15 col 14",
+   "parse": "VerilogSyntaxError: line 15 col 14: unexpected 'p', expected 'localparam' or 'parameter'",
    "modules": {}
   },
   "chapter-6/6.20.2--parameter_range": {
@@ -2425,7 +2431,7 @@
    }
   },
   "chapter-6/6.20.3--parameter_type": {
-   "parse": "UnexpectedCharacters: No terminal matches 't' in the current parser context, at line 16 col 14",
+   "parse": "VerilogSyntaxError: line 16 col 14: unexpected 'type', expected 'localparam' or 'parameter'",
    "modules": {}
   },
   "chapter-6/6.20.4--localparam": {
@@ -2465,7 +2471,7 @@
    }
   },
   "chapter-6/6.20.6--const": {
-   "parse": "UnexpectedCharacters: No terminal matches 't' in the current parser context, at line 25 col 8",
+   "parse": "VerilogSyntaxError: line 23 col 2: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-6/6.23--localparam_type_decl": {
@@ -2475,7 +2481,7 @@
    }
   },
   "chapter-6/6.23--type_op": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 19 col 16",
+   "parse": "VerilogSyntaxError: line 19 col 16: unexpected 'c', expected ',' or ';'",
    "modules": {}
   },
   "chapter-6/6.23--type_op_compare": {
@@ -2515,11 +2521,11 @@
    }
   },
   "chapter-6/6.6.7--nettype": {
-   "parse": "UnexpectedCharacters: No terminal matches 'r' in the current parser context, at line 16 col 15",
+   "parse": "VerilogSyntaxError: line 16 col 15: unexpected 'real_net', expected '(', ',', ';', '=' or '['",
    "modules": {}
   },
   "chapter-6/6.6.7--nettype_resolution_fn": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 17 col 54",
+   "parse": "VerilogSyntaxError: line 17 col 47: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "chapter-6/6.6.8--interconnect": {
@@ -2567,7 +2573,7 @@
    }
   },
   "chapter-7/arrays/associative/class": {
-   "parse": "UnexpectedCharacters: No terminal matches 'a' in the current parser context, at line 21 col 5",
+   "parse": "VerilogSyntaxError: line 19 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-7/arrays/associative/integral": {
@@ -2583,43 +2589,43 @@
    }
   },
   "chapter-7/arrays/associative/locator-methods/find": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 19 col 10",
+   "parse": "VerilogSyntaxError: line 19 col 8: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "chapter-7/arrays/associative/locator-methods/find-first": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 19 col 10",
+   "parse": "VerilogSyntaxError: line 19 col 8: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "chapter-7/arrays/associative/locator-methods/find-first-index": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 19 col 10",
+   "parse": "VerilogSyntaxError: line 19 col 8: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "chapter-7/arrays/associative/locator-methods/find-index": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 19 col 10",
+   "parse": "VerilogSyntaxError: line 19 col 8: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "chapter-7/arrays/associative/locator-methods/find-last": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 19 col 10",
+   "parse": "VerilogSyntaxError: line 19 col 8: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "chapter-7/arrays/associative/locator-methods/find-last-index": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 19 col 10",
+   "parse": "VerilogSyntaxError: line 19 col 8: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "chapter-7/arrays/associative/locator-methods/max": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 19 col 7",
+   "parse": "VerilogSyntaxError: line 19 col 5: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "chapter-7/arrays/associative/locator-methods/min": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 19 col 7",
+   "parse": "VerilogSyntaxError: line 19 col 5: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "chapter-7/arrays/associative/locator-methods/unique": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 19 col 7",
+   "parse": "VerilogSyntaxError: line 19 col 5: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "chapter-7/arrays/associative/locator-methods/unique-index": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 19 col 7",
+   "parse": "VerilogSyntaxError: line 19 col 5: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "chapter-7/arrays/associative/methods/delete": {
@@ -2683,7 +2689,7 @@
    }
   },
   "chapter-7/arrays/associative/other": {
-   "parse": "UnexpectedCharacters: No terminal matches '[' in the current parser context, at line 20 col 10",
+   "parse": "VerilogSyntaxError: line 20 col 10: unexpected '[', expected ',' or ';'",
    "modules": {}
   },
   "chapter-7/arrays/associative/string": {
@@ -2693,23 +2699,23 @@
    }
   },
   "chapter-7/arrays/associative/wildcard": {
-   "parse": "UnexpectedCharacters: No terminal matches '*' in the current parser context, at line 18 col 10",
+   "parse": "VerilogSyntaxError: line 18 col 10: unexpected '*'",
    "modules": {}
   },
   "chapter-7/arrays/dynamic/basic": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 17 col 15",
+   "parse": "VerilogSyntaxError: line 17 col 11: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "chapter-7/arrays/dynamic/op-delete": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 18 col 15",
+   "parse": "VerilogSyntaxError: line 18 col 11: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "chapter-7/arrays/dynamic/op-new": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 18 col 15",
+   "parse": "VerilogSyntaxError: line 18 col 11: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "chapter-7/arrays/dynamic/op-size": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 18 col 15",
+   "parse": "VerilogSyntaxError: line 18 col 11: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "chapter-7/arrays/multidimensional/basic": {
@@ -2851,7 +2857,7 @@
    }
   },
   "chapter-7/arrays/unpacked/index": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 19 col 9",
+   "parse": "VerilogSyntaxError: line 19 col 5: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "chapter-7/arrays/unpacked/onebit": {
@@ -2867,39 +2873,39 @@
    }
   },
   "chapter-7/arrays/unpacked/ordering-methods/reverse": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 18 col 10",
+   "parse": "VerilogSyntaxError: line 18 col 8: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "chapter-7/arrays/unpacked/ordering-methods/rsort": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 18 col 8",
+   "parse": "VerilogSyntaxError: line 18 col 5: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "chapter-7/arrays/unpacked/ordering-methods/shuffle": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 18 col 8",
+   "parse": "VerilogSyntaxError: line 18 col 5: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "chapter-7/arrays/unpacked/ordering-methods/sort": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 18 col 8",
+   "parse": "VerilogSyntaxError: line 18 col 5: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "chapter-7/arrays/unpacked/reduction-methods/and": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 18 col 8",
+   "parse": "VerilogSyntaxError: line 18 col 6: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "chapter-7/arrays/unpacked/reduction-methods/or": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 18 col 8",
+   "parse": "VerilogSyntaxError: line 18 col 6: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "chapter-7/arrays/unpacked/reduction-methods/product": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 18 col 8",
+   "parse": "VerilogSyntaxError: line 18 col 6: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "chapter-7/arrays/unpacked/reduction-methods/sum": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 18 col 8",
+   "parse": "VerilogSyntaxError: line 18 col 6: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "chapter-7/arrays/unpacked/reduction-methods/xor": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 18 col 8",
+   "parse": "VerilogSyntaxError: line 18 col 6: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "chapter-7/arrays/unpacked/slice": {
@@ -2915,7 +2921,7 @@
    }
   },
   "chapter-7/arrays/unpacked/subroutines": {
-   "parse": "UnexpectedCharacters: No terminal matches ';' in the current parser context, at line 22 col 8",
+   "parse": "VerilogSyntaxError: line 22 col 8: unexpected ';'",
    "modules": {}
   },
   "chapter-7/arrays/unpacked/unpacked_multidim_array": {
@@ -2943,75 +2949,75 @@
    }
   },
   "chapter-7/queues/basic": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 18 col 8",
+   "parse": "VerilogSyntaxError: line 18 col 6: queues are not supported (IEEE 1800-2017 7.10)",
    "modules": {}
   },
   "chapter-7/queues/bounded": {
-   "parse": "UnexpectedCharacters: No terminal matches ':' in the current parser context, at line 18 col 8",
+   "parse": "VerilogSyntaxError: line 18 col 6: queues are not supported (IEEE 1800-2017 7.10)",
    "modules": {}
   },
   "chapter-7/queues/delete": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 19 col 8",
+   "parse": "VerilogSyntaxError: line 19 col 6: queues are not supported (IEEE 1800-2017 7.10)",
    "modules": {}
   },
   "chapter-7/queues/delete_assign": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 19 col 8",
+   "parse": "VerilogSyntaxError: line 19 col 6: queues are not supported (IEEE 1800-2017 7.10)",
    "modules": {}
   },
   "chapter-7/queues/insert": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 19 col 8",
+   "parse": "VerilogSyntaxError: line 19 col 6: queues are not supported (IEEE 1800-2017 7.10)",
    "modules": {}
   },
   "chapter-7/queues/insert_assign": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 19 col 8",
+   "parse": "VerilogSyntaxError: line 19 col 6: queues are not supported (IEEE 1800-2017 7.10)",
    "modules": {}
   },
   "chapter-7/queues/max-size": {
-   "parse": "UnexpectedCharacters: No terminal matches ':' in the current parser context, at line 18 col 8",
+   "parse": "VerilogSyntaxError: line 18 col 6: queues are not supported (IEEE 1800-2017 7.10)",
    "modules": {}
   },
   "chapter-7/queues/persistence": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 19 col 8",
+   "parse": "VerilogSyntaxError: line 19 col 6: queues are not supported (IEEE 1800-2017 7.10)",
    "modules": {}
   },
   "chapter-7/queues/pop_back": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 19 col 8",
+   "parse": "VerilogSyntaxError: line 19 col 6: queues are not supported (IEEE 1800-2017 7.10)",
    "modules": {}
   },
   "chapter-7/queues/pop_back_assing": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 19 col 8",
+   "parse": "VerilogSyntaxError: line 19 col 6: queues are not supported (IEEE 1800-2017 7.10)",
    "modules": {}
   },
   "chapter-7/queues/pop_front": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 19 col 8",
+   "parse": "VerilogSyntaxError: line 19 col 6: queues are not supported (IEEE 1800-2017 7.10)",
    "modules": {}
   },
   "chapter-7/queues/pop_front_assign": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 19 col 8",
+   "parse": "VerilogSyntaxError: line 19 col 6: queues are not supported (IEEE 1800-2017 7.10)",
    "modules": {}
   },
   "chapter-7/queues/push_back": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 19 col 8",
+   "parse": "VerilogSyntaxError: line 19 col 6: queues are not supported (IEEE 1800-2017 7.10)",
    "modules": {}
   },
   "chapter-7/queues/push_back_assign": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 19 col 8",
+   "parse": "VerilogSyntaxError: line 19 col 6: queues are not supported (IEEE 1800-2017 7.10)",
    "modules": {}
   },
   "chapter-7/queues/push_front": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 19 col 8",
+   "parse": "VerilogSyntaxError: line 19 col 6: queues are not supported (IEEE 1800-2017 7.10)",
    "modules": {}
   },
   "chapter-7/queues/push_front_assign": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 19 col 8",
+   "parse": "VerilogSyntaxError: line 19 col 6: queues are not supported (IEEE 1800-2017 7.10)",
    "modules": {}
   },
   "chapter-7/queues/size": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 19 col 8",
+   "parse": "VerilogSyntaxError: line 19 col 6: queues are not supported (IEEE 1800-2017 7.10)",
    "modules": {}
   },
   "chapter-7/queues/slice": {
-   "parse": "UnexpectedCharacters: No terminal matches ':' in the current parser context, at line 19 col 8",
+   "parse": "VerilogSyntaxError: line 19 col 6: queues are not supported (IEEE 1800-2017 7.10)",
    "modules": {}
   },
   "chapter-7/structures/packed/basic": {
@@ -3039,7 +3045,7 @@
    }
   },
   "chapter-7/structures/unpacked/default-value": {
-   "parse": "UnexpectedCharacters: No terminal matches '=' in the current parser context, at line 21 col 15",
+   "parse": "VerilogSyntaxError: line 21 col 15: unexpected '=', expected ',' or ';'",
    "modules": {}
   },
   "chapter-7/unions/packed/basic": {
@@ -3049,11 +3055,11 @@
    }
   },
   "chapter-7/unions/tagged/basic": {
-   "parse": "UnexpectedCharacters: No terminal matches '{' in the current parser context, at line 18 col 14",
+   "parse": "VerilogSyntaxError: line 18 col 7: tagged unions are not supported (IEEE 1800-2017 7.3.2)",
    "modules": {}
   },
   "chapter-7/unions/tagged/packed": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 18 col 14",
+   "parse": "VerilogSyntaxError: line 18 col 7: tagged unions are not supported (IEEE 1800-2017 7.3.2)",
    "modules": {}
   },
   "chapter-7/unions/unpacked/basic": {
@@ -3063,35 +3069,35 @@
    }
   },
   "chapter-8/8.10--static_methods": {
-   "parse": "UnexpectedCharacters: No terminal matches 'i' in the current parser context, at line 18 col 14",
+   "parse": "VerilogSyntaxError: line 18 col 14: unexpected 'id', expected '(' or '['",
    "modules": {}
   },
   "chapter-8/8.11--this": {
-   "parse": "UnexpectedEOF: Unexpected end-of-input. Expected one of: ",
+   "parse": "VerilogSyntaxError: line 23 col 2: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-8/8.12--assignment": {
-   "parse": "UnexpectedCharacters: No terminal matches 't' in the current parser context, at line 25 col 11",
+   "parse": "VerilogSyntaxError: line 23 col 2: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-8/8.12--shallow_copy": {
-   "parse": "UnexpectedCharacters: No terminal matches 't' in the current parser context, at line 25 col 11",
+   "parse": "VerilogSyntaxError: line 23 col 2: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-8/8.13--inheritance": {
-   "parse": "UnexpectedCharacters: No terminal matches 't' in the current parser context, at line 28 col 8",
+   "parse": "VerilogSyntaxError: line 26 col 2: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-8/8.14--override_member": {
-   "parse": "UnexpectedCharacters: No terminal matches 't' in the current parser context, at line 28 col 8",
+   "parse": "VerilogSyntaxError: line 26 col 2: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-8/8.15--super": {
-   "parse": "UnexpectedCharacters: No terminal matches 't' in the current parser context, at line 28 col 8",
+   "parse": "VerilogSyntaxError: line 26 col 2: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-8/8.15--super-default-new": {
-   "parse": "UnexpectedCharacters: No terminal matches 'v' in the current parser context, at line 18 col 3",
+   "parse": "VerilogSyntaxError: line 18 col 3: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-8/8.16--cast_func": {
@@ -3101,143 +3107,143 @@
    }
   },
   "chapter-8/8.17--constructor_const_arg": {
-   "parse": "UnexpectedCharacters: No terminal matches 't' in the current parser context, at line 23 col 8",
+   "parse": "VerilogSyntaxError: line 22 col 2: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-8/8.18--var_local": {
-   "parse": "UnexpectedCharacters: No terminal matches 'a' in the current parser context, at line 17 col 13",
+   "parse": "VerilogSyntaxError: line 17 col 13: unexpected 'a_loc', expected '(', ',', ';', '=' or '['",
    "modules": {}
   },
   "chapter-8/8.18--var_protected": {
-   "parse": "UnexpectedCharacters: No terminal matches 'a' in the current parser context, at line 17 col 17",
+   "parse": "VerilogSyntaxError: line 17 col 17: unexpected 'a_prot', expected '(', ',', ';', '=' or '['",
    "modules": {}
   },
   "chapter-8/8.19--global_constant": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 17 col 13",
+   "parse": "VerilogSyntaxError: line 17 col 13: unexpected 'c', expected '(' or '['",
    "modules": {}
   },
   "chapter-8/8.19--instance_constant": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 18 col 13",
+   "parse": "VerilogSyntaxError: line 18 col 13: unexpected 'c', expected '(' or '['",
    "modules": {}
   },
   "chapter-8/8.20--virtual_method": {
-   "parse": "UnexpectedCharacters: No terminal matches 'v' in the current parser context, at line 19 col 20",
+   "parse": "VerilogSyntaxError: line 19 col 3: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-8/8.21--abstract_class": {
-   "parse": "UnexpectedCharacters: No terminal matches 'b' in the current parser context, at line 17 col 16",
+   "parse": "VerilogSyntaxError: line 17 col 2: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-8/8.22--dynamic_method_lookup": {
-   "parse": "UnexpectedCharacters: No terminal matches 'b' in the current parser context, at line 17 col 16",
+   "parse": "VerilogSyntaxError: line 17 col 2: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-8/8.23--scope_resolution": {
-   "parse": "UnexpectedCharacters: No terminal matches 'i' in the current parser context, at line 18 col 14",
+   "parse": "VerilogSyntaxError: line 18 col 14: unexpected 'id', expected '(' or '['",
    "modules": {}
   },
   "chapter-8/8.24--out_of_block_methods": {
-   "parse": "UnexpectedCharacters: No terminal matches 'v' in the current parser context, at line 19 col 19",
+   "parse": "VerilogSyntaxError: line 19 col 3: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-8/8.25--parametrized_class_extend": {
-   "parse": "UnexpectedCharacters: No terminal matches '#' in the current parser context, at line 17 col 17",
+   "parse": "VerilogSyntaxError: line 17 col 2: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-8/8.25.1--parametrized_class_scope_resolution": {
-   "parse": "UnexpectedCharacters: No terminal matches '#' in the current parser context, at line 18 col 16",
+   "parse": "VerilogSyntaxError: line 18 col 2: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-8/8.26.2--implements": {
-   "parse": "UnexpectedCharacters: No terminal matches 'i' in the current parser context, at line 17 col 18",
+   "parse": "VerilogSyntaxError: line 17 col 2: interface classes are not supported (IEEE 1800-2017 8.26)",
    "modules": {}
   },
   "chapter-8/8.26.2--implements_extends": {
-   "parse": "UnexpectedCharacters: No terminal matches 'i' in the current parser context, at line 17 col 18",
+   "parse": "VerilogSyntaxError: line 17 col 2: interface classes are not supported (IEEE 1800-2017 8.26)",
    "modules": {}
   },
   "chapter-8/8.26.2--implements_multiple": {
-   "parse": "UnexpectedCharacters: No terminal matches 'i' in the current parser context, at line 17 col 18",
+   "parse": "VerilogSyntaxError: line 17 col 2: interface classes are not supported (IEEE 1800-2017 8.26)",
    "modules": {}
   },
   "chapter-8/8.26.3--type_access_extends": {
-   "parse": "UnexpectedCharacters: No terminal matches 'i' in the current parser context, at line 16 col 18",
+   "parse": "VerilogSyntaxError: line 16 col 2: interface classes are not supported (IEEE 1800-2017 8.26)",
    "modules": {}
   },
   "chapter-8/8.26.3--type_access_implements": {
-   "parse": "UnexpectedCharacters: No terminal matches 'i' in the current parser context, at line 18 col 18",
+   "parse": "VerilogSyntaxError: line 18 col 2: interface classes are not supported (IEEE 1800-2017 8.26)",
    "modules": {}
   },
   "chapter-8/8.26.5--cast_between_interface_classes": {
-   "parse": "UnexpectedCharacters: No terminal matches 'i' in the current parser context, at line 17 col 18",
+   "parse": "VerilogSyntaxError: line 17 col 2: interface classes are not supported (IEEE 1800-2017 8.26)",
    "modules": {}
   },
   "chapter-8/8.26.5--implemented_class_handle": {
-   "parse": "UnexpectedCharacters: No terminal matches 'i' in the current parser context, at line 17 col 18",
+   "parse": "VerilogSyntaxError: line 17 col 2: interface classes are not supported (IEEE 1800-2017 8.26)",
    "modules": {}
   },
   "chapter-8/8.26.6.1--name_conflict_resolved": {
-   "parse": "UnexpectedCharacters: No terminal matches 'i' in the current parser context, at line 18 col 18",
+   "parse": "VerilogSyntaxError: line 18 col 2: interface classes are not supported (IEEE 1800-2017 8.26)",
    "modules": {}
   },
   "chapter-8/8.26.6.2--parameter_type_conflict": {
-   "parse": "UnexpectedCharacters: No terminal matches 'i' in the current parser context, at line 16 col 18",
+   "parse": "VerilogSyntaxError: line 16 col 2: interface classes are not supported (IEEE 1800-2017 8.26)",
    "modules": {}
   },
   "chapter-8/8.26.6.3--diamond_relationship": {
-   "parse": "UnexpectedCharacters: No terminal matches 'i' in the current parser context, at line 16 col 18",
+   "parse": "VerilogSyntaxError: line 16 col 2: interface classes are not supported (IEEE 1800-2017 8.26)",
    "modules": {}
   },
   "chapter-8/8.26.7--partial_implementation": {
-   "parse": "UnexpectedCharacters: No terminal matches 'i' in the current parser context, at line 17 col 18",
+   "parse": "VerilogSyntaxError: line 17 col 2: interface classes are not supported (IEEE 1800-2017 8.26)",
    "modules": {}
   },
   "chapter-8/8.27--forward_declaration": {
-   "parse": "UnexpectedCharacters: No terminal matches 'C' in the current parser context, at line 16 col 16",
+   "parse": "VerilogSyntaxError: line 16 col 10: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-8/8.4--instantiation": {
-   "parse": "UnexpectedCharacters: No terminal matches 't' in the current parser context, at line 21 col 11",
+   "parse": "VerilogSyntaxError: line 19 col 2: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-8/8.5--parameters": {
-   "parse": "UnexpectedCharacters: No terminal matches '#' in the current parser context, at line 18 col 17",
+   "parse": "VerilogSyntaxError: line 18 col 2: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-8/8.5--properties": {
-   "parse": "UnexpectedCharacters: No terminal matches 't' in the current parser context, at line 22 col 11",
+   "parse": "VerilogSyntaxError: line 20 col 2: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-8/8.5--properties_enum": {
-   "parse": "UnexpectedCharacters: No terminal matches 't' in the current parser context, at line 21 col 11",
+   "parse": "VerilogSyntaxError: line 19 col 2: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-8/8.6--methods": {
-   "parse": "UnexpectedCharacters: No terminal matches 't' in the current parser context, at line 25 col 11",
+   "parse": "VerilogSyntaxError: line 23 col 2: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-8/8.7--constructor": {
-   "parse": "UnexpectedCharacters: No terminal matches 'b' in the current parser context, at line 25 col 10",
+   "parse": "VerilogSyntaxError: line 23 col 2: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-8/8.7--constructor_param": {
-   "parse": "UnexpectedCharacters: No terminal matches 'b' in the current parser context, at line 25 col 10",
+   "parse": "VerilogSyntaxError: line 23 col 2: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-8/8.7--constructor_super": {
-   "parse": "UnexpectedCharacters: No terminal matches 't' in the current parser context, at line 23 col 8",
+   "parse": "VerilogSyntaxError: line 22 col 2: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-8/8.8--typed_constructor": {
-   "parse": "UnexpectedCharacters: No terminal matches 't' in the current parser context, at line 24 col 8",
+   "parse": "VerilogSyntaxError: line 22 col 2: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-8/8.8--typed_constructor_param": {
-   "parse": "UnexpectedCharacters: No terminal matches 't' in the current parser context, at line 24 col 8",
+   "parse": "VerilogSyntaxError: line 22 col 2: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-8/8.9--static_properties": {
-   "parse": "UnexpectedCharacters: No terminal matches 's' in the current parser context, at line 18 col 14",
+   "parse": "VerilogSyntaxError: line 18 col 14: unexpected 's', expected '(' or '['",
    "modules": {}
   },
   "chapter-9/9.2.1--initial": {
@@ -3325,11 +3331,11 @@
    }
   },
   "chapter-9/9.3.5--statement_labels_par": {
-   "parse": "UnexpectedCharacters: No terminal matches ':' in the current parser context, at line 19 col 7",
+   "parse": "VerilogSyntaxError: line 19 col 7: unexpected ':'",
    "modules": {}
   },
   "chapter-9/9.3.5--statement_labels_seq": {
-   "parse": "UnexpectedCharacters: No terminal matches ':' in the current parser context, at line 20 col 7",
+   "parse": "VerilogSyntaxError: line 20 col 7: unexpected ':'",
    "modules": {}
   },
   "chapter-9/9.4.1--delay_control": {
@@ -3351,7 +3357,7 @@
    }
   },
   "chapter-9/9.4.2--event_control_edge": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 18 col 16",
+   "parse": "VerilogSyntaxError: line 18 col 16: unexpected 'clk'",
    "modules": {}
   },
   "chapter-9/9.4.2--event_control_negedge": {
@@ -3397,11 +3403,11 @@
    }
   },
   "chapter-9/9.4.2.3--event_conditional": {
-   "parse": "UnexpectedCharacters: No terminal matches 'i' in the current parser context, at line 20 col 23",
+   "parse": "VerilogSyntaxError: line 20 col 23: unexpected 'iff'",
    "modules": {}
   },
   "chapter-9/9.4.2.4--event_sequence": {
-   "parse": "UnexpectedCharacters: No terminal matches '@' in the current parser context, at line 25 col 3",
+   "parse": "VerilogSyntaxError: line 25 col 3: unexpected '@'",
    "modules": {}
   },
   "chapter-9/9.4.3--event_sequence_controls": {
@@ -3453,7 +3459,7 @@
    }
   },
   "chapter-9/9.6.1--wait_fork": {
-   "parse": "UnexpectedCharacters: No terminal matches 'f' in the current parser context, at line 32 col 8",
+   "parse": "VerilogSyntaxError: line 32 col 8: unexpected 'fork', expected '(', '++', '--', '.', '::', '<=', '=' or '['",
    "modules": {}
   },
   "chapter-9/9.6.2--disable": {
@@ -3475,183 +3481,183 @@
    }
   },
   "chapter-9/9.7--process_cls_await": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 18 col 15",
+   "parse": "VerilogSyntaxError: line 18 col 11: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "chapter-9/9.7--process_cls_kill": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 18 col 15",
+   "parse": "VerilogSyntaxError: line 18 col 11: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "chapter-9/9.7--process_cls_self": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 18 col 15",
+   "parse": "VerilogSyntaxError: line 18 col 11: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "chapter-9/9.7--process_cls_suspend_resume": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 18 col 15",
+   "parse": "VerilogSyntaxError: line 18 col 11: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "generic/class/class_test_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_1": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_11": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_12": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_13": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_17": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_18": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_19": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_21": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_25": {
-   "parse": "UnexpectedCharacters: No terminal matches 'i' in the current parser context, at line 16 col 2",
+   "parse": "VerilogSyntaxError: line 16 col 2: interface classes are not supported (IEEE 1800-2017 8.26)",
    "modules": {}
   },
   "generic/class/class_test_26": {
-   "parse": "UnexpectedCharacters: No terminal matches 'B' in the current parser context, at line 15 col 17",
+   "parse": "VerilogSyntaxError: line 15 col 1: interface classes are not supported (IEEE 1800-2017 8.26)",
    "modules": {}
   },
   "generic/class/class_test_27": {
-   "parse": "UnexpectedCharacters: No terminal matches 'i' in the current parser context, at line 17 col 3",
+   "parse": "VerilogSyntaxError: line 17 col 3: interface classes are not supported (IEEE 1800-2017 8.26)",
    "modules": {}
   },
   "generic/class/class_test_28": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_29": {
-   "parse": "UnexpectedCharacters: No terminal matches 'i' in the current parser context, at line 17 col 3",
+   "parse": "VerilogSyntaxError: line 17 col 3: interface classes are not supported (IEEE 1800-2017 8.26)",
    "modules": {}
   },
   "generic/class/class_test_30": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_4": {
-   "parse": "UnexpectedCharacters: No terminal matches 'v' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_48": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_49": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 24 col 1",
+   "parse": "VerilogSyntaxError: line 24 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_51": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_52": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_53": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 17 col 3",
+   "parse": "VerilogSyntaxError: line 17 col 3: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_54": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_55": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_56": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 17 col 1",
+   "parse": "VerilogSyntaxError: line 17 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_57": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 17 col 1",
+   "parse": "VerilogSyntaxError: line 17 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_58": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 17 col 1",
+   "parse": "VerilogSyntaxError: line 17 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_59": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_6": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_60": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_61": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_62": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_63": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_64": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_65": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_66": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_67": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_68": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_69": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_7": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 3",
+   "parse": "VerilogSyntaxError: line 16 col 3: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_8": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/class/class_test_9": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/desc/desc_test_0": {
@@ -3741,115 +3747,115 @@
    "modules": {}
   },
   "generic/iface/iface_class_test_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'b' in the current parser context, at line 15 col 17",
+   "parse": "VerilogSyntaxError: line 15 col 1: interface classes are not supported (IEEE 1800-2017 8.26)",
    "modules": {}
   },
   "generic/iface/iface_class_test_1": {
-   "parse": "UnexpectedCharacters: No terminal matches 'b' in the current parser context, at line 15 col 17",
+   "parse": "VerilogSyntaxError: line 15 col 1: interface classes are not supported (IEEE 1800-2017 8.26)",
    "modules": {}
   },
   "generic/iface/iface_class_test_10": {
-   "parse": "UnexpectedCharacters: No terminal matches 'b' in the current parser context, at line 15 col 17",
+   "parse": "VerilogSyntaxError: line 15 col 1: interface classes are not supported (IEEE 1800-2017 8.26)",
    "modules": {}
   },
   "generic/iface/iface_class_test_2": {
-   "parse": "UnexpectedCharacters: No terminal matches 'b' in the current parser context, at line 15 col 17",
+   "parse": "VerilogSyntaxError: line 15 col 1: interface classes are not supported (IEEE 1800-2017 8.26)",
    "modules": {}
   },
   "generic/iface/iface_class_test_9": {
-   "parse": "UnexpectedCharacters: No terminal matches 'b' in the current parser context, at line 17 col 17",
+   "parse": "VerilogSyntaxError: line 17 col 1: interface classes are not supported (IEEE 1800-2017 8.26)",
    "modules": {}
   },
   "generic/member/class_member_test_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/member/class_member_test_10": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/member/class_member_test_11": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/member/class_member_test_12": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/member/class_member_test_14": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/member/class_member_test_15": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/member/class_member_test_18": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/member/class_member_test_19": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/member/class_member_test_2": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/member/class_member_test_25": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/member/class_member_test_26": {
-   "parse": "UnexpectedCharacters: No terminal matches 'v' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/member/class_member_test_27": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/member/class_member_test_3": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/member/class_member_test_31": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/member/class_member_test_32": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 15 col 1",
+   "parse": "VerilogSyntaxError: line 15 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/member/class_member_test_39": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/member/class_member_test_4": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/member/class_member_test_40": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/member/class_member_test_41": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/member/class_member_test_6": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/member/class_member_test_7": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/member/class_member_test_8": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/member/class_member_test_9": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "generic/number/number_test_0": {
@@ -4225,11 +4231,11 @@
    }
   },
   "generic/struct/struct_test_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'm' in the current parser context, at line 15 col 16",
+   "parse": "VerilogSyntaxError: line 15 col 16: unexpected 'mystruct_fwd', expected 'packed', 'signed', 'unsigned' or '{'",
    "modules": {}
   },
   "generic/typedef/typedef_test_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'i' in the current parser context, at line 15 col 9",
+   "parse": "VerilogSyntaxError: line 15 col 9: unexpected 'i_am_a_type_really'",
    "modules": {}
   },
   "generic/typedef/typedef_test_1": {
@@ -4239,23 +4245,23 @@
    }
   },
   "generic/typedef/typedef_test_10": {
-   "parse": "UnexpectedCharacters: No terminal matches 'd' in the current parser context, at line 17 col 9",
+   "parse": "VerilogSyntaxError: line 17 col 9: unexpected 'data_t'",
    "modules": {}
   },
   "generic/typedef/typedef_test_11": {
-   "parse": "UnexpectedCharacters: No terminal matches 'd' in the current parser context, at line 17 col 9",
+   "parse": "VerilogSyntaxError: line 17 col 9: unexpected 'data_t'",
    "modules": {}
   },
   "generic/typedef/typedef_test_12": {
-   "parse": "UnexpectedCharacters: No terminal matches 'd' in the current parser context, at line 17 col 9",
+   "parse": "VerilogSyntaxError: line 17 col 9: unexpected 'data_t'",
    "modules": {}
   },
   "generic/typedef/typedef_test_13": {
-   "parse": "UnexpectedCharacters: No terminal matches 'd' in the current parser context, at line 20 col 9",
+   "parse": "VerilogSyntaxError: line 20 col 9: unexpected 'data_t'",
    "modules": {}
   },
   "generic/typedef/typedef_test_14": {
-   "parse": "UnexpectedCharacters: No terminal matches 's' in the current parser context, at line 19 col 9",
+   "parse": "VerilogSyntaxError: line 19 col 9: unexpected 'some_package'",
    "modules": {}
   },
   "generic/typedef/typedef_test_16": {
@@ -4265,7 +4271,7 @@
    }
   },
   "generic/typedef/typedef_test_18": {
-   "parse": "UnexpectedCharacters: No terminal matches 'i' in the current parser context, at line 18 col 12",
+   "parse": "VerilogSyntaxError: line 18 col 3: random variables (rand, randc) are not supported (IEEE 1800-2017 18.4)",
    "modules": {}
   },
   "generic/typedef/typedef_test_19": {
@@ -4275,7 +4281,7 @@
    }
   },
   "generic/typedef/typedef_test_2": {
-   "parse": "UnexpectedCharacters: No terminal matches '[' in the current parser context, at line 15 col 20",
+   "parse": "VerilogSyntaxError: line 15 col 20: unexpected '[', expected ';'",
    "modules": {}
   },
   "generic/typedef/typedef_test_20": {
@@ -4291,11 +4297,11 @@
    }
   },
   "generic/typedef/typedef_test_22": {
-   "parse": "UnexpectedCharacters: No terminal matches 'u' in the current parser context, at line 15 col 14",
+   "parse": "VerilogSyntaxError: line 15 col 14: unexpected 'uvec8_t'",
    "modules": {}
   },
   "generic/typedef/typedef_test_23": {
-   "parse": "UnexpectedCharacters: No terminal matches 'n' in the current parser context, at line 16 col 14",
+   "parse": "VerilogSyntaxError: line 16 col 14: unexpected 'num_t'",
    "modules": {}
   },
   "generic/typedef/typedef_test_24": {
@@ -4323,7 +4329,7 @@
    }
   },
   "generic/typedef/typedef_test_3": {
-   "parse": "UnexpectedCharacters: No terminal matches '[' in the current parser context, at line 15 col 25",
+   "parse": "VerilogSyntaxError: line 15 col 25: unexpected '[', expected ';'",
    "modules": {}
   },
   "generic/typedef/typedef_test_4": {
@@ -4351,15 +4357,15 @@
    }
   },
   "generic/typedef/typedef_test_8": {
-   "parse": "UnexpectedCharacters: No terminal matches 's' in the current parser context, at line 16 col 9",
+   "parse": "VerilogSyntaxError: line 16 col 9: unexpected 'some_other_type'",
    "modules": {}
   },
   "generic/typedef/typedef_test_9": {
-   "parse": "UnexpectedCharacters: No terminal matches 'd' in the current parser context, at line 19 col 9",
+   "parse": "VerilogSyntaxError: line 19 col 9: unexpected 'data_t'",
    "modules": {}
   },
   "generic/union/union_test_0": {
-   "parse": "UnexpectedCharacters: No terminal matches 'm' in the current parser context, at line 15 col 15",
+   "parse": "VerilogSyntaxError: line 15 col 15: unexpected 'myunion_fwd', expected 'packed', 'signed', 'unsigned' or '{'",
    "modules": {}
   }
  }

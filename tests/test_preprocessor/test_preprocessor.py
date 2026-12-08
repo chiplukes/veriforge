@@ -785,3 +785,72 @@ def test_keyword_set_directives_and_file_line_macros():
     assert out[2] == '  initial $display("dir/a.v", 3);'
     # (A user macro of that name still wins.)
     assert "7" in preprocess("`define __LINE__ 7\n`__LINE__\n")
+
+
+class TestMacroArgumentSubstitution:
+    """Arguments replace whole identifiers in one pass (IEEE 1800-2017 22.5.1)."""
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            # a parameter name inside another identifier is not replaced (was `idt d[];`)
+            ("`define DECL(n) int n[];\n`DECL(d)", "int d[];"),
+            # one parameter's name a prefix of another's (was `1+1b`)
+            ("`define F(a, ab) a+ab\n`F(1,2)", "1+2"),
+            # nothing is substituted inside a string literal; `" strings are
+            ('`define S(x) "x" `"x`" x\n`S(y)', '"x" "y" y'),
+            ('`define Q(x) `"say `\\`"x`\\`"`"\n`Q(hi)', '"say \\"hi\\""'),
+            # `` pastes tokens together
+            ("`define P(a,b) a``_``b\n`P(foo,bar)", "foo_bar"),
+            ("`define CAT(x) reg_``x\n`CAT(q)", "reg_q"),
+            # default arguments, used for a missing or empty actual
+            ("`define D(a, b=7) a+b\n`D(1)", "1+7"),
+            ("`define D(a, b=7) a+b\n`D(1,)", "1+7"),
+            ("`define D(a, b=7) a+b\n`D(1,2)", "1+2"),
+            # a value that is itself a parameter name is not substituted again
+            ("`define SW(a, b) b a\n`SW(b, a)", "a b"),
+            # `` ends a macro name: `P expands before pasting (ivtest sv_macro3a)
+            ("`define P my\n`define S x\n`define N `P``_```S\n`N", "my_x"),
+            # ...and a name the paste forms is expanded before the next paste (ivtest sv_macro3b)
+            ("`define P_ my_\n`define S x\n`define N `P``_```S\n`N", "my_x"),
+            # a macro name built from an argument (ivtest br_gh374)
+            ("`define O1_D one\n`define IND(N) ```N``_D\n`IND(O1)", "one"),
+            # macros in an argument expand before a stringified substitution
+            ('`define N n1\n`define STR(t) `"t`"\n`STR(`N)', '"n1"'),
+        ],
+    )
+    def test_substitution(self, source, expected):
+        assert preprocess(source).strip() == expected
+
+
+class TestLineMap:
+    """preprocess_with_line_map maps each output line to the line the user wrote."""
+
+    def test_include_and_continued_define_and_multiline_macro(self, tmp_path):
+        from veriforge.preprocessor import preprocess_with_line_map
+
+        (tmp_path / "inc.vh").write_text("wire inc_a;\nwire inc_b;\n")
+        src = tmp_path / "top.sv"
+        src.write_text(
+            "`define M(x) \\\n  wire x;\n"  # 1-2
+            '`include "inc.vh"\n'  # 3
+            "module m;\n"  # 4
+            "`M(q)\n"  # 5
+            "`M(\n r)\n"  # 6-7
+            "endmodule\n"  # 8
+        )
+        text, line_map = preprocess_with_line_map(src.read_text(), source_file=str(src))
+        assert text == preprocess(src.read_text(), source_file=str(src))
+        out = text.split("\n")
+        where = {line: line_map.lookup(n) for n, line in enumerate(out, 1) if line.strip()}
+        inc = str((tmp_path / "inc.vh").resolve())
+        assert where["wire inc_a;"] == (inc, 1, True)
+        assert where["wire inc_b;"] == (inc, 2, True)
+        assert where["module m;"] == (str(src), 4, True)
+        assert where["wire q;"] == (str(src), 5, False)
+        assert where["wire r;"] == (str(src), 6, False)
+        assert where["endmodule"] == (str(src), 8, True)
+
+    def test_continued_define_keeps_line_count(self):
+        src = "`define A \\\n  1 + \\\n  2\nwire w;\n"
+        assert preprocess(src).split("\n").index("wire w;") == 3

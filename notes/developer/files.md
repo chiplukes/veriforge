@@ -10,6 +10,7 @@ src/veriforge/
 ├── _recursion.py         # ensure_deep_recursion(): raises the recursion limit for deeply nested expressions
 ├── __main__.py           # CLI entry point
 ├── verilog_parser.py     # Main parser class (Layer 1)
+├── syntax_errors.py      # VerilogSyntaxError: readable parse errors, unsupported-construct table
 ├── preprocessor.py       # Verilog preprocessor (`define/`ifdef/`include/`timescale etc.)
 ├── project.py            # Multi-file project support (parse_file/files/directory, parse cache)
 ├── scaffold.py           # Testbench scaffold + DSL export (build_testbench, build_testbench_plan, generate_python_testbench_skeleton, export_dsl_project)
@@ -290,6 +291,7 @@ tests/
 │   ├── test_section_a6.py         # A.6 Behavioral statement tests
 │   ├── test_section_a8.py         # A.8 Expression tests
 │   ├── test_sv_features.py       # SystemVerilog extensions tests (41 tests)
+│   ├── test_syntax_errors.py     # Readable parse errors: constructs, expected tokens, locations, CLI
 │   └── verilog/
 │       ├── v_module1.v            # Simple module test file
 │       └── verilog_all.v          # Comprehensive test file

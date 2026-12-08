@@ -152,18 +152,6 @@ engines agree, but these are still wrong on reference itself:
 - A NaN result is always the canonical `7ff8...` (`reals.CANONICAL_NAN`);
   Icarus keeps the hardware's sign (`$sqrt(-1.0)` is `fff8...`).
 
-### Source locations of preprocessed files are preprocessed-text lines
-
-**Status**: Open (2026-11-17). With `preprocess=True`, every model node's
-`loc.line` counts lines of the preprocessed text, not of the file. An
-`` `include `` (or a multi-line macro) shifts everything after it:
-`ibex_csr.sv`'s `always_ff` on line 28 is reported at line 34 (6 lines of
-`prim_assert.sv`). This affects anything that reports locations: the
-divergence locator's driver text (it printed an `end`), lint, the language
-server, and error messages. The preprocessor emits no `` `line`` markers and
-keeps no line map. A fix needs one, from preprocessed line to (file, line),
-applied in `parse_file`.
-
 ### A constant division by zero is 0, not x
 
 **Status**: Open (2026-11-21). IEEE 1364 5.1.5 makes `a / 0` x, but every

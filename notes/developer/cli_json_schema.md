@@ -55,6 +55,26 @@ Fields:
 - `error.type`: Exception or parser error class name.
 - `error.message`: Human-readable error message.
 
+A problem in the source being read (`VerilogSyntaxError`, `PreprocessorError`)
+exits with code 1 and no traceback. Without `--json` the message goes to stderr
+in compiler form (`file:line:col: error: ...`, the source line with a caret,
+notes). With `--json` the envelope carries the location too:
+
+```json
+"error": {
+  "type": "VerilogSyntaxError",
+  "message": "tb.sv:2:8: error: queues are not supported (IEEE 1800-2017 7.10)\n...",
+  "file": "tb.sv",
+  "line": 2,
+  "column": 8,
+  "summary": "queues are not supported (IEEE 1800-2017 7.10)",
+  "unsupported_construct": "queues"
+}
+```
+
+`unsupported_construct` is null for an ordinary syntax error. A
+`PreprocessorError` carries `file` and `line` only.
+
 ## Exit codes
 
 - `0`: Successful execution.

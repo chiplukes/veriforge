@@ -35,7 +35,10 @@ import os
 import pickle
 from pathlib import Path
 
+from .model.base import Comment, SourceLocation, VerilogNode
 from .model.design import Design
+from .preprocessor import LineMap, PreprocessorError
+from .syntax_errors import VerilogSyntaxError
 from .transforms.comment_extractor import extract_comments
 from .transforms.tree_to_model import tree_to_design
 from .verilog_parser import VerilogParser
@@ -155,10 +158,11 @@ def parse_file(  # cm:e5b6f8
     source_file = str(path)
 
     parse_text = source_text
+    line_map = None
     if preprocess:
-        from .preprocessor import preprocess as run_preprocess
+        from .preprocessor import preprocess_with_line_map
 
-        parse_text = run_preprocess(  # type: ignore[assignment]
+        parse_text, line_map = preprocess_with_line_map(
             parse_text,
             defines=defines,
             include_paths=include_paths,
@@ -170,14 +174,49 @@ def parse_file(  # cm:e5b6f8
         parse_text, comment_list = extract_comments(parse_text, source_file)
 
     parser = _parser if _parser is not None else VerilogParser(start="verilog")
-    tree = parser.build_tree(parse_text)
+    tree = parser.build_tree(parse_text, source_file=source_file, line_map=line_map)
 
-    return tree_to_design(
+    design = tree_to_design(
         tree,
         source_file=source_file,
         comments=comment_list,
         source_text=source_text,
     )
+    if line_map is not None:
+        _map_locations_to_source(design, line_map)
+    return design
+
+
+def _map_locations_to_source(design: Design, line_map: LineMap) -> None:
+    """Move every source location from preprocessed-text lines to the lines the user wrote.
+
+    A node from an `include file gets that file. Each `SourceLocation` is
+    mapped once, even when nodes share it.
+    """
+    seen: set[int] = set()
+    pending: list[object] = [design]
+    while pending:
+        obj = pending.pop()
+        if id(obj) in seen:
+            continue
+        seen.add(id(obj))
+        if isinstance(obj, SourceLocation):
+            if obj.line:
+                file, line, _exact = line_map.lookup(obj.line)
+                end_file, end_line, _ = line_map.lookup(obj.end_line) if obj.end_line else (file, 0, True)
+                obj.file = file or obj.file
+                obj.line = line
+                obj.end_line = end_line if end_file == file else line
+            continue
+        if isinstance(obj, (list, tuple, set)):
+            pending.extend(obj)
+        elif isinstance(obj, dict):
+            pending.extend(obj.values())
+        elif isinstance(obj, (VerilogNode, Comment)):
+            for cls in type(obj).__mro__:
+                for slot in getattr(cls, "__slots__", ()):
+                    if slot not in ("parent", "_parse_tree"):
+                        pending.append(getattr(obj, slot, None))
 
 
 def parse_files(  # noqa: PLR0913  # cm:2d1a3c
@@ -189,6 +228,7 @@ def parse_files(  # noqa: PLR0913  # cm:2d1a3c
     defines: dict[str, str] | None = None,
     include_paths: list[str | Path] | None = None,
     cache_dir: str | Path | None = None,
+    source_errors: list[VerilogSyntaxError | PreprocessorError] | None = None,
 ) -> Design:
     """Parse multiple Verilog files into a single unified Design.
 
@@ -203,6 +243,9 @@ def parse_files(  # noqa: PLR0913  # cm:2d1a3c
         defines: Initial macro definitions for the preprocessor.
         include_paths: Directories to search for `include files.
         cache_dir: Directory for per-file parse cache (None to disable).
+        source_errors: When given, a file with a syntax or preprocessor
+            error is skipped and its error appended here; otherwise the
+            first such error is raised.
 
     Returns:
         Unified Design containing all parsed definitions.
@@ -252,6 +295,10 @@ def parse_files(  # noqa: PLR0913  # cm:2d1a3c
             if use_cache:
                 _cache_save(cache_file, file_design)
             merged.merge(file_design)
+        except (VerilogSyntaxError, PreprocessorError) as exc:
+            if source_errors is None:
+                raise  # the error names the file and line already
+            source_errors.append(exc)
         except Exception:
             log.exception("Failed to parse %s", p)
             raise
@@ -284,6 +331,7 @@ def parse_directory(  # noqa: PLR0913  # cm:7b9e5f
     defines: dict[str, str] | None = None,
     include_paths: list[str | Path] | None = None,
     cache_dir: str | Path | None = None,
+    source_errors: list[VerilogSyntaxError | PreprocessorError] | None = None,
 ) -> Design:
     """Parse all Verilog files in a directory into a unified Design.
 
@@ -297,6 +345,7 @@ def parse_directory(  # noqa: PLR0913  # cm:7b9e5f
         preprocess: Whether to run the Verilog preprocessor on each file.
         defines: Initial macro definitions for the preprocessor.
         include_paths: Directories to search for `include files.
+        source_errors: See `parse_files`.
 
     Returns:
         Unified Design containing all parsed definitions.
@@ -333,6 +382,7 @@ def parse_directory(  # noqa: PLR0913  # cm:7b9e5f
         defines=defines,
         include_paths=include_paths,
         cache_dir=cache_dir,
+        source_errors=source_errors,
     )
 
 

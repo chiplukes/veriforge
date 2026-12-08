@@ -45,8 +45,8 @@ ALLOWED_EDGES: dict[str, set[str]] = {
     "convert": {"model"},
     "transforms": {"model"},
     "lark_file": {"model", "preprocessor"},
-    "verilog_parser": {"preprocessor"},
-    "project": {"model", "transforms", "verilog_parser", "preprocessor", "analysis"},
+    "verilog_parser": {"preprocessor", "syntax_errors"},
+    "project": {"model", "transforms", "verilog_parser", "preprocessor", "syntax_errors", "analysis"},
     "dsl": {"model", "analysis", "project"},  # `sim` is handled by ALLOWED_FILE_EDGES below
     "sim": {"model", "analysis", "semantics"},  # `dsl` is handled by ALLOWED_FILE_EDGES below
     "refactor": {"model", "analysis", "codegen"},

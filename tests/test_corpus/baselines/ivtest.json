@@ -672,7 +672,7 @@
    }
   },
   "ivltests/always_comb_warn": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 6 col 11",
+   "parse": "VerilogSyntaxError: line 6 col 7: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "ivltests/always_ff": {
@@ -688,7 +688,7 @@
    }
   },
   "ivltests/always_ff_warn": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 7 col 11",
+   "parse": "VerilogSyntaxError: line 7 col 7: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "ivltests/always_ff_warn_sens": {
@@ -728,7 +728,7 @@
    }
   },
   "ivltests/always_latch_warn": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 6 col 11",
+   "parse": "VerilogSyntaxError: line 6 col 7: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "ivltests/always_star_array_lval": {
@@ -744,11 +744,11 @@
    }
   },
   "ivltests/analog1": {
-   "parse": "UnexpectedCharacters: No terminal matches 'n' in the current parser context, at line 1 col 1",
+   "parse": "VerilogSyntaxError: line 1 col 1: Verilog-AMS is not supported (Verilog-AMS)",
    "modules": {}
   },
   "ivltests/analog2": {
-   "parse": "UnexpectedCharacters: No terminal matches 'n' in the current parser context, at line 1 col 1",
+   "parse": "VerilogSyntaxError: line 1 col 1: Verilog-AMS is not supported (Verilog-AMS)",
    "modules": {}
   },
   "ivltests/andnot1": {
@@ -890,7 +890,7 @@
    }
   },
   "ivltests/array_packed": {
-   "parse": "UnexpectedCharacters: No terminal matches 'E' in the current parser context, at line 16 col 17",
+   "parse": "VerilogSyntaxError: line 16 col 17: unexpected 'EP', expected '('",
    "modules": {}
   },
   "ivltests/array_packed_2d": {
@@ -954,7 +954,7 @@
    }
   },
   "ivltests/array_unpacked_sysfunct": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 24 col 27",
+   "parse": "VerilogSyntaxError: line 24 col 15: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "ivltests/array_word_check": {
@@ -1473,11 +1473,11 @@
    }
   },
   "ivltests/binary_nand": {
-   "parse": "UnexpectedCharacters: No terminal matches '~' in the current parser context, at line 26 col 21",
+   "parse": "VerilogSyntaxError: line 26 col 21: unexpected '~'",
    "modules": {}
   },
   "ivltests/binary_nor": {
-   "parse": "UnexpectedCharacters: No terminal matches '~' in the current parser context, at line 26 col 21",
+   "parse": "VerilogSyntaxError: line 26 col 21: unexpected '~'",
    "modules": {}
   },
   "ivltests/bitp1": {
@@ -1763,7 +1763,7 @@
    }
   },
   "ivltests/bool1": {
-   "parse": "UnexpectedCharacters: No terminal matches 'i' in the current parser context, at line 26 col 20",
+   "parse": "VerilogSyntaxError: line 26 col 20: unexpected 'idx', expected '(', ',', ';', '=' or '['",
    "modules": {}
   },
   "ivltests/br1000": {
@@ -1792,23 +1792,23 @@
    }
   },
   "ivltests/br1003a": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 3 col 1",
+   "parse": "VerilogSyntaxError: line 3 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "ivltests/br1003b": {
-   "parse": "UnexpectedCharacters: No terminal matches '5' in the current parser context, at line 7 col 6",
+   "parse": "VerilogSyntaxError: line 7 col 6: unexpected '5ns', expected '(', a number or an identifier",
    "modules": {}
   },
   "ivltests/br1003c": {
-   "parse": "UnexpectedCharacters: No terminal matches 'n' in the current parser context, at line 7 col 14",
+   "parse": "VerilogSyntaxError: line 7 col 14: unexpected 'ns'",
    "modules": {}
   },
   "ivltests/br1003d": {
-   "parse": "UnexpectedCharacters: No terminal matches '5' in the current parser context, at line 8 col 8",
+   "parse": "VerilogSyntaxError: line 8 col 8: unexpected '5ns', expected '(', a number or an identifier",
    "modules": {}
   },
   "ivltests/br1004": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 3 col 1",
+   "parse": "VerilogSyntaxError: line 3 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "ivltests/br1006": {
@@ -1886,7 +1886,7 @@
    }
   },
   "ivltests/br1027b": {
-   "parse": "UnexpectedCharacters: No terminal matches '$' in the current parser context, at line 4 col 3",
+   "parse": "VerilogSyntaxError: line 4 col 3: unexpected '$display'",
    "modules": {}
   },
   "ivltests/br1027d": {
@@ -2225,7 +2225,7 @@
    }
   },
   "ivltests/br959": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 1 col 1",
+   "parse": "VerilogSyntaxError: line 1 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "ivltests/br960a": {
@@ -2297,11 +2297,11 @@
    }
   },
   "ivltests/br962": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 6 col 27",
+   "parse": "VerilogSyntaxError: line 6 col 25: queues are not supported (IEEE 1800-2017 7.10)",
    "modules": {}
   },
   "ivltests/br963": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 6 col 27",
+   "parse": "VerilogSyntaxError: line 6 col 25: queues are not supported (IEEE 1800-2017 7.10)",
    "modules": {}
   },
   "ivltests/br965": {
@@ -2392,12 +2392,20 @@
    }
   },
   "ivltests/br974c": {
-   "parse": "UnexpectedCharacters: No terminal matches 'i' in the current parser context, at line 6 col 18",
+   "parse": "VerilogSyntaxError: line 6 col 18: unexpected 'i', expected '(', ',', ';' or '['",
    "modules": {}
   },
   "ivltests/br977": {
-   "parse": "UnexpectedCharacters: No terminal matches '2' in the current parser context, at line 5 col 1",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "foo": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/br978": {
    "parse": null,
@@ -2412,11 +2420,19 @@
    }
   },
   "ivltests/br979": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 4 col 12",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/br988": {
-   "parse": "UnexpectedCharacters: No terminal matches ':' in the current parser context, at line 7 col 11",
+   "parse": "VerilogSyntaxError: line 7 col 11: unexpected ':', expected '#', '(', '::' or an identifier",
    "modules": {}
   },
   "ivltests/br990": {
@@ -2505,7 +2521,7 @@
    }
   },
   "ivltests/br_gh104a": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 1 col 1",
+   "parse": "VerilogSyntaxError: line 1 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "ivltests/br_gh104b": {
@@ -2522,11 +2538,11 @@
    }
   },
   "ivltests/br_gh105a": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 6 col 3",
+   "parse": "VerilogSyntaxError: line 7 col 3: undefined macro `define",
    "modules": {}
   },
   "ivltests/br_gh105b": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 6 col 3",
+   "parse": "VerilogSyntaxError: line 14 col 3: undefined macro `ifdef",
    "modules": {}
   },
   "ivltests/br_gh11": {
@@ -2795,23 +2811,23 @@
    }
   },
   "ivltests/br_gh164a": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 3 col 16",
+   "parse": "VerilogSyntaxError: line 3 col 11: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "ivltests/br_gh164b": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 3 col 16",
+   "parse": "VerilogSyntaxError: line 3 col 11: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "ivltests/br_gh164c": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 3 col 10",
+   "parse": "VerilogSyntaxError: line 3 col 5: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "ivltests/br_gh164d": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 3 col 11",
+   "parse": "VerilogSyntaxError: line 3 col 6: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "ivltests/br_gh164e": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 3 col 13",
+   "parse": "VerilogSyntaxError: line 3 col 8: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "ivltests/br_gh165": {
@@ -2827,11 +2843,11 @@
    }
   },
   "ivltests/br_gh167a": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 1 col 1",
+   "parse": "VerilogSyntaxError: line 1 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "ivltests/br_gh167b": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 1 col 1",
+   "parse": "VerilogSyntaxError: line 1 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "ivltests/br_gh175": {
@@ -2848,11 +2864,11 @@
    }
   },
   "ivltests/br_gh177a": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 2 col 1",
+   "parse": "VerilogSyntaxError: line 2 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "ivltests/br_gh177b": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 2 col 1",
+   "parse": "VerilogSyntaxError: line 2 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "ivltests/br_gh18": {
@@ -3238,7 +3254,7 @@
    }
   },
   "ivltests/br_gh307": {
-   "parse": "UnexpectedCharacters: No terminal matches 'd' in the current parser context, at line 19 col 18",
+   "parse": "VerilogSyntaxError: line 19 col 18: unexpected 'dst', expected '(', ',', ';', '=' or '['",
    "modules": {}
   },
   "ivltests/br_gh309": {
@@ -3393,11 +3409,19 @@
    }
   },
   "ivltests/br_gh366": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 7 col 13",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/br_gh368": {
-   "parse": "UnexpectedCharacters: No terminal matches ';' in the current parser context, at line 20 col 13",
+   "parse": "VerilogSyntaxError: line 20 col 13: unexpected ';'",
    "modules": {}
   },
   "ivltests/br_gh37": {
@@ -3413,8 +3437,16 @@
    }
   },
   "ivltests/br_gh374": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 10 col 5",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "t": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/br_gh377": {
    "parse": null,
@@ -3423,19 +3455,19 @@
    }
   },
   "ivltests/br_gh383a": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 2 col 21",
+   "parse": "VerilogSyntaxError: line 2 col 19: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "ivltests/br_gh383b": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 2 col 19",
+   "parse": "VerilogSyntaxError: line 2 col 17: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "ivltests/br_gh383c": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 2 col 13",
+   "parse": "VerilogSyntaxError: line 2 col 11: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "ivltests/br_gh383d": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 2 col 11",
+   "parse": "VerilogSyntaxError: line 2 col 9: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "ivltests/br_gh386a": {
@@ -3463,27 +3495,27 @@
    }
   },
   "ivltests/br_gh388": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 3 col 3",
+   "parse": "VerilogSyntaxError: line 3 col 3: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "ivltests/br_gh390b": {
-   "parse": "UnexpectedCharacters: No terminal matches 'v' in the current parser context, at line 3 col 3",
+   "parse": "VerilogSyntaxError: line 3 col 3: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "ivltests/br_gh391": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 3 col 3",
+   "parse": "VerilogSyntaxError: line 3 col 3: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "ivltests/br_gh4": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 1 col 1",
+   "parse": "VerilogSyntaxError: line 1 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/br_gh411": {
-   "parse": "UnexpectedCharacters: No terminal matches ';' in the current parser context, at line 4 col 3",
+   "parse": "VerilogSyntaxError: line 4 col 3: unexpected ';'",
    "modules": {}
   },
   "ivltests/br_gh412": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 2 col 12",
+   "parse": "VerilogSyntaxError: line 2 col 10: queues are not supported (IEEE 1800-2017 7.10)",
    "modules": {}
   },
   "ivltests/br_gh414": {
@@ -3511,19 +3543,19 @@
    }
   },
   "ivltests/br_gh433": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 3 col 10",
+   "parse": "VerilogSyntaxError: line 3 col 8: queues are not supported (IEEE 1800-2017 7.10)",
    "modules": {}
   },
   "ivltests/br_gh435": {
-   "parse": "UnexpectedEOF: Unexpected end-of-input. Expected one of: ",
+   "parse": "VerilogSyntaxError: line 10 col 10: unexpected end of file, expected '++', '--', '.', '::', '<=', '=' or '['",
    "modules": {}
   },
   "ivltests/br_gh436": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 13 col 20",
+   "parse": "VerilogSyntaxError: line 13 col 18: queues are not supported (IEEE 1800-2017 7.10)",
    "modules": {}
   },
   "ivltests/br_gh437": {
-   "parse": "UnexpectedCharacters: No terminal matches 'v' in the current parser context, at line 2 col 3",
+   "parse": "VerilogSyntaxError: line 2 col 3: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "ivltests/br_gh443": {
@@ -3539,7 +3571,7 @@
    }
   },
   "ivltests/br_gh445": {
-   "parse": "UnexpectedCharacters: No terminal matches 'v' in the current parser context, at line 3 col 3",
+   "parse": "VerilogSyntaxError: line 3 col 3: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "ivltests/br_gh451": {
@@ -3575,11 +3607,11 @@
    }
   },
   "ivltests/br_gh460": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 3 col 9",
+   "parse": "VerilogSyntaxError: line 3 col 7: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "ivltests/br_gh461": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 3 col 3",
+   "parse": "VerilogSyntaxError: line 3 col 3: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "ivltests/br_gh477": {
@@ -3595,7 +3627,7 @@
    }
   },
   "ivltests/br_gh478": {
-   "parse": "UnexpectedCharacters: No terminal matches '[' in the current parser context, at line 3 col 8",
+   "parse": "VerilogSyntaxError: line 3 col 8: unexpected '[', expected ',', '=' or '}'",
    "modules": {}
   },
   "ivltests/br_gh484": {
@@ -3804,12 +3836,28 @@
    }
   },
   "ivltests/br_gh72a": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 5 col 16",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "modname": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/br_gh72b": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 5 col 16",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "modname": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/br_gh8": {
    "parse": null,
@@ -3884,7 +3932,7 @@
    }
   },
   "ivltests/br_gh99e": {
-   "parse": "UnexpectedCharacters: No terminal matches 'v' in the current parser context, at line 4 col 16",
+   "parse": "VerilogSyntaxError: line 4 col 16: unexpected 'value2', expected '(', ',', ';' or '['",
    "modules": {}
   },
   "ivltests/br_gh99f": {
@@ -4209,7 +4257,7 @@
    }
   },
   "ivltests/br_ml20191221": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 12 col 9",
+   "parse": "VerilogSyntaxError: line 10 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "ivltests/br_mw20171108": {
@@ -4225,7 +4273,7 @@
    }
   },
   "ivltests/br_mw20200501": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 3 col 19",
+   "parse": "VerilogSyntaxError: line 3 col 17: queues are not supported (IEEE 1800-2017 7.10)",
    "modules": {}
   },
   "ivltests/bufif": {
@@ -5041,7 +5089,7 @@
    }
   },
   "ivltests/compare_bool_reg": {
-   "parse": "UnexpectedCharacters: No terminal matches 'i' in the current parser context, at line 3 col 20",
+   "parse": "VerilogSyntaxError: line 3 col 20: unexpected 'idx', expected '(', ',', ';', '=' or '['",
    "modules": {}
   },
   "ivltests/complex_lidx": {
@@ -5495,7 +5543,7 @@
    }
   },
   "ivltests/constfunc8": {
-   "parse": "UnexpectedCharacters: No terminal matches 'v' in the current parser context, at line 10 col 18",
+   "parse": "VerilogSyntaxError: line 10 col 18: unexpected 'value', expected ',', ';', '=' or '['",
    "modules": {}
   },
   "ivltests/constfunc9": {
@@ -5720,7 +5768,7 @@
    }
   },
   "ivltests/def_nettype": {
-   "parse": "UnexpectedCharacters: No terminal matches 's' in the current parser context, at line 10 col 30",
+   "parse": "VerilogSyntaxError: line 10 col 30: unexpected 's'",
    "modules": {}
   },
   "ivltests/define1": {
@@ -6319,7 +6367,7 @@
    }
   },
   "ivltests/edge": {
-   "parse": "UnexpectedCharacters: No terminal matches 'e' in the current parser context, at line 99 col 17",
+   "parse": "VerilogSyntaxError: line 99 col 17: unexpected 'evt'",
    "modules": {}
   },
   "ivltests/eeq": {
@@ -6383,11 +6431,11 @@
    }
   },
   "ivltests/enum_base_range": {
-   "parse": "UnexpectedCharacters: No terminal matches '[' in the current parser context, at line 4 col 29",
+   "parse": "VerilogSyntaxError: line 4 col 29: unexpected '[', expected ',', '=' or '}'",
    "modules": {}
   },
   "ivltests/enum_elem_ranges": {
-   "parse": "UnexpectedCharacters: No terminal matches '[' in the current parser context, at line 7 col 28",
+   "parse": "VerilogSyntaxError: line 7 col 28: unexpected '[', expected ',', '=' or '}'",
    "modules": {}
   },
   "ivltests/enum_next": {
@@ -6403,11 +6451,11 @@
    }
   },
   "ivltests/enum_ports": {
-   "parse": "UnexpectedCharacters: No terminal matches 'v' in the current parser context, at line 24 col 36",
+   "parse": "VerilogSyntaxError: line 24 col 36: unexpected 'var_i', expected ')', ',', '=' or '['",
    "modules": {}
   },
   "ivltests/enum_test1": {
-   "parse": "UnexpectedCharacters: No terminal matches '[' in the current parser context, at line 6 col 28",
+   "parse": "VerilogSyntaxError: line 6 col 28: unexpected '[', expected ',', '=' or '}'",
    "modules": {}
   },
   "ivltests/enum_test2": {
@@ -6447,7 +6495,7 @@
    }
   },
   "ivltests/enum_value_expr": {
-   "parse": "UnexpectedCharacters: No terminal matches '[' in the current parser context, at line 4 col 12",
+   "parse": "VerilogSyntaxError: line 4 col 12: unexpected '[', expected ',', '=' or '}'",
    "modules": {}
   },
   "ivltests/enum_values": {
@@ -6646,7 +6694,7 @@
    }
   },
   "ivltests/extra_semicolon": {
-   "parse": "UnexpectedCharacters: No terminal matches ';' in the current parser context, at line 4 col 6",
+   "parse": "VerilogSyntaxError: line 4 col 6: unexpected ';'",
    "modules": {}
   },
   "ivltests/fatal_et_al": {
@@ -7154,7 +7202,7 @@
    }
   },
   "ivltests/function10": {
-   "parse": "UnexpectedCharacters: No terminal matches 'i' in the current parser context, at line 27 col 3",
+   "parse": "VerilogSyntaxError: line 27 col 3: unexpected 'initial', expected '::'",
    "modules": {}
   },
   "ivltests/function12": {
@@ -7565,11 +7613,11 @@
    }
   },
   "ivltests/gh161a": {
-   "parse": "UnexpectedCharacters: No terminal matches '[' in the current parser context, at line 11 col 19",
+   "parse": "VerilogSyntaxError: line 11 col 19: unexpected '[', expected '::' or an identifier",
    "modules": {}
   },
   "ivltests/gh161b": {
-   "parse": "UnexpectedCharacters: No terminal matches '[' in the current parser context, at line 11 col 19",
+   "parse": "VerilogSyntaxError: line 11 col 19: unexpected '[', expected '::' or an identifier",
    "modules": {}
   },
   "ivltests/hello1": {
@@ -7844,11 +7892,11 @@
    }
   },
   "ivltests/implicit_cast12": {
-   "parse": "UnexpectedCharacters: No terminal matches 'u' in the current parser context, at line 114 col 12",
+   "parse": "VerilogSyntaxError: line 114 col 12: unexpected 'unsigned', expected '(', ',', ';', '=' or '['",
    "modules": {}
   },
   "ivltests/implicit_cast13": {
-   "parse": "UnexpectedCharacters: No terminal matches 'u' in the current parser context, at line 94 col 12",
+   "parse": "VerilogSyntaxError: line 94 col 12: unexpected 'unsigned', expected '(', ',', ';', '=' or '['",
    "modules": {}
   },
   "ivltests/implicit_cast2": {
@@ -7876,15 +7924,15 @@
    }
   },
   "ivltests/implicit_cast4": {
-   "parse": "UnexpectedCharacters: No terminal matches 'u' in the current parser context, at line 32 col 12",
+   "parse": "VerilogSyntaxError: line 32 col 12: unexpected 'unsigned', expected '(', ',', ';', '=' or '['",
    "modules": {}
   },
   "ivltests/implicit_cast5": {
-   "parse": "UnexpectedCharacters: No terminal matches 'u' in the current parser context, at line 65 col 12",
+   "parse": "VerilogSyntaxError: line 65 col 12: unexpected 'unsigned', expected '(', ',', ';', '=' or '['",
    "modules": {}
   },
   "ivltests/implicit_cast6": {
-   "parse": "UnexpectedCharacters: No terminal matches 'u' in the current parser context, at line 65 col 12",
+   "parse": "VerilogSyntaxError: line 65 col 12: unexpected 'unsigned', expected '(', ',', ';', '=' or '['",
    "modules": {}
   },
   "ivltests/implicit_cast7": {
@@ -8571,7 +8619,7 @@
    }
   },
   "ivltests/macro_str_esc": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 8 col 46",
+   "parse": "VerilogSyntaxError: line 8 col 46: unexpected '`'",
    "modules": {}
   },
   "ivltests/macro_with_args": {
@@ -8584,10 +8632,10 @@
     "test": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/mangle": {
@@ -9319,7 +9367,7 @@
    }
   },
   "ivltests/packeda2": {
-   "parse": "UnexpectedCharacters: No terminal matches 'f' in the current parser context, at line 3 col 26",
+   "parse": "VerilogSyntaxError: line 3 col 26: unexpected 'foo', expected ',', ';' or '['",
    "modules": {}
   },
   "ivltests/param-extend": {
@@ -10308,7 +10356,7 @@
    }
   },
   "ivltests/pr1467825": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 2 col 1",
+   "parse": "VerilogSyntaxError: line 2 col 1: undefined macro `suppress_faults",
    "modules": {}
   },
   "ivltests/pr1474283": {
@@ -10496,7 +10544,7 @@
    }
   },
   "ivltests/pr1520314": {
-   "parse": "UnexpectedCharacters: No terminal matches ',' in the current parser context, at line 16 col 48",
+   "parse": "VerilogSyntaxError: line 16 col 48: unexpected ','",
    "modules": {}
   },
   "ivltests/pr1522570": {
@@ -10981,7 +11029,7 @@
    }
   },
   "ivltests/pr1650842": {
-   "parse": "UnexpectedCharacters: No terminal matches '$' in the current parser context, at line 8 col 16",
+   "parse": "VerilogSyntaxError: line 8 col 16: unexpected '$ID241', expected ',', ';', '=' or '['",
    "modules": {}
   },
   "ivltests/pr1657307": {
@@ -11285,7 +11333,7 @@
    }
   },
   "ivltests/pr1698499": {
-   "parse": "UnexpectedCharacters: No terminal matches '$' in the current parser context, at line 27 col 18",
+   "parse": "VerilogSyntaxError: line 27 col 18: unexpected '$D_IN', expected ',', ';', '=' or '['",
    "modules": {}
   },
   "ivltests/pr1698658": {
@@ -11467,7 +11515,7 @@
    }
   },
   "ivltests/pr1716276": {
-   "parse": "UnexpectedCharacters: No terminal matches ',' in the current parser context, at line 25 col 19",
+   "parse": "VerilogSyntaxError: line 25 col 19: unexpected ','",
    "modules": {}
   },
   "ivltests/pr1717361": {
@@ -11567,7 +11615,7 @@
    }
   },
   "ivltests/pr1741212": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 485 col 34",
+   "parse": "VerilogSyntaxError: line 485 col 34: unexpected '`'",
    "modules": {}
   },
   "ivltests/pr1742910": {
@@ -12111,7 +12159,7 @@
    }
   },
   "ivltests/pr1841300": {
-   "parse": "UnexpectedCharacters: No terminal matches '$' in the current parser context, at line 13 col 20",
+   "parse": "VerilogSyntaxError: line 13 col 20: unexpected '$Finv5', expected '(' or ';'",
    "modules": {}
   },
   "ivltests/pr1845683": {
@@ -12177,7 +12225,7 @@
    }
   },
   "ivltests/pr1861212c": {
-   "parse": "UnexpectedCharacters: No terminal matches 'v' in the current parser context, at line 18 col 12",
+   "parse": "VerilogSyntaxError: line 18 col 12: unexpected 'vo', expected '(', ',', ';', '=' or '['",
    "modules": {}
   },
   "ivltests/pr1862744a": {
@@ -12413,7 +12461,7 @@
    }
   },
   "ivltests/pr1877743": {
-   "parse": "UnexpectedCharacters: No terminal matches '=' in the current parser context, at line 84 col 15",
+   "parse": "VerilogSyntaxError: line 84 col 15: unexpected '='",
    "modules": {}
   },
   "ivltests/pr1878909": {
@@ -12646,7 +12694,7 @@
    }
   },
   "ivltests/pr1912112": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 5 col 66",
+   "parse": "VerilogSyntaxError: line 5 col 66: undefined macro `Hello",
    "modules": {}
   },
   "ivltests/pr1912843": {
@@ -12741,7 +12789,7 @@
    }
   },
   "ivltests/pr1925360": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 5 col 26",
+   "parse": "VerilogSyntaxError: line 5 col 26: unexpected '`'",
    "modules": {}
   },
   "ivltests/pr1932444": {
@@ -12939,7 +12987,7 @@
    }
   },
   "ivltests/pr1960619": {
-   "parse": "UnexpectedCharacters: No terminal matches '$' in the current parser context, at line 12 col 20",
+   "parse": "VerilogSyntaxError: line 12 col 20: unexpected '$Finv5', expected '(' or ';'",
    "modules": {}
   },
   "ivltests/pr1960625": {
@@ -13172,11 +13220,11 @@
    }
   },
   "ivltests/pr2001162": {
-   "parse": "UnexpectedCharacters: No terminal matches '$' in the current parser context, at line 34 col 21",
+   "parse": "VerilogSyntaxError: line 34 col 21: unexpected '$Fadd32', expected '(' or ';'",
    "modules": {}
   },
   "ivltests/pr2002443": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 3 col 1",
+   "parse": "VerilogSyntaxError: line 7 col 1: undefined macro `ifdef",
    "modules": {}
   },
   "ivltests/pr2011429": {
@@ -13840,7 +13888,7 @@
    }
   },
   "ivltests/pr2202706c": {
-   "parse": "UnexpectedCharacters: No terminal matches 'x' in the current parser context, at line 167 col 49",
+   "parse": "VerilogSyntaxError: line 167 col 49: unexpected 'x'",
    "modules": {}
   },
   "ivltests/pr2202846a": {
@@ -13923,10 +13971,10 @@
     "t": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/pr2224949": {
@@ -14055,11 +14103,11 @@
    }
   },
   "ivltests/pr2257003": {
-   "parse": "UnexpectedCharacters: No terminal matches ':' in the current parser context, at line 10 col 11",
+   "parse": "VerilogSyntaxError: line 10 col 11: unexpected ':', expected '#', '(', '::', '[' or an identifier",
    "modules": {}
   },
   "ivltests/pr2257003b": {
-   "parse": "UnexpectedCharacters: No terminal matches ':' in the current parser context, at line 4 col 11",
+   "parse": "VerilogSyntaxError: line 4 col 11: unexpected ':', expected '#', '(', '::', '[' or an identifier",
    "modules": {}
   },
   "ivltests/pr2270035": {
@@ -14633,7 +14681,7 @@
    }
   },
   "ivltests/pr2673846": {
-   "parse": "UnexpectedCharacters: No terminal matches 'x' in the current parser context, at line 24 col 16",
+   "parse": "VerilogSyntaxError: line 24 col 16: unexpected 'x_inv_bug'",
    "modules": {}
   },
   "ivltests/pr2688910": {
@@ -14836,7 +14884,7 @@
    }
   },
   "ivltests/pr2728547": {
-   "parse": "UnexpectedCharacters: No terminal matches 'F' in the current parser context, at line 18 col 42",
+   "parse": "VerilogSyntaxError: line 18 col 42: unexpected 'First'",
    "modules": {}
   },
   "ivltests/pr2728812a": {
@@ -14866,8 +14914,16 @@
    }
   },
   "ivltests/pr2745281": {
-   "parse": "UnexpectedCharacters: No terminal matches 'T' in the current parser context, at line 12 col 27",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr2781595": {
    "parse": null,
@@ -15101,11 +15157,11 @@
    }
   },
   "ivltests/pr2834340": {
-   "parse": "UnexpectedCharacters: No terminal matches ',' in the current parser context, at line 6 col 26",
+   "parse": "VerilogSyntaxError: line 6 col 26: unexpected ',', expected ')', '.' or '['",
    "modules": {}
   },
   "ivltests/pr2834340b": {
-   "parse": "UnexpectedCharacters: No terminal matches ',' in the current parser context, at line 14 col 26",
+   "parse": "VerilogSyntaxError: line 14 col 26: unexpected ',', expected ')', '.' or '['",
    "modules": {}
   },
   "ivltests/pr2835632a": {
@@ -15551,7 +15607,7 @@
    }
   },
   "ivltests/pr2971207": {
-   "parse": "UnexpectedCharacters: No terminal matches 's' in the current parser context, at line 11 col 41",
+   "parse": "VerilogSyntaxError: line 11 col 41: unexpected 's'",
    "modules": {}
   },
   "ivltests/pr2972866": {
@@ -15992,19 +16048,19 @@
    }
   },
   "ivltests/pr3098439": {
-   "parse": "UnexpectedCharacters: No terminal matches '2' in the current parser context, at line 59 col 56",
+   "parse": "VerilogSyntaxError: line 59 col 56: unexpected '2007'",
    "modules": {}
   },
   "ivltests/pr3098439a": {
-   "parse": "UnexpectedCharacters: No terminal matches '\\' in the current parser context, at line 14 col 47",
+   "parse": "VerilogSyntaxError: line 14 col 47: unexpected '\\\",'",
    "modules": {}
   },
   "ivltests/pr3098439b": {
-   "parse": "UnexpectedCharacters: No terminal matches '\\' in the current parser context, at line 14 col 47",
+   "parse": "VerilogSyntaxError: line 14 col 47: unexpected '\\\",'",
    "modules": {}
   },
   "ivltests/pr3103880": {
-   "parse": "UnexpectedCharacters: No terminal matches '3' in the current parser context, at line 12 col 45",
+   "parse": "VerilogSyntaxError: line 12 col 45: unexpected '3'",
    "modules": {}
   },
   "ivltests/pr3104254": {
@@ -16056,7 +16112,7 @@
    }
   },
   "ivltests/pr3194155": {
-   "parse": "UnexpectedCharacters: No terminal matches '1' in the current parser context, at line 10 col 13",
+   "parse": "VerilogSyntaxError: line 10 col 13: unexpected '1'b0', expected '{' or an identifier",
    "modules": {}
   },
   "ivltests/pr3197861": {
@@ -16085,7 +16141,7 @@
    }
   },
   "ivltests/pr3284821": {
-   "parse": "UnexpectedCharacters: No terminal matches '3' in the current parser context, at line 14 col 41",
+   "parse": "VerilogSyntaxError: line 14 col 41: unexpected '32768'",
    "modules": {}
   },
   "ivltests/pr3292735": {
@@ -16175,7 +16231,7 @@
    }
   },
   "ivltests/pr3366217e": {
-   "parse": "UnexpectedCharacters: No terminal matches '[' in the current parser context, at line 4 col 15",
+   "parse": "VerilogSyntaxError: line 4 col 15: unexpected '[', expected ',', '=' or '}'",
    "modules": {}
   },
   "ivltests/pr3366217f": {
@@ -16457,7 +16513,7 @@
    }
   },
   "ivltests/pr3534333": {
-   "parse": "UnexpectedCharacters: No terminal matches ';' in the current parser context, at line 11 col 21",
+   "parse": "VerilogSyntaxError: line 11 col 21: unexpected ';'",
    "modules": {}
   },
   "ivltests/pr3534422": {
@@ -16522,7 +16578,7 @@
    }
   },
   "ivltests/pr3563412": {
-   "parse": "UnexpectedCharacters: No terminal matches 'F' in the current parser context, at line 3 col 21",
+   "parse": "VerilogSyntaxError: line 3 col 21: unexpected 'FloatTest'",
    "modules": {}
   },
   "ivltests/pr3571573": {
@@ -16625,7 +16681,7 @@
    }
   },
   "ivltests/pr478": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 5 col 13",
+   "parse": "VerilogSyntaxError: line 5 col 13: undefined macro `protect",
    "modules": {}
   },
   "ivltests/pr487": {
@@ -17190,7 +17246,7 @@
    }
   },
   "ivltests/pr622": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 4 col 45",
+   "parse": "VerilogSyntaxError: line 4 col 45: undefined macro `bar",
    "modules": {}
   },
   "ivltests/pr632": {
@@ -17206,7 +17262,7 @@
    }
   },
   "ivltests/pr639": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 48 col 76",
+   "parse": "VerilogSyntaxError: line 48 col 76: unexpected '`'",
    "modules": {}
   },
   "ivltests/pr673": {
@@ -17872,27 +17928,27 @@
    }
   },
   "ivltests/program2": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 3 col 1",
+   "parse": "VerilogSyntaxError: line 3 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/program2b": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 1 col 1",
+   "parse": "VerilogSyntaxError: line 1 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/program3": {
-   "parse": "UnexpectedCharacters: No terminal matches ':' in the current parser context, at line 10 col 12",
+   "parse": "VerilogSyntaxError: line 10 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/program3a": {
-   "parse": "UnexpectedCharacters: No terminal matches ':' in the current parser context, at line 10 col 12",
+   "parse": "VerilogSyntaxError: line 10 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/program4": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 4 col 1",
+   "parse": "VerilogSyntaxError: line 4 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/program_hello": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 5 col 1",
+   "parse": "VerilogSyntaxError: line 5 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/ptest001": {
@@ -18032,7 +18088,7 @@
    }
   },
   "ivltests/pull371": {
-   "parse": "UnexpectedCharacters: No terminal matches 'o' in the current parser context, at line 16 col 11",
+   "parse": "VerilogSyntaxError: line 16 col 11: unexpected 'out', expected '(', ',', ';', '=' or '['",
    "modules": {}
   },
   "ivltests/pull371b": {
@@ -18415,7 +18471,7 @@
    }
   },
   "ivltests/real8": {
-   "parse": "UnexpectedCharacters: No terminal matches 't' in the current parser context, at line 32 col 14",
+   "parse": "VerilogSyntaxError: line 32 col 14: unexpected 'target', expected '(', ',', ';', '=' or '['",
    "modules": {}
   },
   "ivltests/real9": {
@@ -18901,7 +18957,7 @@
    }
   },
   "ivltests/scaled_real": {
-   "parse": "UnexpectedCharacters: No terminal matches 'a' in the current parser context, at line 4 col 14",
+   "parse": "VerilogSyntaxError: line 4 col 14: unexpected 'a'",
    "modules": {}
   },
   "ivltests/scanf": {
@@ -19694,7 +19750,7 @@
    }
   },
   "ivltests/sformatf": {
-   "parse": "UnexpectedCharacters: No terminal matches 's' in the current parser context, at line 60 col 54",
+   "parse": "VerilogSyntaxError: line 60 col 54: unexpected 's'",
    "modules": {}
   },
   "ivltests/shellho1": {
@@ -20015,7 +20071,7 @@
    }
   },
   "ivltests/simparam": {
-   "parse": "UnexpectedCharacters: No terminal matches 't' in the current parser context, at line 33 col 29",
+   "parse": "VerilogSyntaxError: line 33 col 29: unexpected 'timeUnit'",
    "modules": {}
   },
   "ivltests/simple_byte": {
@@ -20220,7 +20276,7 @@
    }
   },
   "ivltests/specify_01": {
-   "parse": "UnexpectedCharacters: No terminal matches '=' in the current parser context, at line 13 col 10",
+   "parse": "VerilogSyntaxError: line 13 col 10: unexpected '=', expected '*>', '+', ',', '-' or '['",
    "modules": {}
   },
   "ivltests/specparam1": {
@@ -20491,7 +20547,7 @@
    }
   },
   "ivltests/string7": {
-   "parse": "UnexpectedCharacters: No terminal matches '1' in the current parser context, at line 35 col 54",
+   "parse": "VerilogSyntaxError: line 35 col 54: unexpected '12345'",
    "modules": {}
   },
   "ivltests/string8": {
@@ -20507,7 +20563,7 @@
    }
   },
   "ivltests/string9": {
-   "parse": "UnexpectedCharacters: No terminal matches '1' in the current parser context, at line 35 col 54",
+   "parse": "VerilogSyntaxError: line 35 col 54: unexpected '12345'",
    "modules": {}
   },
   "ivltests/string_events": {
@@ -20547,15 +20603,15 @@
    }
   },
   "ivltests/struct2": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 10 col 16",
+   "parse": "VerilogSyntaxError: line 10 col 16: unexpected 'packed', expected '(', ',', ';', '=' or '['",
    "modules": {}
   },
   "ivltests/struct3": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 10 col 16",
+   "parse": "VerilogSyntaxError: line 10 col 16: unexpected 'packed', expected '(', ',', ';', '=' or '['",
    "modules": {}
   },
   "ivltests/struct3b": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 10 col 16",
+   "parse": "VerilogSyntaxError: line 10 col 16: unexpected 'packed', expected '(', ',', ';', '=' or '['",
    "modules": {}
   },
   "ivltests/struct4": {
@@ -20607,7 +20663,7 @@
    }
   },
   "ivltests/struct8": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 3 col 16",
+   "parse": "VerilogSyntaxError: line 3 col 16: unexpected 'packed', expected '(', ',', ';', '=' or '['",
    "modules": {}
   },
   "ivltests/struct9": {
@@ -20623,11 +20679,11 @@
    }
   },
   "ivltests/struct_packed_array": {
-   "parse": "UnexpectedCharacters: No terminal matches 'd' in the current parser context, at line 8 col 23",
+   "parse": "VerilogSyntaxError: line 8 col 23: unexpected 'dword', expected '('",
    "modules": {}
   },
   "ivltests/struct_packed_array2": {
-   "parse": "UnexpectedCharacters: No terminal matches 'd' in the current parser context, at line 8 col 23",
+   "parse": "VerilogSyntaxError: line 8 col 23: unexpected 'dword', expected '('",
    "modules": {}
   },
   "ivltests/struct_packed_sysfunct": {
@@ -20643,7 +20699,7 @@
    }
   },
   "ivltests/struct_packed_write_read2": {
-   "parse": "UnexpectedCharacters: No terminal matches 'w' in the current parser context, at line 14 col 16",
+   "parse": "VerilogSyntaxError: line 14 col 16: unexpected 'word_se0', expected '(', ',', ';', '=' or '['",
    "modules": {}
   },
   "ivltests/supply1": {
@@ -20671,7 +20727,7 @@
    }
   },
   "ivltests/sv-2val-nets": {
-   "parse": "UnexpectedCharacters: No terminal matches 's' in the current parser context, at line 9 col 19",
+   "parse": "VerilogSyntaxError: line 9 col 19: unexpected 'sum', expected '(', ',', ';' or '['",
    "modules": {}
   },
   "ivltests/sv-constants": {
@@ -20687,11 +20743,11 @@
    }
   },
   "ivltests/sv_array_assign_pattern2": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 2 col 1",
+   "parse": "VerilogSyntaxError: line 2 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_cast_darray": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 6 col 29",
+   "parse": "VerilogSyntaxError: line 6 col 17: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "ivltests/sv_cast_integer": {
@@ -20731,163 +20787,163 @@
    }
   },
   "ivltests/sv_class1": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 7 col 1",
+   "parse": "VerilogSyntaxError: line 7 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_class10": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 6 col 1",
+   "parse": "VerilogSyntaxError: line 6 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_class11": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 6 col 1",
+   "parse": "VerilogSyntaxError: line 6 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_class12": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 6 col 1",
+   "parse": "VerilogSyntaxError: line 6 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_class13": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 6 col 1",
+   "parse": "VerilogSyntaxError: line 6 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_class14": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 6 col 1",
+   "parse": "VerilogSyntaxError: line 6 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_class15": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 6 col 1",
+   "parse": "VerilogSyntaxError: line 6 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_class16": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 6 col 1",
+   "parse": "VerilogSyntaxError: line 6 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_class17": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 6 col 1",
+   "parse": "VerilogSyntaxError: line 6 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_class18": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 7 col 1",
+   "parse": "VerilogSyntaxError: line 7 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_class19": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 7 col 1",
+   "parse": "VerilogSyntaxError: line 7 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_class2": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 6 col 1",
+   "parse": "VerilogSyntaxError: line 6 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_class20": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 2 col 1",
+   "parse": "VerilogSyntaxError: line 2 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_class21": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 2 col 1",
+   "parse": "VerilogSyntaxError: line 2 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_class22": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 2 col 1",
+   "parse": "VerilogSyntaxError: line 2 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_class23": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 2 col 1",
+   "parse": "VerilogSyntaxError: line 2 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_class24": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 10 col 1",
+   "parse": "VerilogSyntaxError: line 10 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_class3": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 6 col 1",
+   "parse": "VerilogSyntaxError: line 6 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_class4": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 6 col 1",
+   "parse": "VerilogSyntaxError: line 6 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_class5": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 6 col 1",
+   "parse": "VerilogSyntaxError: line 6 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_class6": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 6 col 1",
+   "parse": "VerilogSyntaxError: line 6 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_class7": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 6 col 1",
+   "parse": "VerilogSyntaxError: line 6 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_class8": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 6 col 1",
+   "parse": "VerilogSyntaxError: line 6 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_class9": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 6 col 1",
+   "parse": "VerilogSyntaxError: line 6 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_darray1": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 6 col 12",
+   "parse": "VerilogSyntaxError: line 6 col 8: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "ivltests/sv_darray2": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 7 col 13",
+   "parse": "VerilogSyntaxError: line 7 col 9: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "ivltests/sv_darray3": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 7 col 17",
+   "parse": "VerilogSyntaxError: line 7 col 13: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "ivltests/sv_darray4": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 7 col 16",
+   "parse": "VerilogSyntaxError: line 7 col 12: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "ivltests/sv_darray5": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 7 col 13",
+   "parse": "VerilogSyntaxError: line 7 col 9: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "ivltests/sv_darray5b": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 7 col 18",
+   "parse": "VerilogSyntaxError: line 7 col 14: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "ivltests/sv_darray6": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 7 col 15",
+   "parse": "VerilogSyntaxError: line 7 col 11: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "ivltests/sv_darray_args1": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 2 col 1",
+   "parse": "VerilogSyntaxError: line 2 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_darray_args2": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 2 col 1",
+   "parse": "VerilogSyntaxError: line 2 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_darray_args2b": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 2 col 1",
+   "parse": "VerilogSyntaxError: line 2 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_darray_args3": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 2 col 1",
+   "parse": "VerilogSyntaxError: line 2 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_darray_args4": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 2 col 1",
+   "parse": "VerilogSyntaxError: line 2 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_darray_decl_assign": {
-   "parse": "UnexpectedCharacters: No terminal matches 'l' in the current parser context, at line 3 col 1",
+   "parse": "VerilogSyntaxError: line 3 col 13: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "ivltests/sv_darray_function": {
-   "parse": "UnexpectedCharacters: No terminal matches '[' in the current parser context, at line 23 col 31",
+   "parse": "VerilogSyntaxError: line 23 col 20: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "ivltests/sv_darray_signed": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 4 col 23",
+   "parse": "VerilogSyntaxError: line 4 col 20: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "ivltests/sv_darray_word_size": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 23 col 21",
+   "parse": "VerilogSyntaxError: line 23 col 15: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "ivltests/sv_default_port_value1": {
@@ -20917,7 +20973,7 @@
    }
   },
   "ivltests/sv_end_label": {
-   "parse": "UnexpectedCharacters: No terminal matches 'm' in the current parser context, at line 30 col 1",
+   "parse": "VerilogSyntaxError: line 30 col 1: unexpected 'macromodule'",
    "modules": {}
   },
   "ivltests/sv_end_labels": {
@@ -20946,7 +21002,7 @@
    }
   },
   "ivltests/sv_for_variable": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 2 col 1",
+   "parse": "VerilogSyntaxError: line 2 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_foreach1": {
@@ -20962,15 +21018,15 @@
    }
   },
   "ivltests/sv_foreach2": {
-   "parse": "UnexpectedCharacters: No terminal matches 'f' in the current parser context, at line 37 col 11",
+   "parse": "VerilogSyntaxError: line 35 col 4: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "ivltests/sv_foreach3": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 37 col 10",
+   "parse": "VerilogSyntaxError: line 35 col 4: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "ivltests/sv_foreach4": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 22 col 1",
+   "parse": "VerilogSyntaxError: line 22 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "ivltests/sv_foreach5": {
@@ -20986,36 +21042,52 @@
    }
   },
   "ivltests/sv_immediate_assert": {
-   "parse": "UnexpectedCharacters: No terminal matches 'e' in the current parser context, at line 8 col 18",
+   "parse": "VerilogSyntaxError: line 8 col 18: unexpected 'else', expected ';'",
    "modules": {}
   },
   "ivltests/sv_immediate_assume": {
-   "parse": "UnexpectedCharacters: No terminal matches 'e' in the current parser context, at line 8 col 18",
+   "parse": "VerilogSyntaxError: line 8 col 18: unexpected 'else', expected ';'",
    "modules": {}
   },
   "ivltests/sv_macro": {
    "parse": null,
    "modules": {
-    "main": "mismatch"
+    "main": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/sv_macro2": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 6 col 12",
+   "parse": "VerilogSyntaxError: line 6 col 26: unexpected 'right'",
    "modules": {}
   },
   "ivltests/sv_macro3a": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 15 col 12",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/sv_macro3b": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 15 col 12",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/sv_package": {
    "parse": null,
@@ -21030,15 +21102,15 @@
    }
   },
   "ivltests/sv_package2": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 20 col 1",
+   "parse": "VerilogSyntaxError: line 20 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_package3": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 12 col 1",
+   "parse": "VerilogSyntaxError: line 12 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_package4": {
-   "parse": "UnexpectedCharacters: No terminal matches 'w' in the current parser context, at line 11 col 4",
+   "parse": "VerilogSyntaxError: line 11 col 4: unexpected 'word_t', expected 'endpackage', 'function', 'import', 'localparam', 'parameter', 'task' or 'typedef'",
    "modules": {}
   },
   "ivltests/sv_package5": {
@@ -21093,19 +21165,19 @@
    }
   },
   "ivltests/sv_pkg_class": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 2 col 4",
+   "parse": "VerilogSyntaxError: line 2 col 4: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "ivltests/sv_port_default1": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 6 col 1",
+   "parse": "VerilogSyntaxError: line 6 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_port_default10": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 6 col 1",
+   "parse": "VerilogSyntaxError: line 6 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_port_default11": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 6 col 1",
+   "parse": "VerilogSyntaxError: line 6 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_port_default12": {
@@ -21121,75 +21193,75 @@
    }
   },
   "ivltests/sv_port_default2": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 6 col 1",
+   "parse": "VerilogSyntaxError: line 6 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_port_default3": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 6 col 1",
+   "parse": "VerilogSyntaxError: line 6 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_port_default4": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 6 col 1",
+   "parse": "VerilogSyntaxError: line 6 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_port_default5": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 6 col 1",
+   "parse": "VerilogSyntaxError: line 6 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_port_default6": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 6 col 1",
+   "parse": "VerilogSyntaxError: line 6 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_port_default7": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 6 col 1",
+   "parse": "VerilogSyntaxError: line 6 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_port_default8": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 6 col 1",
+   "parse": "VerilogSyntaxError: line 6 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_port_default9": {
-   "parse": "UnexpectedCharacters: No terminal matches 'p' in the current parser context, at line 6 col 1",
+   "parse": "VerilogSyntaxError: line 6 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_queue1": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 4 col 19",
+   "parse": "VerilogSyntaxError: line 4 col 17: queues are not supported (IEEE 1800-2017 7.10)",
    "modules": {}
   },
   "ivltests/sv_queue2": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 4 col 19",
+   "parse": "VerilogSyntaxError: line 4 col 17: queues are not supported (IEEE 1800-2017 7.10)",
    "modules": {}
   },
   "ivltests/sv_queue3": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 24 col 19",
+   "parse": "VerilogSyntaxError: line 24 col 17: queues are not supported (IEEE 1800-2017 7.10)",
    "modules": {}
   },
   "ivltests/sv_queue_real": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 2 col 16",
+   "parse": "VerilogSyntaxError: line 2 col 14: queues are not supported (IEEE 1800-2017 7.10)",
    "modules": {}
   },
   "ivltests/sv_queue_real_bounded": {
-   "parse": "UnexpectedCharacters: No terminal matches ':' in the current parser context, at line 2 col 16",
+   "parse": "VerilogSyntaxError: line 2 col 14: queues are not supported (IEEE 1800-2017 7.10)",
    "modules": {}
   },
   "ivltests/sv_queue_string": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 2 col 18",
+   "parse": "VerilogSyntaxError: line 2 col 16: queues are not supported (IEEE 1800-2017 7.10)",
    "modules": {}
   },
   "ivltests/sv_queue_string_bounded": {
-   "parse": "UnexpectedCharacters: No terminal matches ':' in the current parser context, at line 2 col 18",
+   "parse": "VerilogSyntaxError: line 2 col 16: queues are not supported (IEEE 1800-2017 7.10)",
    "modules": {}
   },
   "ivltests/sv_queue_vec": {
-   "parse": "UnexpectedCharacters: No terminal matches ']' in the current parser context, at line 2 col 15",
+   "parse": "VerilogSyntaxError: line 2 col 13: queues are not supported (IEEE 1800-2017 7.10)",
    "modules": {}
   },
   "ivltests/sv_queue_vec_bounded": {
-   "parse": "UnexpectedCharacters: No terminal matches ':' in the current parser context, at line 2 col 15",
+   "parse": "VerilogSyntaxError: line 2 col 13: queues are not supported (IEEE 1800-2017 7.10)",
    "modules": {}
   },
   "ivltests/sv_root_class": {
-   "parse": "UnexpectedCharacters: No terminal matches 'c' in the current parser context, at line 1 col 1",
+   "parse": "VerilogSyntaxError: line 1 col 1: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "ivltests/sv_root_func": {
@@ -21341,7 +21413,7 @@
    }
   },
   "ivltests/sv_timeunit_prec3b": {
-   "parse": "UnexpectedCharacters: No terminal matches ';' in the current parser context, at line 10 col 16",
+   "parse": "VerilogSyntaxError: line 10 col 16: unexpected ';', expected '(' or '['",
    "modules": {}
   },
   "ivltests/sv_timeunit_prec3c": {
@@ -21387,7 +21459,7 @@
    }
   },
   "ivltests/sv_timeunit_prec4b": {
-   "parse": "UnexpectedCharacters: No terminal matches ';' in the current parser context, at line 9 col 16",
+   "parse": "VerilogSyntaxError: line 9 col 16: unexpected ';', expected '(' or '['",
    "modules": {}
   },
   "ivltests/sv_typedef_scope": {
@@ -21512,7 +21584,7 @@
    }
   },
   "ivltests/sv_unit3b": {
-   "parse": "UnexpectedCharacters: No terminal matches 'i' in the current parser context, at line 1 col 1",
+   "parse": "VerilogSyntaxError: line 1 col 1: unexpected 'int'",
    "modules": {}
   },
   "ivltests/sv_unit4b": {
@@ -21654,23 +21726,23 @@
    }
   },
   "ivltests/sv_wildcard_import1": {
-   "parse": "UnexpectedCharacters: No terminal matches 's' in the current parser context, at line 12 col 1",
+   "parse": "VerilogSyntaxError: line 12 col 1: unexpected 'st', expected 'endpackage', 'function', 'import', 'localparam', 'parameter', 'task' or 'typedef'",
    "modules": {}
   },
   "ivltests/sv_wildcard_import2": {
-   "parse": "UnexpectedCharacters: No terminal matches 'w' in the current parser context, at line 8 col 1",
+   "parse": "VerilogSyntaxError: line 8 col 1: unexpected 'word', expected 'endpackage', 'function', 'import', 'localparam', 'parameter', 'task' or 'typedef'",
    "modules": {}
   },
   "ivltests/sv_wildcard_import3": {
-   "parse": "UnexpectedCharacters: No terminal matches 'w' in the current parser context, at line 8 col 1",
+   "parse": "VerilogSyntaxError: line 8 col 1: unexpected 'word', expected 'endpackage', 'function', 'import', 'localparam', 'parameter', 'task' or 'typedef'",
    "modules": {}
   },
   "ivltests/sv_wildcard_import6": {
-   "parse": "UnexpectedCharacters: No terminal matches 's' in the current parser context, at line 18 col 1",
+   "parse": "VerilogSyntaxError: line 18 col 1: unexpected 'st', expected 'endpackage', 'function', 'import', 'localparam', 'parameter', 'task' or 'typedef'",
    "modules": {}
   },
   "ivltests/sv_wildcard_import7": {
-   "parse": "UnexpectedCharacters: No terminal matches 's' in the current parser context, at line 16 col 1",
+   "parse": "VerilogSyntaxError: line 16 col 1: unexpected 'st'",
    "modules": {}
   },
   "ivltests/switch_primitives": {
@@ -21686,7 +21758,7 @@
    }
   },
   "ivltests/swrite": {
-   "parse": "UnexpectedCharacters: No terminal matches '\"' in the current parser context, at line 276 col 29",
+   "parse": "VerilogSyntaxError: line 276 col 29: unexpected '\"'",
    "modules": {}
   },
   "ivltests/synth_if_no_else": {
@@ -22280,7 +22352,7 @@
    }
   },
   "ivltests/test_tliteral": {
-   "parse": "UnexpectedCharacters: No terminal matches '3' in the current parser context, at line 17 col 3",
+   "parse": "VerilogSyntaxError: line 17 col 3: unexpected '33.1ns', expected '(', a number or an identifier",
    "modules": {}
   },
   "ivltests/test_va_math": {
@@ -22292,7 +22364,7 @@
    "modules": {}
   },
   "ivltests/test_width": {
-   "parse": "UnexpectedCharacters: No terminal matches 'A' in the current parser context, at line 115 col 53",
+   "parse": "VerilogSyntaxError: line 115 col 53: unexpected 'A'",
    "modules": {}
   },
   "ivltests/time1": {
@@ -22440,7 +22512,7 @@
    }
   },
   "ivltests/timeliteral": {
-   "parse": "UnexpectedCharacters: No terminal matches 'n' in the current parser context, at line 24 col 15",
+   "parse": "VerilogSyntaxError: line 24 col 15: unexpected 'ns'",
    "modules": {}
   },
   "ivltests/timescale1": {
@@ -23034,7 +23106,7 @@
    }
   },
   "ivltests/undef": {
-   "parse": "UnexpectedCharacters: No terminal matches '`' in the current parser context, at line 23 col 8",
+   "parse": "VerilogSyntaxError: line 23 col 8: undefined macro `a",
    "modules": {}
   },
   "ivltests/undef_lval_select": {
@@ -23136,7 +23208,7 @@
    }
   },
   "ivltests/unp_array_typedef": {
-   "parse": "UnexpectedCharacters: No terminal matches '[' in the current parser context, at line 23 col 36",
+   "parse": "VerilogSyntaxError: line 23 col 25: dynamic arrays are not supported (IEEE 1800-2017 7.5)",
    "modules": {}
   },
   "ivltests/urand": {
@@ -23249,11 +23321,11 @@
    }
   },
   "ivltests/value_range1": {
-   "parse": "UnexpectedCharacters: No terminal matches 'f' in the current parser context, at line 5 col 30",
+   "parse": "VerilogSyntaxError: line 5 col 30: unexpected 'from'",
    "modules": {}
   },
   "ivltests/value_range2": {
-   "parse": "UnexpectedCharacters: No terminal matches 'f' in the current parser context, at line 5 col 29",
+   "parse": "VerilogSyntaxError: line 5 col 29: unexpected 'from'",
    "modules": {}
   },
   "ivltests/vams_abs1": {
@@ -23269,7 +23341,7 @@
    }
   },
   "ivltests/vams_abs2": {
-   "parse": "UnexpectedCharacters: No terminal matches 'b' in the current parser context, at line 26 col 20",
+   "parse": "VerilogSyntaxError: line 26 col 20: unexpected 'b', expected '(', ',', ';', '=' or '['",
    "modules": {}
   },
   "ivltests/vardly": {
@@ -23452,19 +23524,19 @@
    }
   },
   "ivltests/wait_fork": {
-   "parse": "UnexpectedCharacters: No terminal matches 'f' in the current parser context, at line 23 col 10",
+   "parse": "VerilogSyntaxError: line 23 col 10: unexpected 'fork', expected '(', '++', '--', '.', '::', '<=', '=' or '['",
    "modules": {}
   },
   "ivltests/wild_cmp_const": {
-   "parse": "UnexpectedCharacters: No terminal matches '?' in the current parser context, at line 2 col 28",
+   "parse": "VerilogSyntaxError: line 2 col 28: unexpected '?'",
    "modules": {}
   },
   "ivltests/wild_cmp_net": {
-   "parse": "UnexpectedCharacters: No terminal matches '?' in the current parser context, at line 6 col 22",
+   "parse": "VerilogSyntaxError: line 6 col 22: unexpected '?'",
    "modules": {}
   },
   "ivltests/wild_cmp_var": {
-   "parse": "UnexpectedCharacters: No terminal matches '?' in the current parser context, at line 10 col 16",
+   "parse": "VerilogSyntaxError: line 10 col 16: unexpected '?'",
    "modules": {}
   },
   "ivltests/wildsense": {
@@ -23706,11 +23778,11 @@
    }
   },
   "ivltests/z1": {
-   "parse": "UnexpectedCharacters: No terminal matches ')' in the current parser context, at line 11 col 17",
+   "parse": "VerilogSyntaxError: line 11 col 17: unexpected ')', expected '{' or an identifier",
    "modules": {}
   },
   "ivltests/z2": {
-   "parse": "UnexpectedCharacters: No terminal matches ')' in the current parser context, at line 11 col 15",
+   "parse": "VerilogSyntaxError: line 11 col 15: unexpected ')', expected '{' or an identifier",
    "modules": {}
   },
   "ivltests/zero_repl": {

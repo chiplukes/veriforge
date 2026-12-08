@@ -1405,3 +1405,28 @@ class TestEndToEnd:
         assert sim.read("result") == 30
         # inv_result = ~(x + y) = ~30 = 225 (for 8-bit)
         assert sim.read("inv_result") == Value(0xFF ^ 30, width=8)
+
+
+def test_preprocessed_locations_are_source_lines(tmp_path):
+    """With preprocess=True, locations count the file's lines, not the preprocessed text's."""
+    from veriforge.model.behavioral import AlwaysBlock
+    from veriforge.project import parse_file
+
+    (tmp_path / "defs.vh").write_text("localparam int A = 1;\nlocalparam int B = 2;\nlocalparam int C = 3;\n")
+    src = tmp_path / "top.sv"
+    src.write_text(
+        "`define LONG \\\n  1\n"  # 1-2
+        "module top(input clk);\n"  # 3
+        '`include "defs.vh"\n'  # 4: three lines
+        "  reg q;\n"  # 5
+        "  always @(posedge clk) q <= `LONG;\n"  # 6
+        "endmodule\n"
+    )
+    design = parse_file(src, preprocess=True)
+    top = design.modules[0]
+    (always,) = top.find(AlwaysBlock)
+    assert (always.loc.file, always.loc.line) == (str(src), 6)
+    assert top.loc.line == 3
+    inc_params = {p.name: p.loc for p in top.parameters}
+    assert Path(inc_params["B"].file).name == "defs.vh"
+    assert inc_params["B"].line == 2

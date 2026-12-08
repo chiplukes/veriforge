@@ -23,7 +23,9 @@ from typing import Any
 
 from veriforge.analysis import analyze_design, lint_design
 from veriforge.model.design import Design
+from veriforge.preprocessor import PreprocessorError
 from veriforge.project import parse_directory, parse_files
+from veriforge.syntax_errors import VerilogSyntaxError
 
 from veriforge_lsp.index import LocationIndex
 from veriforge_lsp.protocol import path_to_uri, uri_to_path
@@ -101,6 +103,8 @@ class Workspace:
         # Pending diagnostic callbacks: path → list[dict]
         self._verible_diags: dict[str, list[dict]] = {}
         self._semantic_diags: dict[str, list[dict]] = {}
+        # Files veriforge could not parse (path → diagnostics); see _record_parse_errors
+        self._parse_diags: dict[str, list[dict]] = {}
         # callback(uri, diagnostics) registered by the server
         self._diag_cb: Any = None
 
@@ -295,27 +299,11 @@ class Workspace:
         ``UnexpectedInput`` variants carry ``.line`` and ``.column`` attributes
         (1-indexed); other exceptions are swallowed and logged.
         """
-        from lark.exceptions import UnexpectedInput
-
         try:
             _get_lark_parser().build_tree(text)
             return []
-        except UnexpectedInput as exc:
-            line = max(0, (getattr(exc, "line", 1) or 1) - 1)
-            col = max(0, (getattr(exc, "column", 1) or 1) - 1)
-            msg = str(exc).splitlines()[0]
-            return [
-                {
-                    "range": {
-                        "start": {"line": line, "character": col},
-                        "end": {"line": line, "character": col + 1},
-                    },
-                    "severity": 1,
-                    "source": "veriforge-lsp (lark)",
-                    "code": "syntax-error",
-                    "message": msg,
-                }
-            ]
+        except VerilogSyntaxError as exc:
+            return [_syntax_error_diagnostic(exc, "veriforge-lsp (lark)")]
         except Exception as exc:
             log.debug("Lark syntax check failed unexpectedly: %s", exc)
             return []
@@ -366,13 +354,20 @@ class Workspace:
             import pathlib
 
             cache_dir = pathlib.Path.home() / ".cache" / "veriforge_lsp" / "parse"
+            # A file that doesn't parse (a testbench class, a typo) is left
+            # out and reported on, instead of failing the whole workspace.
+            source_errors: list[VerilogSyntaxError | PreprocessorError] = []
             design = parse_directory(
                 self.root,
                 extensions=list(_VERILOG_EXTS),
                 analyze=False,  # we call analyze_design below for full connectivity
                 defines=defines_dict if defines_dict else None,
                 cache_dir=cache_dir,
+                source_errors=source_errors,
             )
+            parse_diags: dict[str, list[dict]] = {}
+            for err in source_errors:
+                self._add_parse_error(parse_diags, err)
             log.warning("veriforge-lsp: parsed %d modules, running analysis…", len(design.modules))
             analyze_design(design)
             index = LocationIndex()
@@ -416,6 +411,7 @@ class Workspace:
                 self._index = index
                 self._file_hashes.update(new_hashes)
                 self._semantic_diags = semantic
+                self._parse_diags = parse_diags
                 # Clear stale flags for files we just parsed
                 for fpath in new_hashes:
                     self._file_is_stale.pop(fpath, None)
@@ -477,6 +473,7 @@ class Workspace:
             with self._lock:
                 self._file_hashes[path] = new_hash
                 self._file_is_stale.pop(path, None)
+                self._parse_diags.pop(path, None)
                 # Merge new modules into existing design
                 _merge_file_into_design(self._design, file_design, path)
             self._publish_diagnostics_for(path, uri)
@@ -488,6 +485,10 @@ class Workspace:
                 self._executor.submit(self._rebuild_index)
         except Exception as e:
             log.debug("File-tier parse failed for %s: %s", path, e)
+            if isinstance(e, (VerilogSyntaxError, PreprocessorError)):
+                with self._lock:
+                    self._parse_diags.pop(path, None)
+                    self._add_parse_error(self._parse_diags, e, path)
             if not self.verible_available:
                 # Verible is absent: re-run Lark so the user gets a syntax
                 # diagnostic on save even when the full parse fails.
@@ -533,19 +534,54 @@ class Workspace:
     def register_diag_callback(self, cb: Any) -> None:
         self._diag_cb = cb
 
+    def _add_parse_error(
+        self,
+        diags: dict[str, list[dict]],
+        err: VerilogSyntaxError | PreprocessorError,
+        path: str | None = None,
+    ) -> None:
+        """Record a veriforge parse failure as a diagnostic on its file.
+
+        With Verible installed, Verible reports plain syntax errors itself, so
+        only constructs veriforge doesn't support (valid SystemVerilog that
+        Verible accepts) are added.
+        """
+        if isinstance(err, VerilogSyntaxError):
+            if self.verible_available and err.construct is None:
+                return
+            file = err.source_file or path
+            diag = _syntax_error_diagnostic(err, "veriforge-lsp")
+        else:
+            file = err.file or path
+            line = max(0, (err.line or 1) - 1)
+            diag = {
+                "range": {"start": {"line": line, "character": 0}, "end": {"line": line, "character": 0}},
+                "severity": 1,
+                "source": "veriforge-lsp",
+                "code": "preprocessor-error",
+                "message": str(err),
+            }
+        if file:
+            diags.setdefault(os.path.normpath(file) if path is None else path, []).append(diag)
+
     def _publish_diagnostics_for(self, path: str, uri: str) -> None:
         with self._lock:
             verible = list(self._verible_diags.get(path, []))
             stale = self._file_is_stale.get(path, False)
             semantic = [] if stale else list(self._semantic_diags.get(path, []))
+            parse = [
+                d
+                for d in self._parse_diags.get(path, [])
+                if not any(v["range"] == d["range"] and v["message"] == d["message"] for v in verible)
+            ]
         if self._diag_cb:
-            self._diag_cb(uri, verible + semantic)
+            self._diag_cb(uri, verible + parse + semantic)
 
     def _publish_all_diagnostics(self) -> None:
         if not self._diag_cb:
             return
         with self._lock:
-            files = set(self._verible_diags) | set(self._semantic_diags)
+            files = set(self._verible_diags) | set(self._semantic_diags) | set(self._parse_diags)
         for path in files:
             uri = path_to_uri(path)
             self._publish_diagnostics_for(path, uri)
@@ -663,3 +699,20 @@ def _is_excluded(full_path: str, root: str, patterns: list[str]) -> bool:
 
     rel = os.path.relpath(full_path, root).replace("\\", "/")
     return any(fnmatch.fnmatch(rel, pat) for pat in patterns)
+
+
+def _syntax_error_diagnostic(exc: VerilogSyntaxError, source: str) -> dict:
+    """An LSP Diagnostic for *exc*, underlining the construct or token it names."""
+    line = max(0, exc.line - 1)
+    col = max(0, exc.column - 1)
+    message = "\n".join((exc.message, *exc.notes))
+    return {
+        "range": {
+            "start": {"line": line, "character": col},
+            "end": {"line": line, "character": col + exc.length},
+        },
+        "severity": 1,
+        "source": source,
+        "code": "unsupported-construct" if exc.construct else "syntax-error",
+        "message": message,
+    }

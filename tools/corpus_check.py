@@ -631,6 +631,15 @@ def group_outcome(engines: list[str], runs: dict[str, dict], mismatches: dict) -
 # ── Driver ───────────────────────────────────────────────────────────
 
 
+def _first_line(exc: Exception) -> str:
+    """One line describing *exc*; a syntax error's `summary` leaves out the (machine-specific) file path."""
+    summary = getattr(exc, "summary", None)
+    if isinstance(summary, str):
+        return summary
+    text = str(exc).strip()
+    return text.splitlines()[0] if text else ""
+
+
 def load_project(files: list[str], include_dirs: list[str], defines: dict[str, str] | None = None):
     """Parse *files* one by one into one design; return (design, parse failures)."""
     from veriforge.model.design import Design
@@ -644,7 +653,7 @@ def load_project(files: list[str], include_dirs: list[str], defines: dict[str, s
         try:
             part = parse_file(f, preprocess=True, include_paths=include_dirs, defines=defines, _parser=parser)
         except Exception as exc:  # noqa: BLE001
-            failures[f] = f"{type(exc).__name__}: {str(exc).strip().splitlines()[0] if str(exc).strip() else ''}"[:300]
+            failures[f] = f"{type(exc).__name__}: {_first_line(exc)}"[:300]
             continue
         design.merge(part)
     from veriforge.analysis.resolver import link_instances

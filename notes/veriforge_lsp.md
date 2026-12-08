@@ -16,6 +16,8 @@ Three-tier parsing strategy balances responsiveness against correctness:
 
 **Lark fallback**: when Verible is not installed, a debounced Lark parse runs on every change instead so users still receive syntax diagnostics while typing between saves.
 
+**Parse errors**: messages come from `VerilogSyntaxError` ("unexpected 'reg', expected ')', ',' ..."; code `syntax-error`) and underline the token. A construct veriforge does not support (a class, a queue...) gets code `unsupported-construct` and underlines the construct; Verible accepts these, so they are reported even when Verible is installed. A file that fails to parse is left out of the workspace model and reported on; the rest of the workspace still loads.
+
 ## Package Layout
 
 ```

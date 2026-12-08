@@ -135,3 +135,32 @@ class TestLarkTierIntegration:
         assert published, "Lark check never published diagnostics within 3 s"
         # The broken file must have produced at least one diagnostic
         assert any(d for d in published)
+
+
+class TestReadableDiagnostics:
+    def test_message_is_readable_and_underlines_the_token(self, no_verible_ws):
+        (d,) = no_verible_ws._lark_syntax_check(_BAD_V)
+        assert d["message"].startswith("unexpected 'reg'")
+        assert "KW_" not in d["message"] and "Expected one of" not in d["message"]
+        start, end = d["range"]["start"], d["range"]["end"]
+        assert (start["line"], start["character"], end["character"]) == (2, 11, 14)
+
+    def test_unsupported_construct_has_its_own_code(self, no_verible_ws):
+        (d,) = no_verible_ws._lark_syntax_check("module m;\n  int q[$];\nendmodule\n")
+        assert d["code"] == "unsupported-construct"
+        assert d["message"].startswith("queues are not supported")
+
+    def test_workspace_parse_survives_a_file_that_does_not_parse(self, tmp_path):
+        (tmp_path / "good.v").write_text("module good(input a, output b);\n  assign b = a;\nendmodule\n")
+        bad = tmp_path / "tb.sv"
+        bad.write_text("module tb;\nendmodule\nclass C;\nendclass\n")
+        ws = Workspace(str(tmp_path))
+        ws._verible_bin = None
+        published: dict[str, list] = {}
+        ws.register_diag_callback(published.__setitem__)
+        ws._run_full_parse()
+        ws.shutdown()
+        assert [m.name for m in ws.design.modules] == ["good"]
+        (d,) = published[path_to_uri(str(bad))]
+        assert d["code"] == "unsupported-construct"
+        assert d["range"]["start"]["line"] == 2
