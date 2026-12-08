@@ -79,6 +79,9 @@ from .ports import Port, PortDirection
 # Specify
 from .specify import SpecifyBlock
 
+# Assertions
+from .assertions import AssertionItem, ImmediateAssertion, ProceduralAssertion
+
 # SV types
 from .sv_types import EnumMember, EnumType, StructField, StructType, TypedefDecl, UnionType
 
@@ -123,6 +126,7 @@ from .variables import Variable, VariableKind
 
 __all__ = [
     "AlwaysBlock",
+    "AssertionItem",
     "AssignExpr",
     "BinaryOp",
     "BitSelect",
@@ -159,6 +163,7 @@ __all__ = [
     "GenvarDecl",
     "Identifier",
     "IfStatement",
+    "ImmediateAssertion",
     "ImportDecl",
     "InitialBlock",
     "Instance",
@@ -179,6 +184,7 @@ __all__ = [
     "Port",
     "PortConnection",
     "PortDirection",
+    "ProceduralAssertion",
     "ProceduralContinuousAssign",
     "Range",
     "RangeSelect",

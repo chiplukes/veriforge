@@ -810,40 +810,55 @@
    "modules": {}
   },
   "chapter-16/16.10--property-local-var": {
-   "parse": "VerilogSyntaxError: line 65 col 9: unexpected '@'",
+   "parse": "VerilogSyntaxError: line 64 col 13: unexpected 'x'",
    "modules": {}
   },
   "chapter-16/16.10--sequence-local-var": {
-   "parse": "VerilogSyntaxError: line 65 col 9: unexpected '@'",
+   "parse": "VerilogSyntaxError: line 64 col 13: unexpected 'x'",
    "modules": {}
   },
   "chapter-16/16.12--property": {
-   "parse": "VerilogSyntaxError: line 20 col 1: concurrent assertions are not supported (IEEE 1800-2017 16)",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-16/16.12--property-disable-iff": {
-   "parse": "VerilogSyntaxError: line 22 col 1: concurrent assertions are not supported (IEEE 1800-2017 16)",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-16/16.12--property-disj": {
-   "parse": "VerilogSyntaxError: line 21 col 1: concurrent assertions are not supported (IEEE 1800-2017 16)",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-16/16.12--property-iff": {
-   "parse": "VerilogSyntaxError: line 21 col 1: concurrent assertions are not supported (IEEE 1800-2017 16)",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-16/16.12--property-prec": {
-   "parse": "VerilogSyntaxError: line 21 col 1: concurrent assertions are not supported (IEEE 1800-2017 16)",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-16/16.14--assume-property": {
-   "parse": "VerilogSyntaxError: line 20 col 1: concurrent assertions are not supported (IEEE 1800-2017 16)",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-16/16.15--property-disable-iff": {
-   "parse": "VerilogSyntaxError: line 51 col 9: unexpected '@'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "clk_gen": "agree",
+    "top": "agree"
+   }
   },
   "chapter-16/16.17--expect": {
    "parse": "VerilogSyntaxError: line 23 col 13: unexpected '@'",
@@ -852,66 +867,80 @@
   "chapter-16/16.2--assert": {
    "parse": null,
    "modules": {
-    "top": "error"
+    "top": "agree"
    }
   },
   "chapter-16/16.2--assert-final": {
    "parse": null,
    "modules": {
-    "top": "error"
+    "top": "agree"
    }
   },
   "chapter-16/16.2--assert0": {
-   "parse": "VerilogSyntaxError: line 19 col 14: unexpected '!', expected ',', '.' or '['",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-16/16.2--assume": {
    "parse": null,
    "modules": {
-    "top": "error"
+    "top": "agree"
    }
   },
   "chapter-16/16.2--assume-final": {
    "parse": null,
    "modules": {
-    "top": "error"
+    "top": "agree"
    }
   },
   "chapter-16/16.2--assume0": {
-   "parse": "VerilogSyntaxError: line 17 col 14: unexpected '!', expected ',', '.' or '['",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-16/16.2--cover": {
    "parse": null,
    "modules": {
-    "top": "error"
+    "top": "agree"
    }
   },
   "chapter-16/16.2--cover-final": {
    "parse": null,
    "modules": {
-    "top": "error"
+    "top": "agree"
    }
   },
   "chapter-16/16.2--cover0": {
-   "parse": "VerilogSyntaxError: line 19 col 13: unexpected '!', expected ',', '.' or '['",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-16/16.7--sequence": {
-   "parse": "VerilogSyntaxError: line 24 col 5: unexpected '@'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-16/16.9--sequence-cons-repetition": {
-   "parse": "VerilogSyntaxError: line 24 col 5: unexpected '@'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-16/16.9--sequence-goto-repetition": {
-   "parse": "VerilogSyntaxError: line 24 col 5: unexpected '@'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-16/16.9--sequence-noncons-repetition": {
-   "parse": "VerilogSyntaxError: line 24 col 5: unexpected '@'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-18/18.12--randomization-of-scope-variables_0": {
    "parse": "VerilogSyntaxError: line 16 col 1: classes are not supported (IEEE 1800-2017 8)",
@@ -1664,7 +1693,7 @@
    }
   },
   "chapter-22/22.4--include_via_define": {
-   "parse": "VerilogSyntaxError: line 19 col 1: undefined macro `include",
+   "parse": "PreprocessorError: /home/chipl/corpora/sv-tests/tests/chapter-22/22.4--include_via_define.sv:1: invalid `include syntax: `include \"dummy_include.sv\" `include \"dummy_include.sv\"",
    "modules": {}
   },
   "chapter-22/22.4--include_with_comment": {
@@ -1788,11 +1817,11 @@
    "modules": {}
   },
   "chapter-22/22.5.3--undefineall-and-redefine": {
-   "parse": "VerilogSyntaxError: line 17 col 1: undefined macro `undefineall",
+   "parse": "VerilogSyntaxError: line 17 col 1: compiler directive `undefineall was not processed",
    "modules": {}
   },
   "chapter-22/22.5.3--undefineall-basic": {
-   "parse": "VerilogSyntaxError: line 16 col 1: undefined macro `undefineall",
+   "parse": "VerilogSyntaxError: line 16 col 1: compiler directive `undefineall was not processed",
    "modules": {}
   },
   "chapter-22/22.6--ifdef-behavioral": {
@@ -2018,7 +2047,7 @@
    }
   },
   "chapter-5/5.6.4--compiler-directives-define": {
-   "parse": "VerilogSyntaxError: line 30 col 1: undefined macro `undefineall",
+   "parse": "VerilogSyntaxError: line 30 col 1: compiler directive `undefineall was not processed",
    "modules": {}
   },
   "chapter-5/5.6.4--compiler-directives-include": {
@@ -2183,7 +2212,7 @@
   "chapter-6/6.13--void": {
    "parse": null,
    "modules": {
-    "top": "error"
+    "top": "agree"
    }
   },
   "chapter-6/6.14--chandle": {
@@ -3331,11 +3360,11 @@
    }
   },
   "chapter-9/9.3.5--statement_labels_par": {
-   "parse": "VerilogSyntaxError: line 19 col 7: unexpected ':'",
+   "parse": "VerilogSyntaxError: line 19 col 9: unexpected 'fork', expected 'assert', 'assume', 'cover' or 'restrict'",
    "modules": {}
   },
   "chapter-9/9.3.5--statement_labels_seq": {
-   "parse": "VerilogSyntaxError: line 20 col 7: unexpected ':'",
+   "parse": "VerilogSyntaxError: line 20 col 9: unexpected 'begin', expected 'assert', 'assume', 'cover' or 'restrict'",
    "modules": {}
   },
   "chapter-9/9.4.1--delay_control": {
@@ -3407,8 +3436,10 @@
    "modules": {}
   },
   "chapter-9/9.4.2.4--event_sequence": {
-   "parse": "VerilogSyntaxError: line 25 col 3: unexpected '@'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "seq_tb": "agree"
+   }
   },
   "chapter-9/9.4.3--event_sequence_controls": {
    "parse": null,
@@ -3459,7 +3490,7 @@
    }
   },
   "chapter-9/9.6.1--wait_fork": {
-   "parse": "VerilogSyntaxError: line 32 col 8: unexpected 'fork', expected '(', '++', '--', '.', '::', '<=', '=' or '['",
+   "parse": "VerilogSyntaxError: line 32 col 8: unexpected 'fork'",
    "modules": {}
   },
   "chapter-9/9.6.2--disable": {

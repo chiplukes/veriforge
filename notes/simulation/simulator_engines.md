@@ -97,6 +97,9 @@ All 3 engines share primitives from `event_queue.py`:
 - **Final blocks** — no engine schedules them: `Simulator` takes them out (`take_final_blocks`) and, once
   `simulation_ended()` (`$finish` ran or no event is left), calls `run_final_blocks()`, which runs their
   bodies on the reference executor (vm and compiled sync their state in and out, as for a fallback initial block)
+- **Assertions** — no engine knows them: `lower_assertions` (sim/jumps.py) makes an immediate assertion a plain
+  `if` (a bare `$error` as the default fail action, as Icarus reports it) and a concurrent assertion in procedural
+  code an empty block; a module's concurrent assertions are left out (not checked; logged at info level)
 - **Static locals** — no engine knows lifetimes: `materialize_process_locals` gives a static block local with an
   initializer a module variable's initializer (set once, at time 0), and moves a function's static locals
   (`static`, or initialized with no lifetime in a static function) to module variables `__vf_static_<f>__<name>`;

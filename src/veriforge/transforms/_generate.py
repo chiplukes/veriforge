@@ -18,6 +18,7 @@ from ..model.nets import Net
 from ..model.package import ImportDecl
 from ..model.parameters import Parameter
 from ..model.ports import Port
+from ..model.assertions import AssertionItem
 from ..model.specify import SpecifyBlock
 from ..model.sv_types import TypedefDecl
 from ..model.variables import Variable
@@ -57,6 +58,7 @@ class _GenerateModuleItems:
     typedefs: list[TypedefDecl] = field(default_factory=list)
     imports: list[ImportDecl] = field(default_factory=list)
     defparams: list[DefParam] = field(default_factory=list)
+    assertions: list[AssertionItem] = field(default_factory=list)
 
 
 ExtractModuleItemsFn = Callable[[Tree, str | None, _GenerateModuleItems], None]
@@ -242,6 +244,7 @@ def _extract_generate_block_items(
         *items.functions,
         *items.tasks,
         *items.generate_blocks,
+        *items.assertions,
     ]
 
 

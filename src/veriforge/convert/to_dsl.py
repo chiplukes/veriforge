@@ -27,6 +27,7 @@ import copy
 import re
 from collections.abc import Callable
 
+from ..model.assertions import ImmediateAssertion, ProceduralAssertion
 from ..model.behavioral import AlwaysBlock, FinalBlock, InitialBlock, SensitivityType
 from ..model.design import Design, Module
 from ..model.expressions import (
@@ -414,6 +415,12 @@ def _stmt_to_lines(stmt: Statement, depth: int = 0, mv: str = "m") -> list[str]:
     """
     pfx = _INDENT * depth
 
+    # --- Assertions: the DSL has none (a concurrent one is not checked anyway) ---
+    if isinstance(stmt, ImmediateAssertion):
+        return _unsupported_stmt(pfx, f"immediate {stmt.kind}")
+    if isinstance(stmt, ProceduralAssertion):
+        return [f"{pfx}# UNSUPPORTED: {stmt.kind}"]
+
     # --- SeqBlock (begin...end) → flatten statements ---
     if isinstance(stmt, SeqBlock):
         lines: list[str] = []
@@ -696,6 +703,10 @@ def module_to_dsl(module: Module, *, module_var: str = "m") -> str:  # noqa: PLR
     # --- Specify blocks (unsupported) ---
     for _spec in module.specify_blocks:
         lines.append("# UNSUPPORTED: specify block")
+
+    # --- Concurrent assertions, property and sequence declarations (not checked in simulation) ---
+    for item in module.assertions:
+        lines.append(f"# UNSUPPORTED: {item.kind}{' ' + item.name if item.name else ''}")
 
     # --- Build ---
     lines.append(f"module = {v}.build()")

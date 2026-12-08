@@ -23,6 +23,7 @@ src/veriforge/
 ├── model/                # Semantic model classes (Layer 2)
 │   ├── __init__.py       # Public API exports
 │   ├── base.py           # VerilogNode, SourceLocation, Comment
+│   ├── assertions.py     # ImmediateAssertion (an IfStatement), AssertionItem and ProceduralAssertion (opaque source text)
 │   ├── assignments.py    # ContinuousAssign
 │   ├── behavioral.py     # AlwaysBlock, InitialBlock, SensitivityType
 │   ├── design.py         # Design, Module
@@ -49,6 +50,7 @@ src/veriforge/
 ├── transforms/           # Tree-to-model conversion
 │   ├── __init__.py
 │   ├── tree_to_model.py  # Lark parse tree → model objects
+│   ├── _assertions.py    # Opaque assertion items (concurrent assertions, property/sequence declarations) from parse trees
 │   ├── _assignments.py   # Shared continuous assignment and lvalue helpers
 │   ├── _declarations.py  # Shared declaration/import/parameter/port/net/type helpers
 │   ├── _design_builder.py # Shared Design, Module, Interface, Package, and module-item assembly helpers
@@ -287,6 +289,7 @@ tests/
 │   ├── test_all.py                # Original basic tests
 │   ├── test_rule_examples.py      # Auto-generated per-rule EXAMPLE tests (337 tests)
 │   ├── test_section_a1.py         # A.1 Source text tests
+│   ├── test_assertions.py         # Immediate and concurrent assertions: model, else binding, emit round trip, lowRISC-style macros
 │   ├── test_section_a2.py         # A.2 Declaration tests
 │   ├── test_section_a6.py         # A.6 Behavioral statement tests
 │   ├── test_section_a8.py         # A.8 Expression tests
@@ -318,6 +321,7 @@ tests/
 │   ├── test_vcd.py                # VCD output tests (19 tests)
 │   ├── test_vm.py                 # Bytecode VM engine tests (185 tests)
 │   ├── test_ivtest_gold_findings.py # Bugs ivtest's gold files found (empty args, $urandom, overrides, signed enums, $monitor)
+│   ├── test_assertions.py         # Immediate assertions run (default $error, cover, x fails); concurrent ones are not checked
 │   ├── test_system_calls.py       # system_calls.SUPPORTED: each name has code in the simulator
 │   ├── compiled/                  # Compiled Cython engine tests, feature-organized package (4627 tests)
 │   ├── test_generate.py           # Generate construct elaboration tests (40 tests)

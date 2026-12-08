@@ -19,9 +19,11 @@ from ..model.nets import Net
 from ..model.package import ImportDecl, Package
 from ..model.parameters import Parameter
 from ..model.ports import Port, PortDirection
+from ..model.assertions import AssertionItem
 from ..model.specify import SpecifyBlock
 from ..model.sv_types import ANONYMOUS_TYPE_PREFIX, TypedefDecl
 from ..model.variables import Variable, VariableKind
+from ._assertions import ASSERTION_ITEM_NODES, extract_assertion_item
 from ._tree_utils import _loc_from_tree
 
 BuildAlwaysFn = Callable[[Tree, str | None], AlwaysBlock | None]
@@ -121,6 +123,7 @@ class _ModuleItems:
 
     __slots__ = (
         "always_blocks",
+        "assertions",
         "continuous_assigns",
         "defparams",
         "functions",
@@ -154,6 +157,7 @@ class _ModuleItems:
         typedefs: list[TypedefDecl] | None = None,
         imports: list[ImportDecl] | None = None,
         defparams: list[DefParam] | None = None,
+        assertions: list[AssertionItem] | None = None,
     ):
         self.parameters = parameters
         self.nets = nets
@@ -170,6 +174,7 @@ class _ModuleItems:
         self.typedefs: list[TypedefDecl] = typedefs if typedefs is not None else []
         self.imports: list[ImportDecl] = imports if imports is not None else []
         self.defparams: list[DefParam] = defparams if defparams is not None else []
+        self.assertions: list[AssertionItem] = assertions if assertions is not None else []
 
 
 @dataclass
@@ -190,10 +195,12 @@ class _ModuleContext:
     typedefs: list[TypedefDecl] = None  # type: ignore[assignment]
     imports: list[ImportDecl] = None  # type: ignore[assignment]
     defparams: list[DefParam] = None  # type: ignore[assignment]
+    assertions: list[AssertionItem] = None  # type: ignore[assignment]
 
     def __post_init__(self) -> None:
         self.parameters = []
         self.defparams = []
+        self.assertions = []
         self.ports = []
         self.nets = []
         self.variables = []
@@ -346,6 +353,7 @@ def _build_module(
     module.typedefs = ctx.typedefs
     module.imports = ctx.imports
     module.defparams = ctx.defparams
+    module.assertions = ctx.assertions
     module.lifetime = _header_lifetime(tree)
     _attach_module_children(module, ctx)
     hoist_local_anonymous_types(module)
@@ -526,6 +534,7 @@ def _update_module_context(
             ctx.typedefs,
             ctx.imports,
             ctx.defparams,
+            ctx.assertions,
         )
         _extract_module_items(child, source_file, items, source_text, callbacks)
 
@@ -547,6 +556,7 @@ def _attach_module_children(module: Module, ctx: _ModuleContext) -> None:
         *ctx.typedefs,
         *ctx.imports,
         *ctx.defparams,
+        *ctx.assertions,
     ):
         child.parent = module
 
@@ -600,6 +610,7 @@ def _build_interface(
     iface.tasks = ctx.tasks
     iface.generate_blocks = ctx.generate_blocks
     iface.defparams = ctx.defparams
+    iface.assertions = ctx.assertions
     iface.lifetime = _header_lifetime(tree)
     _attach_module_children(iface, ctx)
     hoist_local_anonymous_types(iface)
@@ -768,6 +779,14 @@ def _extract_non_declaration_module_item(  # noqa: PLR0912
         _append_optional(items.always_blocks, callbacks.extract_always_construct(node, source_file))
     elif node.data == "always_comb_construct":
         _append_optional(items.always_blocks, callbacks.extract_always_comb_construct(node, source_file))
+    elif node.data == "deferred_immediate_assertion_item":
+        # (`assert final (e);` as a module item: an always_comb running the assertion, IEEE 1800-2017 16.4.)
+        assertion = Tree("immediate_assertion_statement", node.children, meta=node.meta)
+        statement = Tree(
+            "statement", [Tree("procedural_assertion_statement", [assertion], meta=node.meta)], meta=node.meta
+        )
+        comb = Tree("always_comb_construct", [Token("KW_ALWAYS_COMB", "always_comb"), statement], meta=node.meta)
+        _append_optional(items.always_blocks, callbacks.extract_always_comb_construct(comb, source_file))
     elif node.data == "always_ff_construct":
         _append_optional(items.always_blocks, callbacks.extract_always_ff_construct(node, source_file))
     elif node.data == "always_latch_construct":
@@ -788,6 +807,8 @@ def _extract_non_declaration_module_item(  # noqa: PLR0912
         _append_optional(items.generate_blocks, callbacks.extract_case_generate(node, source_file))
     elif node.data == "specify_block":
         items.specify_blocks.append(_extract_specify_block(node, source_file, source_text))
+    elif node.data in ASSERTION_ITEM_NODES:
+        items.assertions.append(extract_assertion_item(node, source_file))
     elif node.data == "typedef_declaration":
         _append_optional(items.typedefs, callbacks.extract_typedef_declaration(node, source_file))
     elif node.data == "import_declaration":

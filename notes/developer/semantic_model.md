@@ -110,7 +110,8 @@ Design
  │    ├── GenvarDecl                (genvar i)
  │    ├── TypedefDecl               (typedef enum/struct/union)
  │    ├── ImportDecl                (import pkg::item)
- │    └── SpecifyBlock              (specify ... endspecify, opaque)
+ │    ├── SpecifyBlock              (specify ... endspecify, opaque)
+ │    └── AssertionItem             (assert property, property, sequence; opaque)
  ├── Interface                      (SV interface declarations)
  │    └── Modport / ModportPort
  └── Package                        (SV package declarations)
@@ -159,6 +160,7 @@ for all design content.
 | `lifetime` | `str \| None` | `module automatic` / `module static`: the default lifetime of its tasks and functions (`None`: not written, static) |
 | `generate_blocks` | `list[...]` | Generate for/if/case + genvar decls |
 | `specify_blocks` | `list[SpecifyBlock]` | Specify timing blocks (opaque) |
+| `assertions` | `list[AssertionItem]` | Concurrent assertions, property/sequence declarations, `default disable iff` (opaque) |
 | `typedefs` | `list[TypedefDecl]` | typedef/enum/struct/union declarations |
 | `imports` | `list[ImportDecl]` | SV package import statements |
 | `interface_instances` | `list[tuple[str, Interface]]` | Interface instances `(instance_name, interface)` |
@@ -423,6 +425,36 @@ Generate constructs create hardware parametrically at elaboration time.
 The `body` of each generate construct is a `GenerateBlock` containing any
 valid module items — nets, instances, assigns, always blocks, or further
 nested generate constructs.
+
+---
+
+## Assertions
+
+IEEE 1800-2017 16 (`model/assertions.py`).
+
+- `ImmediateAssertion` (a statement): `[label:] assert|assume|cover [#0|final]
+  (condition) [pass] [else fail]`. It subclasses `IfStatement`
+  (`then_body` = pass, `else_body` = fail, `None` when not written), so every
+  pass and analysis handles it as an if; `kind`, `label` and `deferral`
+  (`None`, `"#0"`, `"final"`) say what was written. The simulator lowers it to
+  a plain if whose else is a bare `$error` when none was written (Icarus'
+  report); deferred assertions run as immediate ones. A deferred assertion
+  written as a module item (`assert final (e);`) becomes an `always_comb`
+  block whose body is the assertion.
+- `AssertionItem` (in `Module.assertions` and generate block items): a
+  concurrent assertion (`assert`/`assume`/`cover`/`restrict property`, `cover
+  sequence`), a `property` or `sequence` declaration, or `default disable
+  iff`, kept opaque: `kind`, `name` (label or declared name) and
+  `source_text` (as written, after preprocessing). The emitters write
+  declarations after the nets and variables and assertions at the end,
+  moving continuation lines with the item.
+- `ProceduralAssertion` (a statement): a concurrent assertion inside an
+  always or initial block, an empty `SeqBlock` with `kind` and
+  `source_text`.
+
+Concurrent assertions are not checked in simulation (logged once per module
+at info level). The property grammar is permissive (operands joined by
+operators, no precedence) since nothing evaluates it.
 
 ---
 

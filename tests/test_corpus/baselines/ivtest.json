@@ -1892,25 +1892,25 @@
   "ivltests/br1027d": {
    "parse": null,
    "modules": {
-    "test": "error"
+    "test": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/br1027f": {
    "parse": null,
    "modules": {
-    "test": "error"
+    "test": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/br1029a": {
@@ -2432,7 +2432,7 @@
    }
   },
   "ivltests/br988": {
-   "parse": "VerilogSyntaxError: line 7 col 11: unexpected ':', expected '#', '(', '::' or an identifier",
+   "parse": "VerilogSyntaxError: line 7 col 13: unexpected 'inner', expected 'assert', 'assume', 'cover' or 'restrict'",
    "modules": {}
   },
   "ivltests/br990": {
@@ -2538,12 +2538,20 @@
    }
   },
   "ivltests/br_gh105a": {
-   "parse": "VerilogSyntaxError: line 7 col 3: undefined macro `define",
+   "parse": "VerilogSyntaxError: line 8 col 33: unexpected ';'",
    "modules": {}
   },
   "ivltests/br_gh105b": {
-   "parse": "VerilogSyntaxError: line 14 col 3: undefined macro `ifdef",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/br_gh11": {
    "parse": null,
@@ -3547,7 +3555,7 @@
    "modules": {}
   },
   "ivltests/br_gh435": {
-   "parse": "VerilogSyntaxError: line 10 col 10: unexpected end of file, expected '++', '--', '.', '::', '<=', '=' or '['",
+   "parse": "VerilogSyntaxError: line 10 col 10: unexpected end of file, expected '++', '--', '.', ':', '::', '<=', '=' or '['",
    "modules": {}
   },
   "ivltests/br_gh436": {
@@ -11135,13 +11143,13 @@
   "ivltests/pr1682887": {
    "parse": null,
    "modules": {
-    "tb": "error"
+    "tb": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/pr1687193": {
@@ -13224,7 +13232,7 @@
    "modules": {}
   },
   "ivltests/pr2002443": {
-   "parse": "VerilogSyntaxError: line 7 col 1: undefined macro `ifdef",
+   "parse": null,
    "modules": {}
   },
   "ivltests/pr2011429": {
@@ -14103,11 +14111,11 @@
    }
   },
   "ivltests/pr2257003": {
-   "parse": "VerilogSyntaxError: line 10 col 11: unexpected ':', expected '#', '(', '::', '[' or an identifier",
+   "parse": "VerilogSyntaxError: line 10 col 13: unexpected 'a', expected 'assert', 'assume', 'cover' or 'restrict'",
    "modules": {}
   },
   "ivltests/pr2257003b": {
-   "parse": "VerilogSyntaxError: line 4 col 11: unexpected ':', expected '#', '(', '::', '[' or an identifier",
+   "parse": "VerilogSyntaxError: line 4 col 13: unexpected 'a', expected 'assert', 'assume', 'cover' or 'restrict'",
    "modules": {}
   },
   "ivltests/pr2270035": {
@@ -21042,12 +21050,16 @@
    }
   },
   "ivltests/sv_immediate_assert": {
-   "parse": "VerilogSyntaxError: line 8 col 18: unexpected 'else', expected ';'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   }
   },
   "ivltests/sv_immediate_assume": {
-   "parse": "VerilogSyntaxError: line 8 col 18: unexpected 'else', expected ';'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   }
   },
   "ivltests/sv_macro": {
    "parse": null,
@@ -23524,7 +23536,7 @@
    }
   },
   "ivltests/wait_fork": {
-   "parse": "VerilogSyntaxError: line 23 col 10: unexpected 'fork', expected '(', '++', '--', '.', '::', '<=', '=' or '['",
+   "parse": "VerilogSyntaxError: line 23 col 10: unexpected 'fork'",
    "modules": {}
   },
   "ivltests/wild_cmp_const": {

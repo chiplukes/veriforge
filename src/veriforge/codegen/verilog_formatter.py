@@ -28,6 +28,7 @@ from ..model.instances import DefParam, Instance, ParameterBinding, PortConnecti
 from ..model.nets import Net
 from ..model.parameters import Parameter
 from ..model.ports import Port, PortDirection
+from ..model.assertions import ImmediateAssertion, ProceduralAssertion
 from ..model.specify import SpecifyBlock
 from ..model.statements import (
     BlockingAssign,
@@ -72,7 +73,9 @@ from .verilog_emitter import (
     _emit_local_variables,
     _inline_anonymous_types,
     _packages_in_dependency_order,
+    ASSERTION_DECLARATIONS,
     delay_text,
+    emit_assertion_text,
     emit_expression,
     emit_interface,
     emit_intra_timing,
@@ -245,6 +248,9 @@ class VerilogFormatter:
                     item += f"  {t}"
             body.append(item)
 
+        # Property and sequence declarations, `default disable iff` (as written)
+        body.extend(self._assertion_items(module, ind, declarations=True))
+
         # Continuous assigns
         for ca in module.continuous_assigns:
             if self._comments:
@@ -310,6 +316,9 @@ class VerilogFormatter:
                 body.extend(self._leading_comments(sb, ind))
             body.append("")
             body.append(self._specify_block(sb, ind))
+
+        # Concurrent assertions (as written)
+        body.extend(self._assertion_items(module, ind, declarations=False))
 
         if body:
             lines.append("")
@@ -414,6 +423,8 @@ class VerilogFormatter:
 
     def _stmt(self, stmt: Statement, ci: str) -> str:  # noqa: PLR0911, PLR0912
         """Format a statement at indentation *ci*."""
+        if isinstance(stmt, (ImmediateAssertion, ProceduralAssertion)):
+            return _emit_statement(stmt, self._ind, ci)
         if isinstance(stmt, SeqBlock):
             return self._seq_block(stmt, ci)
         if isinstance(stmt, ParBlock):
@@ -975,6 +986,15 @@ class VerilogFormatter:
         if c.kind == "block":
             return f"/* {c.text} */"
         return f"// {c.text}"
+
+    def _assertion_items(self, module: Module, ind: str, *, declarations: bool) -> list[str]:
+        items = [a for a in module.assertions if (a.kind in ASSERTION_DECLARATIONS) == declarations]
+        lines: list[str] = [""] if items else []
+        for item in items:
+            if self._comments:
+                lines.extend(self._leading_comments(item, ind))
+            lines.append(emit_assertion_text(item, ind))
+        return lines
 
     def _leading_comments(self, node: VerilogNode, prefix: str = "") -> list[str]:
         result: list[str] = []

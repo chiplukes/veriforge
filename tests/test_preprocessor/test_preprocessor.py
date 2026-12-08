@@ -854,3 +854,53 @@ class TestLineMap:
     def test_continued_define_keeps_line_count(self):
         src = "`define A \\\n  1 + \\\n  2\nwire w;\n"
         assert preprocess(src).split("\n").index("wire w;") == 3
+
+
+class TestDirectivesInMacroText:
+    """A directive a macro's expansion puts at the start of a line is run (IEEE
+    1800-2017 22.5.1; lowRISC's ASSERT_ERROR: `ifdef UVM inside the macro)."""
+
+    _DEFS = (
+        "`define REPORT(n) \\\n"
+        "`ifdef UVM \\\n"
+        '  uvm_error(`"n`"); \\\n'
+        "`elsif QUIET \\\n"
+        "  ; \\\n"
+        "`else \\\n"
+        '  $error(`"n`", `__LINE__); \\\n'
+        "`endif\n"
+        "`define CHECK(n, p) \\\n"
+        "  n: assert (p) else begin \\\n"
+        "    `REPORT(n) \\\n"
+        "  end\n"
+    )
+
+    @pytest.mark.parametrize(
+        ("defines", "kept", "dropped"),
+        [
+            ({}, '$error("c1", 14);', ["uvm_error", "`"]),  # (`__LINE__: the line of the use)
+            ({"UVM": ""}, 'uvm_error("c1");', ["$error", "`"]),
+            ({"QUIET": ""}, "  ;", ["uvm_error", "$error", "`"]),
+        ],
+    )
+    def test_conditional_in_macro_text(self, defines, kept, dropped):
+        src = self._DEFS + "module m;\n  initial `CHECK(c1, a)\nendmodule\n"
+        out = preprocess(src, defines=defines)
+        assert kept in out
+        for text in dropped:
+            assert text not in out.split("module m;")[1]
+        assert "c1: assert (a) else begin" in out
+
+    def test_lines_after_the_use_keep_their_numbers(self):
+        from veriforge.preprocessor import preprocess_with_line_map
+
+        src = self._DEFS + "module m;\n  `CHECK(c1, a)\n  wire after;\nendmodule\n"
+        text, line_map = preprocess_with_line_map(src)
+        out = text.split("\n")
+        assert line_map.lookup(out.index("  wire after;") + 1) == (None, 15, True)
+        assert line_map.lookup(next(n for n, t in enumerate(out, 1) if "$error" in t)) == (None, 14, False)
+
+    def test_unbalanced_conditional_in_macro_text_is_an_error(self):
+        src = "`define OPEN \\\n`ifdef X \\\n  a\nmodule m;\n`OPEN\nendmodule\n"
+        with pytest.raises(PreprocessorError, match="unterminated"):
+            preprocess(src)

@@ -502,3 +502,28 @@ class TestLintWarningDataclass:
             instance="u1",
         )
         assert w.instance == "u1"
+
+
+def test_signals_read_only_by_assertions_are_used():
+    # (Concurrent assertions are opaque; what they name still counts as read.)
+    src = """\
+module m(input clk, input [69:0] d, output reg [69:0] q);
+    wire seen_by_property, seen_by_assert, seen_in_always, unused;
+    assign seen_by_property = d[0];
+    assign seen_by_assert = d[1];
+    assign seen_in_always = d[2];
+    assign unused = d[3];
+    property p_ok(x); @(posedge clk) x |=> seen_by_property; endproperty
+    a_ok: assert property (p_ok(seen_by_assert));
+    always @(posedge clk) begin
+        q <= d;
+        assert property (seen_in_always);
+    end
+endmodule
+"""
+    from veriforge.analysis.resolver import analyze_design  # noqa: PLC0415
+
+    design = _parse_design(src)
+    analyze_design(design)
+    never_read = {w.signal for w in lint_module(design.modules[0]) if w.code == LintCode.UNUSED}
+    assert never_read == {"unused"}

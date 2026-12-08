@@ -27,6 +27,7 @@ if's body), a top-level one did not leave the function, and ``break`` and
 from __future__ import annotations
 
 import copy
+import logging
 from typing import TYPE_CHECKING, Any
 
 from veriforge.model.behavioral import AlwaysBlock, InitialBlock
@@ -263,36 +264,49 @@ def _mentions(stmt: object, name: str) -> bool:
     return False
 
 
-def lower_immediate_assertions(module: Module) -> Module:
-    """``assert (e);`` (IEEE 1800-2017 16.3, which parses as a call of a task
-    named ``assert``) as ``if (e) ; else $error("Assertion failed");``, in
-    place: an x/z result fails too. Every engine used to skip the call
-    silently; the undeclared-task check then rejected it."""
-    from veriforge.model.expressions import StringLiteral  # noqa: PLC0415
-    from veriforge.model.statements import SystemTaskCall, TaskEnable  # noqa: PLC0415
+def lower_assertions(module: Module) -> Module:
+    """Assertions (IEEE 1800-2017 16), in place, as every engine runs them:
+
+    - an immediate ``assert``/``assume`` (``ImmediateAssertion``) becomes
+      ``if (e) pass; else fail;``, its fail statement a bare ``$error`` when
+      none is written (Icarus' report: the location, time and scope); an
+      x/z result fails too. A ``cover`` becomes ``if (e) pass;``. Deferred
+      assertions (``#0``, ``final``) run as immediate ones.
+    - a concurrent assertion in procedural code (``ProceduralAssertion``)
+      becomes an empty block: concurrent assertions are not checked, and the
+      module's own (``Module.assertions``) are left out. Either is logged
+      once per module, at info level.
+
+    (Before, ``assert (e);`` parsed as a call of a task named ``assert``,
+    lowered here; an assertion with an else branch did not parse.)"""
+    from veriforge.model.assertions import ImmediateAssertion, ProceduralAssertion  # noqa: PLC0415
+    from veriforge.model.statements import SystemTaskCall  # noqa: PLC0415
 
     from .sv_functions import _replace_statements, iter_nodes  # noqa: PLC0415
 
-    declared = {t.name for t in module.tasks}
-    replacements: dict[int, object] = {
-        id(node): IfStatement(
-            node.arguments[0],
-            None,
-            SystemTaskCall("$error", [StringLiteral("Assertion failed")], loc=node.loc),
-            loc=node.loc,
-        )
-        for node in iter_nodes(module, set())
-        if isinstance(node, TaskEnable)
-        and node.task_name == "assert"
-        and "assert" not in declared
-        and len(node.arguments) == 1
-    }
-    if replacements:
+    unchecked = bool(module.assertions)
+    while True:  # (an assertion in another's action block is found on the next pass)
+        replacements: dict[int, object] = {}
+        for node in iter_nodes(module, set()):
+            if isinstance(node, ImmediateAssertion):
+                fail = node.else_body
+                if fail is None and node.kind != "cover":
+                    fail = SystemTaskCall("$error", [], loc=node.loc)
+                replacements[id(node)] = IfStatement(node.condition, node.then_body, fail, loc=node.loc)
+            elif isinstance(node, ProceduralAssertion):
+                replacements[id(node)] = SeqBlock(loc=node.loc)
+                unchecked = True
+        if not replacements:
+            break
         for owner in iter_nodes(module, set()):
             body = getattr(owner, "body", None)
             if isinstance(body, Statement) and id(body) in replacements:
                 owner.body = replacements[id(body)]  # type: ignore[attr-defined]
         _replace_statements(module, replacements, set())
+    if unchecked:
+        logging.getLogger(__name__).info(
+            "%s: concurrent assertions are parsed but not checked in simulation", module.name
+        )
     return module
 
 

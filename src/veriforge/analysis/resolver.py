@@ -12,6 +12,7 @@ Analysis passes (run in order by analyze_design):
 
 from __future__ import annotations
 
+from ..model.assertions import ProceduralAssertion
 from ..model.assignments import ContinuousAssign  # noqa: F401 — used by tests via isinstance
 from ..model.base import VerilogNode
 from ..model.behavioral import AlwaysBlock, InitialBlock
@@ -267,6 +268,8 @@ def analyze_connectivity(design: Design) -> None:
         _analyze_continuous_assigns(module, symbols)
         _analyze_behavioral_blocks(module, symbols)
         _analyze_instance_connections(module, symbols)
+        for item in module.assertions:  # (opaque concurrent assertions: what they name is read)
+            _add_loads_from_names(item.reads, item, symbols)
 
 
 def _clear_connectivity(module: Module) -> None:
@@ -343,6 +346,9 @@ def _analyze_statement(  # noqa: PLR0912
     The block (AlwaysBlock/InitialBlock) is recorded as the source/consumer.
     """
     if stmt is None:
+        return
+    if isinstance(stmt, ProceduralAssertion):
+        _add_loads_from_names(stmt.reads, block, symbols)
         return
 
     if isinstance(stmt, (BlockingAssign, NonblockingAssign)):
@@ -493,6 +499,14 @@ def _add_drivers_from_expression(
     elif isinstance(expr, Concatenation):
         for part in expr.parts:
             _add_drivers_from_expression(part, source, symbols)
+
+
+def _add_loads_from_names(names: frozenset[str], consumer: VerilogNode, symbols: dict[str, VerilogNode]) -> None:
+    """Add a load by *consumer* to each signal of *names* (an opaque assertion's)."""
+    for name in names:
+        sig = _signal_for_name(name, symbols)
+        if sig is not None and not any(existing.consumer is consumer for existing in sig.loads):  # type: ignore[attr-defined]
+            sig.loads.append(Load(consumer=consumer))  # type: ignore[attr-defined]
 
 
 def _add_loads_from_expression(

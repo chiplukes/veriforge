@@ -57,6 +57,7 @@ from ..model.generate import (
     GenvarDecl,
 )
 from ..model.instances import WILDCARD_PORT, DefParam, Instance, ParameterBinding, PortConnection
+from ..model.assertions import AssertionItem, ImmediateAssertion, ProceduralAssertion
 from ..model.specify import SpecifyBlock
 from ..model.sv_types import EnumType, StructType, TypedefDecl, UnionType
 from ..model.interface import Interface, Modport
@@ -387,6 +388,9 @@ def _emit_module(module: Module, *, indent: str, emit_comments: bool) -> str:  #
                 item += f"  {trailing}"
         body_items.append(item)
 
+    # Property and sequence declarations, `default disable iff` (as written)
+    body_items.extend(_emit_assertion_items(module, indent, emit_comments, declarations=True))
+
     # Continuous assigns
     folded_ids = {id(ca): net for net, ca in folded.values()}
     for ca in module.continuous_assigns:
@@ -466,6 +470,9 @@ def _emit_module(module: Module, *, indent: str, emit_comments: bool) -> str:  #
             body_items.extend(_emit_leading_comments(sb, indent))
         body_items.append("")  # blank line before specify
         body_items.append(_emit_specify_block(sb, indent))
+
+    # Concurrent assertions (as written)
+    body_items.extend(_emit_assertion_items(module, indent, emit_comments, declarations=False))
 
     if isinstance(module, Interface):
         if module.modports:
@@ -1555,7 +1562,9 @@ def _emit_statement(  # noqa: PLR0911, PLR0912
     """
     prefix = "" if inline else current_indent
 
-    if isinstance(stmt, SeqBlock):
+    if isinstance(stmt, ProceduralAssertion):
+        return emit_assertion_text(stmt, current_indent, prefix)
+    elif isinstance(stmt, SeqBlock):
         return _emit_seq_block(stmt, indent, current_indent, prefix)
     elif isinstance(stmt, ParBlock):
         return _emit_par_block(stmt, indent, current_indent, prefix)
@@ -1563,6 +1572,8 @@ def _emit_statement(  # noqa: PLR0911, PLR0912
         return f"{prefix}{_emit_blocking_assign(stmt)};"
     elif isinstance(stmt, NonblockingAssign):
         return f"{prefix}{emit_lhs(stmt.lhs)} <= {emit_intra_timing(stmt)}{emit_expression(stmt.rhs)};"
+    elif isinstance(stmt, ImmediateAssertion):
+        return _emit_immediate_assertion(stmt, indent, current_indent, prefix)
     elif isinstance(stmt, IfStatement):
         return _emit_if_statement(stmt, indent, current_indent, prefix)
     elif isinstance(stmt, CaseStatement):
@@ -1664,6 +1675,62 @@ def _ends_with_open_if(stmt: Statement | None) -> bool:
     if isinstance(stmt, (ForLoop, WhileLoop, RepeatLoop, ForeverLoop, ForeachLoop)):
         return _ends_with_open_if(stmt.body)
     return False
+
+
+def _emit_immediate_assertion(stmt: ImmediateAssertion, indent: str, current_indent: str, prefix: str) -> str:
+    """``[label:] assert [#0|final] (e) [pass] [else fail]`` (IEEE 1800-2017 16.3)."""
+    label = f"{stmt.label}: " if stmt.label else ""
+    deferral = f" {stmt.deferral}" if stmt.deferral else ""
+    head = f"{prefix}{label}{stmt.kind}{deferral} ({emit_expression(stmt.condition)})"
+    if stmt.then_body is None and stmt.else_body is None:
+        return f"{head};"
+    inner_indent = current_indent + indent
+    lines = [head]
+    if stmt.then_body is not None:
+        if isinstance(stmt.then_body, SeqBlock):
+            lines.append(_emit_statement(stmt.then_body, indent, current_indent))
+        elif stmt.else_body and _ends_with_open_if(stmt.then_body):
+            lines.append(f"{current_indent}begin")
+            lines.append(_emit_statement(stmt.then_body, indent, inner_indent))
+            lines.append(f"{current_indent}end")
+        else:
+            lines.append(_emit_statement(stmt.then_body, indent, inner_indent))
+    if stmt.else_body is not None:
+        body_indent = current_indent if isinstance(stmt.else_body, SeqBlock) else inner_indent
+        lines.append(f"{current_indent}else")
+        lines.append(_emit_statement(stmt.else_body, indent, body_indent))
+    return "\n".join(lines)
+
+
+ASSERTION_DECLARATIONS = frozenset({"property", "sequence", "default disable iff"})
+
+
+def _emit_assertion_items(module: Module, indent: str, emit_comments: bool, *, declarations: bool) -> list[str]:
+    """The module's assertion declarations (property, sequence, ``default
+    disable iff``), to precede their uses, or its concurrent assertions."""
+    items = [a for a in module.assertions if (a.kind in ASSERTION_DECLARATIONS) == declarations]
+    lines: list[str] = [""] if items else []
+    for item in items:
+        if emit_comments:
+            lines.extend(_emit_leading_comments(item, indent))
+        lines.append(emit_assertion_text(item, indent))
+    return lines
+
+
+def emit_assertion_text(
+    item: AssertionItem | ProceduralAssertion, current_indent: str, prefix: str | None = None
+) -> str:
+    """An opaque assertion as written, its first line at *prefix* (default
+    *current_indent*) and its other lines moved with it: each loses the
+    indentation of the item's first line in the source and gains
+    *current_indent*."""
+    first, *rest = item.source_text.strip().splitlines() or [f"/* {item.kind} */"]
+    lines = [f"{current_indent if prefix is None else prefix}{first}"]
+    column = item.loc.column - 1 if item.loc is not None and item.loc.column > 0 else 0
+    for line in rest:
+        lead = len(line) - len(line.lstrip())
+        lines.append(f"{current_indent}{line[min(column, lead) :]}".rstrip())
+    return "\n".join(lines)
 
 
 def _emit_if_statement(stmt: IfStatement, indent: str, current_indent: str, prefix: str) -> str:
@@ -2290,6 +2357,8 @@ def _emit_generate_block_item(item: VerilogNode, indent: str, current_indent: st
         return _emit_task_decl(item, indent, current_indent)
     elif isinstance(item, TypedefDecl):
         return _emit_typedef(item, current_indent)
+    elif isinstance(item, AssertionItem):
+        return emit_assertion_text(item, current_indent)
     return f"{current_indent}/* unknown generate item */;"
 
 

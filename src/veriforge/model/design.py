@@ -13,6 +13,7 @@ from .instances import DefParam, Instance
 from .nets import Net
 from .parameters import Parameter
 from .ports import Port, PortDirection
+from .assertions import AssertionItem
 from .specify import SpecifyBlock
 from .sv_types import TypedefDecl
 from .interface import Modport
@@ -25,6 +26,7 @@ class Module(VerilogNode):  # cm:b2d4f1
 
     __slots__ = (
         "always_blocks",
+        "assertions",
         "attributes",
         "continuous_assigns",
         "defparams",
@@ -74,6 +76,8 @@ class Module(VerilogNode):  # cm:b2d4f1
         self.tasks: list[TaskDecl] = []
         self.generate_blocks: list[GenerateFor | GenerateIf | GenerateCase | GenvarDecl] = []
         self.specify_blocks: list[SpecifyBlock] = []
+        # Concurrent assertions, property/sequence declarations (opaque; model/assertions.py).
+        self.assertions: list[AssertionItem] = []
         self.defparams: list[DefParam] = []
         self.typedefs: list[TypedefDecl] = []
         self.imports: list[ImportDecl] = []
@@ -157,6 +161,7 @@ class Module(VerilogNode):  # cm:b2d4f1
         nodes.extend(self.tasks)
         nodes.extend(self.generate_blocks)
         nodes.extend(self.specify_blocks)
+        nodes.extend(self.assertions)
         nodes.extend(self.defparams)
         return nodes
 
@@ -187,6 +192,8 @@ class Module(VerilogNode):  # cm:b2d4f1
             d["generate_blocks"] = [g.to_dict() for g in self.generate_blocks]
         if self.specify_blocks:
             d["specify_blocks"] = [s.to_dict() for s in self.specify_blocks]
+        if self.assertions:
+            d["assertions"] = [a.to_dict() for a in self.assertions]
         if self.defparams:
             d["defparams"] = [p.to_dict() for p in self.defparams]
         if self.imports:

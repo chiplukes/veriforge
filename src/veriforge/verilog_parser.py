@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from lark import Lark
+from lark import Lark, Token
 from lark.exceptions import UnexpectedInput
 from lark.reconstruct import Reconstructor
 
@@ -74,7 +75,7 @@ class VerilogParser:
 
         netlist = strip_parser_blocking_directives(netlist)
         try:
-            return self.parser.parse(netlist)
+            tree = self.parser.parse(netlist)
         except UnexpectedInput as exc:
             if self._terminals is None:
                 self._terminals = terminal_names(self.parser)
@@ -85,11 +86,33 @@ class VerilogParser:
                 source_file=str(source_file) if source_file is not None else None,
                 line_map=line_map,
             ) from exc
+        attach_assertion_source(tree, netlist)
+        return tree
 
     def reconstruct(self, tree: Any = None) -> str:
         """Reconstruct Verilog source text from a parse tree."""
         new_verilog = Reconstructor(self.parser, term_subs=_FILTERED_TERMINAL_TEXT).reconstruct(tree)
         return new_verilog
+
+
+# Parse-tree nodes kept as their source text (concurrent assertions, property
+# and sequence declarations; model/assertions.py), and a cheap test for them.
+_OPAQUE_ASSERTION_NODES = frozenset(
+    {"concurrent_assertion_item", "procedural_assertion_statement", "assertion_item_declaration", "default_disable_iff"}
+)
+_ASSERTION_WORDS = re.compile(r"\b(?:property|sequence|iff)\b")
+ASSERTION_SOURCE = "ASSERTION_SOURCE"
+
+
+def attach_assertion_source(tree: Any, text: str) -> None:  # cm:1f6c3a
+    """Append the source text of each opaque assertion node of *tree* (parsed
+    from *text*) to its children, as an ``ASSERTION_SOURCE`` token: the model
+    builder keeps it, since the tree has lost the anonymous tokens."""
+    if not _ASSERTION_WORDS.search(text):
+        return
+    for node in tree.iter_subtrees():
+        if node.data in _OPAQUE_ASSERTION_NODES and not node.meta.empty:
+            node.children.append(Token(ASSERTION_SOURCE, text[node.meta.start_pos : node.meta.end_pos]))
 
 
 # Text for the grammar's filtered-out regex terminals, which the reconstructor

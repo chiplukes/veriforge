@@ -271,6 +271,10 @@ module_or_generate_item: attribute_instance* module_or_generate_item_declaration
     | attribute_instance* always_latch_construct
     | attribute_instance* loop_generate_construct
     | attribute_instance* conditional_generate_construct
+    | attribute_instance* concurrent_assertion_item
+    | attribute_instance* deferred_immediate_assertion_item
+    | attribute_instance* assertion_item_declaration
+    | default_disable_iff
     | import_declaration
     | dpi_import_export
 
@@ -697,7 +701,7 @@ sv_type_declaration: SV_TYPE_NAME dimension* sv_type_var_id ("," sv_type_var_id)
     | scoped_identifier dimension* sv_type_var_id ("," sv_type_var_id)* ";"
 // A type name is never a keyword: with an initializer allowed, `assign y = q;`
 // would otherwise also parse as a declaration of `y` with type `assign`.
-SV_TYPE_NAME: /(?!(?:const|var|pulsestyle_ondetect|pulsestyle_onevent|noshowcancelled|showcancelled|always_latch|endinterface|endprimitive|always_comb|endfunction|endgenerate|macromodule|endpackage|endspecify|localparam|always_ff|automatic|endconfig|endmodule|interface|kw_notif1|parameter|primitive|specparam|deassign|defparam|endtable|function|generate|instance|priority|pulldown|realtime|rtranif0|rtranif1|scalared|shortint|unsigned|vectored|default|disable|endcase|endtask|forever|include|initial|final|static|integer|liblist|library|longint|modport|negedge|package|posedge|release|specify|strong0|strong1|supply0|supply1|tranif0|tranif1|typedef|unique0|always|assign|bufif0|bufif1|config|design|export|genvar|highz0|highz1|ifnone|import|inside|medium|module|notif0|output|packed|pullup|repeat|return|break|continue|signed|struct|triand|trireg|unique|begin|casex|casez|event|force|inout|input|large|logic|pull0|pull1|rcmos|rnmos|rpmos|rtran|small|table|trior|union|uwire|weak0|weak1|while|byte|case|cell|cmos|edge|else|enum|fork|join_any|join_none|join|nand|nmos|pmos|real|task|time|tran|tri0|tri1|void|wait|wand|wire|xnor|and|bit|buf|end|for|int|nor|not|reg|tri|use|wor|xor|if|or)(?![a-zA-Z0-9_$]))[a-zA-Z_][a-zA-Z0-9_$]*/
+SV_TYPE_NAME: /(?!(?:assert|assume|cover|restrict|property|endproperty|sequence|endsequence|const|var|pulsestyle_ondetect|pulsestyle_onevent|noshowcancelled|showcancelled|always_latch|endinterface|endprimitive|always_comb|endfunction|endgenerate|macromodule|endpackage|endspecify|localparam|always_ff|automatic|endconfig|endmodule|interface|kw_notif1|parameter|primitive|specparam|deassign|defparam|endtable|function|generate|instance|priority|pulldown|realtime|rtranif0|rtranif1|scalared|shortint|unsigned|vectored|default|disable|endcase|endtask|forever|include|initial|final|static|integer|liblist|library|longint|modport|negedge|package|posedge|release|specify|strong0|strong1|supply0|supply1|tranif0|tranif1|typedef|unique0|always|assign|bufif0|bufif1|config|design|export|genvar|highz0|highz1|ifnone|import|inside|medium|module|notif0|output|packed|pullup|repeat|return|break|continue|signed|struct|triand|trireg|unique|begin|casex|casez|event|force|inout|input|large|logic|pull0|pull1|rcmos|rnmos|rpmos|rtran|small|table|trior|union|uwire|weak0|weak1|while|byte|case|cell|cmos|edge|else|enum|fork|join_any|join_none|join|nand|nmos|pmos|real|task|time|tran|tri0|tri1|void|wait|wand|wire|xnor|and|bit|buf|end|for|int|nor|not|reg|tri|use|wor|xor|if|or)(?![a-zA-Z0-9_$]))[a-zA-Z_][a-zA-Z0-9_$]*/
 // SUPPORT: YES
 sv_type_var_id: VARIABLE_IDENTIFIER dimension* ( "=" expression )?  // `n_t s = '{a: 1, b: 2};` (IEEE: any expression)
 
@@ -1222,7 +1226,7 @@ _lifetime: KW_STATIC | KW_AUTOMATIC
 // plain IDENTIFIER, a function's scalar `input j;` also parsed as a local
 // variable `j` of "type" `input`, so the argument was never bound, and (once
 // a function body could be empty) `return x;` as a variable `x` of type `return`.
-TYPE_IDENTIFIER: /(?!(?:ref|const|var|pulsestyle_ondetect|pulsestyle_onevent|noshowcancelled|showcancelled|always_latch|endinterface|endprimitive|always_comb|endfunction|endgenerate|macromodule|endpackage|endspecify|localparam|always_ff|automatic|endconfig|endmodule|interface|kw_notif1|parameter|primitive|specparam|deassign|defparam|endtable|function|generate|instance|priority|pulldown|realtime|rtranif0|rtranif1|scalared|shortint|unsigned|vectored|default|disable|endcase|endtask|forever|include|initial|final|static|integer|liblist|library|longint|modport|negedge|package|posedge|release|specify|strong0|strong1|supply0|supply1|tranif0|tranif1|typedef|unique0|always|assign|bufif0|bufif1|config|design|export|genvar|highz0|highz1|ifnone|import|inside|medium|module|notif0|output|packed|pullup|repeat|return|break|continue|signed|struct|triand|trireg|unique|begin|casex|casez|event|force|inout|input|large|logic|pull0|pull1|rcmos|rnmos|rpmos|rtran|small|table|trior|union|uwire|weak0|weak1|while|byte|case|cell|cmos|edge|else|enum|fork|join_any|join_none|join|nand|nmos|pmos|real|task|time|tran|tri0|tri1|void|wait|wand|wire|xnor|and|bit|buf|end|for|int|nor|not|reg|tri|use|wor|xor|if|or)(?![a-zA-Z0-9_$]))[a-zA-Z_][a-zA-Z0-9_$]*/
+TYPE_IDENTIFIER: /(?!(?:assert|assume|cover|restrict|property|endproperty|sequence|endsequence|ref|const|var|pulsestyle_ondetect|pulsestyle_onevent|noshowcancelled|showcancelled|always_latch|endinterface|endprimitive|always_comb|endfunction|endgenerate|macromodule|endpackage|endspecify|localparam|always_ff|automatic|endconfig|endmodule|interface|kw_notif1|parameter|primitive|specparam|deassign|defparam|endtable|function|generate|instance|priority|pulldown|realtime|rtranif0|rtranif1|scalared|shortint|unsigned|vectored|default|disable|endcase|endtask|forever|include|initial|final|static|integer|liblist|library|longint|modport|negedge|package|posedge|release|specify|strong0|strong1|supply0|supply1|tranif0|tranif1|typedef|unique0|always|assign|bufif0|bufif1|config|design|export|genvar|highz0|highz1|ifnone|import|inside|medium|module|notif0|output|packed|pullup|repeat|return|break|continue|signed|struct|triand|trireg|unique|begin|casex|casez|event|force|inout|input|large|logic|pull0|pull1|rcmos|rnmos|rpmos|rtran|small|table|trior|union|uwire|weak0|weak1|while|byte|case|cell|cmos|edge|else|enum|fork|join_any|join_none|join|nand|nmos|pmos|real|task|time|tran|tri0|tri1|void|wait|wand|wire|xnor|and|bit|buf|end|for|int|nor|not|reg|tri|use|wor|xor|if|or)(?![a-zA-Z0-9_$]))[a-zA-Z_][a-zA-Z0-9_$]*/
 
 // BNF: list_of_block_variable_identifiers ::= block_variable_type { , block_variable_type }
 // PRIORITY: HIGH
@@ -2030,6 +2034,7 @@ statement: attribute_instance* blocking_assignment ";"
     | attribute_instance* return_statement
     | attribute_instance* break_statement
     | attribute_instance* continue_statement
+    | attribute_instance* procedural_assertion_statement
 
 // SV: return_statement ::= return [ expression ] ;
 // PRIORITY: MEDIUM
@@ -2105,6 +2110,7 @@ matched_statement: attribute_instance* blocking_assignment ";"
     | attribute_instance* return_statement
     | attribute_instance* break_statement
     | attribute_instance* continue_statement
+    | attribute_instance* matched_procedural_assertion_statement
 
 // PRIORITY: MEDIUM
 // SYNTHESIZABLE: YES
@@ -2334,6 +2340,224 @@ system_task_argument: expression?
 // EXAMPLE: my_task(arg1, arg2);
 // SUPPORT: YES
 task_enable: hierarchical_task_identifier ( "(" ( expression ( "," expression )* )? ")" )? ";"  // (`t();` too)
+
+// SECTION: 1800-2017 16 Assertions
+// Immediate assertions (16.3, 16.4) are modeled and simulated: a failing
+// `assert`/`assume` without an else branch reports an error. Concurrent
+// assertions (16.5-16.17), and property and sequence declarations, are
+// parsed and kept as their source text: simulation does not check them.
+// The property grammar is permissive (a flat list of operands and
+// operators, no precedence): it accepts what IEEE allows in RTL and is
+// not used to evaluate anything.
+
+// SV: immediate_assertion_statement ::= [ block_identifier : ] ( assert | assume ) [ #0 | final ] ( expression ) action_block
+//     | [ block_identifier : ] cover [ #0 | final ] ( expression ) statement_or_null
+// PRIORITY: HIGH
+// SYNTHESIZABLE: NO
+// EXAMPLE: assert (a == b);
+// EXAMPLE: chk: assert (a) else $error("bad");
+// EXAMPLE: assume #0 (a) $display("ok"); else $fatal(1, "bad");
+// EXAMPLE: cover final (a && b) hits = hits + 1;
+// SUPPORT: YES
+immediate_assertion_statement: _assertion_label? (KW_ASSERT | KW_ASSUME) assertion_deferral? "(" expression ")" assertion_action_block
+    | _assertion_label? KW_COVER assertion_deferral? "(" expression ")" statement_or_null
+// Matched variant (see "Dangling-else disambiguation" above
+// `statement_or_null`): an assertion is matched when it has an else.
+matched_immediate_assertion_statement: _assertion_label? (KW_ASSERT | KW_ASSUME) assertion_deferral? "(" expression ")" matched_assertion_action_block -> immediate_assertion_statement
+    | _assertion_label? KW_COVER assertion_deferral? "(" expression ")" matched_statement_or_null -> immediate_assertion_statement
+
+_assertion_label: BLOCK_IDENTIFIER ":"
+
+// SV: deferred_immediate_assertion_item ::= [ block_identifier : ] deferred_immediate_assertion_statement (16.4)
+// A module item; it checks its condition as an always_comb would.
+// PRIORITY: LOW
+// SYNTHESIZABLE: NO
+// EXAMPLE: assert final (a != 0);
+// EXAMPLE: c0: cover #0 (a && b);
+// SUPPORT: YES
+deferred_immediate_assertion_item: _assertion_label? (KW_ASSERT | KW_ASSUME) assertion_deferral "(" expression ")" assertion_action_block
+    | _assertion_label? KW_COVER assertion_deferral "(" expression ")" statement_or_null
+
+// SV: deferred_immediate_assertion: #0 (observed) or final (16.4)
+// PRIORITY: LOW
+// SYNTHESIZABLE: NO
+// EXAMPLE: #0
+// EXAMPLE: final
+// SUPPORT: YES
+assertion_deferral: "#" "0"
+    | KW_FINAL
+
+// SV: action_block ::= statement_or_null | [ statement ] else statement_or_null
+// PRIORITY: HIGH
+// SYNTHESIZABLE: NO
+// EXAMPLE: ;
+// EXAMPLE: else $error("bad");
+// EXAMPLE: $display("ok"); else $error("bad");
+// SUPPORT: YES
+assertion_action_block: statement_or_null
+    | matched_statement_or_null? KW_ELSE statement_or_null
+matched_assertion_action_block: matched_statement_or_null? KW_ELSE matched_statement_or_null -> assertion_action_block
+
+// SV: concurrent_assertion_item ::= [ block_identifier : ] concurrent_assertion_statement
+// PRIORITY: HIGH
+// SYNTHESIZABLE: NO
+// EXAMPLE: assert property (@(posedge clk) req |-> ##[1:3] ack);
+// EXAMPLE: a_ok: assert property (@(posedge clk) disable iff (!rst_n) a |=> b) else $error("a");
+// EXAMPLE: cover property (@(posedge clk) $rose(start) ##1 done[*2]);
+// EXAMPLE: restrict property (@(posedge clk) mode == 2'd1);
+// SUPPORT: YES
+concurrent_assertion_item: _assertion_label? concurrent_assertion_statement
+
+// SV: concurrent_assertion_statement ::= assert property ( property_spec ) action_block
+//     | assume property ( property_spec ) action_block
+//     | cover property ( property_spec ) statement_or_null
+//     | cover sequence ( [clocking_event] [disable iff ( expression )] sequence_expr ) statement_or_null
+//     | restrict property ( property_spec ) ;
+// PRIORITY: HIGH
+// SYNTHESIZABLE: NO
+// EXAMPLE: assume property (@(posedge clk) !(a && b));
+// EXAMPLE: cover sequence (@(posedge clk) a ##1 b);
+// SUPPORT: YES
+concurrent_assertion_statement: (KW_ASSERT | KW_ASSUME) KW_PROPERTY "(" property_spec ")" assertion_action_block
+    | KW_COVER (KW_PROPERTY | KW_SEQUENCE) "(" property_spec ")" statement_or_null
+    | KW_RESTRICT KW_PROPERTY "(" property_spec ")" ";"
+matched_concurrent_assertion_statement: (KW_ASSERT | KW_ASSUME) KW_PROPERTY "(" property_spec ")" matched_assertion_action_block -> concurrent_assertion_statement
+    | KW_RESTRICT KW_PROPERTY "(" property_spec ")" ";" -> concurrent_assertion_statement
+
+// SV: assertion statements in procedural code (16.14.6): immediate, or a
+// concurrent assertion that takes its clock from the always block
+// PRIORITY: HIGH
+// SYNTHESIZABLE: NO
+// EXAMPLE: assert (q == d);
+// EXAMPLE: p_ok: assert property (a |-> b);
+// SUPPORT: YES
+procedural_assertion_statement: immediate_assertion_statement
+    | _assertion_label? concurrent_assertion_statement
+matched_procedural_assertion_statement: matched_immediate_assertion_statement -> procedural_assertion_statement
+    | _assertion_label? matched_concurrent_assertion_statement -> procedural_assertion_statement
+
+// SV: assertion_item_declaration ::= property_declaration | sequence_declaration
+// PRIORITY: MEDIUM
+// SYNTHESIZABLE: NO
+// EXAMPLE: property p_handshake; @(posedge clk) req |-> ##[1:4] ack; endproperty
+// EXAMPLE: sequence s_burst(n); valid[*n] ##1 last; endsequence : s_burst
+// SUPPORT: YES
+assertion_item_declaration: property_declaration
+    | sequence_declaration
+
+// SV: property_declaration ::= property property_identifier [ ( [ property_port_list ] ) ] ;
+//     { assertion_variable_declaration } property_spec [ ; ] endproperty [ : property_identifier ]
+// PRIORITY: MEDIUM
+// SYNTHESIZABLE: NO
+// EXAMPLE: property p(logic a, b = 1'b1); a |-> b; endproperty
+// SUPPORT: YES
+property_declaration: KW_PROPERTY IDENTIFIER assertion_ports? ";" property_spec ";"? KW_ENDPROPERTY _END_LABEL?
+
+// SV: sequence_declaration ::= sequence sequence_identifier [ ( [ sequence_port_list ] ) ] ;
+//     { assertion_variable_declaration } sequence_expr [ ; ] endsequence [ : sequence_identifier ]
+// PRIORITY: MEDIUM
+// SYNTHESIZABLE: NO
+// EXAMPLE: sequence s; @(posedge clk) a ##1 b; endsequence
+// SUPPORT: YES
+sequence_declaration: KW_SEQUENCE IDENTIFIER assertion_ports? ";" property_spec ";"? KW_ENDSEQUENCE _END_LABEL?
+
+// SV: property_port_list / sequence_port_list (16.8, 16.12): [ local [ input ] ] [ type ] name [ = default ]
+// PRIORITY: LOW
+// SYNTHESIZABLE: NO
+// EXAMPLE: (a, b)
+// EXAMPLE: (logic [3:0] v, int n = 2, sequence s, untyped u)
+// SUPPORT: YES
+assertion_ports: "(" ( assertion_port ( "," assertion_port )* )? ")"
+assertion_port: ( KW_LOCAL KW_INPUT? )? assertion_port_type? range? IDENTIFIER ( "=" expression )?
+assertion_port_type: KW_SEQUENCE
+    | KW_PROPERTY
+    | KW_UNTYPED
+    | ASSERTION_DATA_TYPE
+    | SV_TYPE_NAME
+ASSERTION_DATA_TYPE: /(?:logic|bit|byte|shortint|int|longint|integer|time|real|event)(?![a-zA-Z0-9_$])/
+
+// SV: default disable iff expression_or_dist ; (16.15)
+// PRIORITY: LOW
+// SYNTHESIZABLE: NO
+// EXAMPLE: default disable iff (!rst_n);
+// SUPPORT: YES
+default_disable_iff: KW_DEFAULT KW_DISABLE KW_IFF expression ";"
+
+// SV: property_spec ::= [ clocking_event ] [ disable iff ( expression_or_dist ) ] property_expr
+// PRIORITY: HIGH
+// SYNTHESIZABLE: NO
+// EXAMPLE: @(posedge clk) disable iff (rst) a |-> b
+// EXAMPLE: req |=> !req throughout ack[->1]
+// SUPPORT: YES
+property_spec: event_control? ( KW_DISABLE KW_IFF "(" expression ")" )? property_expr
+
+// SV: property_expr / sequence_expr (16.7, 16.12), flattened: operands
+// joined by implication, delay and property operators
+// PRIORITY: HIGH
+// SYNTHESIZABLE: NO
+// EXAMPLE: a ##1 b[*2:$] ##[0:3] c
+// EXAMPLE: not (a and b) or s_eventually [1:5] c
+// EXAMPLE: if (mode) a |-> b else c
+// EXAMPLE: a until_with b
+// SUPPORT: YES
+property_expr: property_term ( property_operator property_term )*
+property_operator: "|->"
+    | "|=>"
+    | "#-#"
+    | "#=#"
+    | KW_AND
+    | KW_OR
+    | KW_IFF
+    | KW_IMPLIES
+    | KW_UNTIL
+    | KW_S_UNTIL
+    | KW_UNTIL_WITH
+    | KW_S_UNTIL_WITH
+    | KW_THROUGHOUT
+    | KW_WITHIN
+    | KW_INTERSECT
+    | cycle_delay
+property_term: cycle_delay property_term
+    | property_prefix property_term
+    | KW_IF "(" expression ")" property_expr ( KW_ELSE property_term )?
+    | sequence_primary sequence_repetition*
+property_prefix: KW_NOT
+    | ( KW_NEXTTIME | KW_S_NEXTTIME ) ( "[" expression "]" )?
+    | ( KW_ALWAYS | KW_S_ALWAYS | KW_EVENTUALLY | KW_S_EVENTUALLY ) ( "[" cycle_range "]" )?
+    | ( KW_ACCEPT_ON | KW_REJECT_ON | KW_SYNC_ACCEPT_ON | KW_SYNC_REJECT_ON ) "(" expression ")"
+    | event_control
+sequence_primary: expression
+    | "(" property_expr ( "," expression )* ")"
+    | ( KW_STRONG | KW_WEAK | KW_FIRST_MATCH ) "(" property_expr ( "," expression )* ")"
+
+// SV: cycle_delay_range ::= ## constant_primary | ## [ cycle_delay_const_range_expression ] | ##[*] | ##[+]
+// PRIORITY: HIGH
+// SYNTHESIZABLE: NO
+// EXAMPLE: ##1
+// EXAMPLE: ##[1:$]
+// EXAMPLE: ##(DELAY)
+// SUPPORT: YES
+cycle_delay: "##" unsigned_number
+    | "##" IDENTIFIER
+    | "##" "(" expression ")"
+    | "##" "[" cycle_range "]"
+
+// SV: consecutive [* ], goto [-> ] and nonconsecutive [= ] repetition (16.9.2)
+// PRIORITY: MEDIUM
+// SYNTHESIZABLE: NO
+// EXAMPLE: [*3]
+// EXAMPLE: [*]
+// EXAMPLE: [->1:2]
+// EXAMPLE: [=2]
+// EXAMPLE: [+]
+// SUPPORT: YES
+sequence_repetition: "[" "*" cycle_range? "]"
+    | "[" "+" "]"
+    | "[" "->" cycle_range "]"
+    | "[" "=" cycle_range "]"
+cycle_range: expression ( ":" ( expression | "$" ) )?
+    | "*"
+    | "+"
 
 // SECTION: A.7 Specify section
 // SECTION: A.7.1 Specify block declaration
@@ -3899,7 +4123,10 @@ INOUT_PORT_IDENTIFIER: IDENTIFIER
 INPUT_PORT_IDENTIFIER: IDENTIFIER
 INSTANCE_IDENTIFIER: IDENTIFIER
 LIBRARY_IDENTIFIER: IDENTIFIER
-MODULE_IDENTIFIER: IDENTIFIER
+// (Not a keyword that starts a module item: `initial assert (a);` and
+// `assert property (p);` are not module instantiations.)
+MODULE_IDENTIFIER: /(?!(?:assert|assume|cover|restrict|property|sequence|initial|final)(?![a-zA-Z0-9_$]))[a-zA-Z_][a-zA-Z0-9_$]*/
+    | ESCAPED_IDENTIFIER
 MODULE_INSTANCE_IDENTIFIER: IDENTIFIER
 NET_IDENTIFIER: IDENTIFIER
 OUTPUT_PORT_IDENTIFIER: IDENTIFIER
@@ -4086,6 +4313,38 @@ KW_WIRE: /wire(?![a-zA-Z0-9_$])/
 KW_WOR: /wor(?![a-zA-Z0-9_$])/
 KW_XNOR: /xnor(?![a-zA-Z0-9_$])/
 KW_XOR: /xor(?![a-zA-Z0-9_$])/
+// SV assertion keywords (IEEE 1800-2017 16)
+KW_ASSERT: /assert(?![a-zA-Z0-9_$])/
+KW_ASSUME: /assume(?![a-zA-Z0-9_$])/
+KW_COVER: /cover(?![a-zA-Z0-9_$])/
+KW_RESTRICT: /restrict(?![a-zA-Z0-9_$])/
+KW_PROPERTY: /property(?![a-zA-Z0-9_$])/
+KW_ENDPROPERTY: /endproperty(?![a-zA-Z0-9_$])/
+KW_SEQUENCE: /sequence(?![a-zA-Z0-9_$])/
+KW_ENDSEQUENCE: /endsequence(?![a-zA-Z0-9_$])/
+KW_IFF: /iff(?![a-zA-Z0-9_$])/
+KW_IMPLIES: /implies(?![a-zA-Z0-9_$])/
+KW_UNTIL: /until(?![a-zA-Z0-9_$])/
+KW_S_UNTIL: /s_until(?![a-zA-Z0-9_$])/
+KW_UNTIL_WITH: /until_with(?![a-zA-Z0-9_$])/
+KW_S_UNTIL_WITH: /s_until_with(?![a-zA-Z0-9_$])/
+KW_THROUGHOUT: /throughout(?![a-zA-Z0-9_$])/
+KW_WITHIN: /within(?![a-zA-Z0-9_$])/
+KW_INTERSECT: /intersect(?![a-zA-Z0-9_$])/
+KW_NEXTTIME: /nexttime(?![a-zA-Z0-9_$])/
+KW_S_NEXTTIME: /s_nexttime(?![a-zA-Z0-9_$])/
+KW_S_ALWAYS: /s_always(?![a-zA-Z0-9_$])/
+KW_EVENTUALLY: /eventually(?![a-zA-Z0-9_$])/
+KW_S_EVENTUALLY: /s_eventually(?![a-zA-Z0-9_$])/
+KW_ACCEPT_ON: /accept_on(?![a-zA-Z0-9_$])/
+KW_REJECT_ON: /reject_on(?![a-zA-Z0-9_$])/
+KW_SYNC_ACCEPT_ON: /sync_accept_on(?![a-zA-Z0-9_$])/
+KW_SYNC_REJECT_ON: /sync_reject_on(?![a-zA-Z0-9_$])/
+KW_STRONG: /strong(?![a-zA-Z0-9_$])/
+KW_WEAK: /weak(?![a-zA-Z0-9_$])/
+KW_FIRST_MATCH: /first_match(?![a-zA-Z0-9_$])/
+KW_LOCAL: /local(?![a-zA-Z0-9_$])/
+KW_UNTYPED: /untyped(?![a-zA-Z0-9_$])/
 
 // SV operator terminals (for genvar iteration)
 OP_INC: "++"

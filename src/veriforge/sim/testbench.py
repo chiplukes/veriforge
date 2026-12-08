@@ -42,7 +42,7 @@ from .display_format import lower_display_args, lower_empty_arguments
 from .reals import from_bits, lower_reals, to_bits
 from .enum_methods import lower_enum_methods
 from .struct_members import lower_struct_member_types
-from .jumps import lower_immediate_assertions, lower_jumps
+from .jumps import lower_assertions, lower_jumps
 from .timed_tasks import inline_timed_tasks
 from .expr_assign import lower_expression_assignments
 from .implication import lower_logical_implications
@@ -290,6 +290,7 @@ class Simulator:  # cm:a5c8f4
             resolve_parameter_signedness(pkg)  # type: ignore[arg-type]  # (their parameters are imported as they are)
         for each in design.modules if design is not None else [module]:
             lower_logical_implications(each)  # (`->`, `<->`: `||`, `==` for every later pass)
+            lower_assertions(each)  # (immediate ones as plain ifs, before any pass rebuilds an if)
             resolve_subprogram_lifetimes(each)  # (`module automatic`: before any pass copies a subprogram)
             resolve_sv_imports(each, design)  # (first: imported enum typedefs, for lower_enum_methods)
             resolve_parameter_signedness(each)  # (after resolve_sv_imports: a value may name a package's)
@@ -300,7 +301,6 @@ class Simulator:  # cm:a5c8f4
             )  # (`i++`, `(a += b)` in expressions; before lower_loops copies conditions)
             lower_loops(each)  # (foreach, do-while)
             lower_jumps(each)  # (return, break, continue; after lower_loops)
-            lower_immediate_assertions(each)
             lower_empty_arguments(each)  # (`$display(a,, b)`; before lower_strings)
             lower_strings(each)  # (makes the string methods ordinary calls)
             lower_dynamic_initializers(each)

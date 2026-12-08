@@ -71,6 +71,8 @@ current detailed story.
 | Interfaces and modports | Supported | Supported | Partial | Partial | Partial | Partial | Partial |
 | Assignment patterns | Supported | Supported | Partial | Partial | Partial | Partial | Limited |
 | Functions and tasks | Supported | Supported | Partial | Partial | Out of scope / Python is preferred | Partial / unsupported | Partial |
+| Immediate assertions (`assert`/`assume`/`cover`, `#0`/`final`) | Supported | Supported | Supported (a failing assert without else reports `$error`) | Supported | Out of scope | Unsupported | Partial |
+| Concurrent assertions, `property`/`sequence`, `default disable iff` | Supported (opaque source text) | Supported (written back as is) | Parsed, not checked | Parsed, not checked | Out of scope | Comment only | Partial |
 | Generate constructs | Supported | Supported | Supported through elaboration | Partial | Out of scope / Python is preferred | Partial / unsupported | Partial |
 | VCD dumping/comparison and external cosim validation | Not applicable / API-oriented | Not applicable | Supported | Partial | Not applicable | Not applicable | Not applicable |
 
@@ -87,6 +89,7 @@ detailed DSL-specific notes.
 | System tasks and common system functions | Supported for common cases | Partial | Converter support is intentionally incremental; `$time`, `$clog2`, `$signed`, and `$unsigned` now map to explicit DSL helpers. |
 | Functions, tasks, generate blocks | Python functions and Python control flow are preferred | Partial / unsupported | Some Verilog constructs are intentionally translated into Python-side patterns rather than direct DSL equivalents; see [`notes/dsl/dsl_conversion_coverage.md`](dsl/dsl_conversion_coverage.md) for manual rewrite guidance. |
 | Specify blocks | Out of scope for DSL construction | Unsupported | Parsed/emitted opaquely elsewhere. |
+| Assertions | Out of scope | Unsupported | An immediate assertion fails the generated code (`unsupported(...)`); concurrent ones become `# UNSUPPORTED` comments. |
 
 ## Hierarchy refactor and editor support
 
@@ -107,7 +110,8 @@ detailed DSL-specific notes.
 | Specify timing execution | Out of scope | Specify blocks may be parsed and emitted opaquely, but timing semantics are not executed. |
 | Gate / UDP / config-library source text | Partial / parse-oriented | Not the main RTL-oriented execution target. |
 | Full strength and tristate resolution | Partial / low priority | Modern internal RTL often avoids this style. |
-| SV verification features: classes, assertions/SVA, covergroups, constraints/randomize, dynamic arrays, queues, bind, program blocks | Out of scope | These are outside the current RTL-oriented subset. Parsing one gives an error naming the construct at its location (`UNSUPPORTED_CONSTRUCTS` in `src/veriforge/syntax_errors.py`). |
+| SV verification features: classes, covergroups, constraints/randomize, dynamic arrays, queues, bind, program blocks, clocking blocks, checkers | Out of scope | These are outside the current RTL-oriented subset. Parsing one gives an error naming the construct at its location (`UNSUPPORTED_CONSTRUCTS` in `src/veriforge/syntax_errors.py`). |
+| Checking concurrent assertions (SVA) | Out of scope | Assertions are parsed and written back so RTL that carries them (lowRISC `prim_assert`) works unchanged, but simulation does not evaluate them. |
 
 ## Maintenance rules
 

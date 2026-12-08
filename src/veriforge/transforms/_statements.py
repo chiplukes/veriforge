@@ -9,6 +9,7 @@ import warnings
 
 from lark import Token, Tree
 
+from ..model.assertions import ImmediateAssertion
 from ..model.assignments import ContinuousAssign
 from ..model.base import SourceLocation
 from ..model.behavioral import AlwaysBlock, FinalBlock, InitialBlock, SensitivityType
@@ -42,6 +43,7 @@ from ..model.statements import (
     ContinueStatement,
 )
 from ..model.variables import Variable
+from ._assertions import extract_procedural_assertion
 from ._tree_utils import _collect_real_number_text, _collect_text, _loc_from_tree
 
 BuildExpressionFn = Callable[[Tree, str | None], Expression]
@@ -394,6 +396,11 @@ def _extract_statement_from_tree(  # noqa: PLR0911, PLR0912
         return ReturnStatement(value, loc=_loc_from_tree(tree, source_file))
     if tree.data == "break_statement":
         return BreakStatement(loc=_loc_from_tree(tree, source_file))
+    if tree.data == "procedural_assertion_statement":
+        inner = next(c for c in tree.children if isinstance(c, Tree))
+        if inner.data == "immediate_assertion_statement":
+            return _extract_immediate_assertion(inner, source_file, callbacks)
+        return extract_procedural_assertion(tree, source_file)
     if tree.data == "continue_statement":
         return ContinueStatement(loc=_loc_from_tree(tree, source_file))
 
@@ -542,6 +549,46 @@ def _extract_par_block(
                     statements.append(stmt)
 
     return ParBlock(statements=statements, local_vars=local_vars, name=name, join=join, loc=loc)
+
+
+def _extract_immediate_assertion(
+    tree: Tree,
+    source_file: str | None,
+    callbacks: _StatementCallbacks,
+) -> ImmediateAssertion:
+    """``[label:] assert|assume|cover [#0|final] (e) action_block`` (IEEE 1800-2017 16.3)."""
+    kind = "assert"
+    label: str | None = None
+    deferral: str | None = None
+    condition: Expression = Identifier("?")
+    pass_body: Statement | None = None
+    fail_body: Statement | None = None
+    for child in tree.children:
+        if isinstance(child, Token):
+            if child.type == "BLOCK_IDENTIFIER":
+                label = str(child)
+            elif child.type in ("KW_ASSERT", "KW_ASSUME", "KW_COVER"):
+                kind = str(child)
+        elif child.data == "assertion_deferral":
+            deferral = "final" if child.children else "#0"
+        elif child.data == "expression":
+            condition = callbacks.build_expression(child, source_file)
+        elif child.data in ("statement_or_null", "matched_statement_or_null"):  # (cover)
+            pass_body = _extract_statement_from_tree(child, source_file, callbacks)
+        elif child.data == "assertion_action_block":
+            seen_else = False
+            for part in child.children:
+                if isinstance(part, Token) and part.type == "KW_ELSE":
+                    seen_else = True
+                elif isinstance(part, Tree):
+                    stmt = _extract_statement_from_tree(part, source_file, callbacks)
+                    if seen_else:
+                        fail_body = stmt
+                    else:
+                        pass_body = stmt
+    return ImmediateAssertion(
+        kind, condition, pass_body, fail_body, label=label, deferral=deferral, loc=_loc_from_tree(tree, source_file)
+    )
 
 
 def _extract_conditional_statement(

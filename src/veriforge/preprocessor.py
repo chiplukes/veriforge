@@ -447,7 +447,7 @@ def _process_source(source: str, ctx: _PreprocessContext) -> str:  # noqa: PLR09
                     for _ in range(extra_lines):
                         i += 1
                         emit("", i + 1)
-                expanded = _expand_macros(expanded_line, ctx)
+                expanded = _expand_directives_in(_expand_macros(expanded_line, ctx), ctx)
                 emit(expanded, start, exact=expanded == line)
             i += 1
             continue
@@ -465,7 +465,7 @@ def _process_source(source: str, ctx: _PreprocessContext) -> str:  # noqa: PLR09
                 for _ in range(extra_lines):
                     i += 1
                     emit("", i + 1)  # blank to preserve line numbers
-            expanded = _expand_macros(expanded_line, ctx)
+            expanded = _expand_directives_in(_expand_macros(expanded_line, ctx), ctx)
             emit(expanded, start, exact=expanded == line)
 
         i += 1
@@ -477,6 +477,26 @@ def _process_source(source: str, ctx: _PreprocessContext) -> str:  # noqa: PLR09
         )
 
     return "\n".join(output_lines)
+
+
+# A conditional or define directive starting a line of a macro's expansion.
+_EXPANDED_DIRECTIVE_RE = re.compile(r"^[ \t]*`(?:ifdef|ifndef|elsif|else|endif|define|undef|include)\b", re.MULTILINE)
+
+
+def _expand_directives_in(expanded: str, ctx: _PreprocessContext) -> str:
+    """Run the directives that a macro's expansion put at the start of a line
+    (`` `ifdef UVM ... `else ... `endif `` in lowRISC's ``ASSERT_ERROR``;
+    IEEE 1800-2017 22.5.1): the expansion is preprocessed again as a source
+    of its own, its conditionals balanced within it. Its lines all map to
+    the line of the macro use (the caller records that)."""
+    if "`" not in expanded or not _EXPANDED_DIRECTIVE_RE.search(expanded):
+        return expanded
+    saved = ctx.line_map, ctx.lineno
+    ctx.line_map = []
+    try:
+        return _process_source(expanded, ctx)
+    finally:
+        ctx.line_map, ctx.lineno = saved
 
 
 def _parse_directive(line: str) -> tuple[bool, str, str]:

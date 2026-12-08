@@ -81,13 +81,6 @@ UNSUPPORTED_CONSTRUCTS: tuple[UnsupportedConstruct, ...] = (  # cm:9c3d58
         _TESTBENCH,
     ),
     _c("virtual interfaces", r"\bvirtual\s+(?:interface\s+)?\w+", "IEEE 1800-2017 25.9", _TESTBENCH),
-    _c(
-        "concurrent assertions",
-        r"\b(?:assert|assume|cover|restrict)\s+property\b|\bendproperty\b|\bendsequence\b"
-        r"|^\s*(?:property|sequence)\s+\w+",
-        "IEEE 1800-2017 16",
-        "immediate assert statements are supported",
-    ),
     _c("clocking blocks", r"\b(?:default\s+)?clocking\b|\bendclocking\b", "IEEE 1800-2017 14", _TESTBENCH),
     _c("checkers", r"\bchecker\s+\w+|\bendchecker\b", "IEEE 1800-2017 17", _TESTBENCH),
     _c("bind directives", r"^\s*bind\s+\w+", "IEEE 1800-2017 23.11", "instantiate the module directly"),
@@ -104,9 +97,36 @@ UNSUPPORTED_CONSTRUCTS: tuple[UnsupportedConstruct, ...] = (  # cm:9c3d58
 
 _IDENT = re.compile(r"\\\S+|[A-Za-z_$][\w$]*|'[sS]?[bBoOdDhH]\w*|\d[\w.']*|\S")
 _MACRO_USE = re.compile(r"`([A-Za-z_]\w*)")
+# Compiler directives (IEEE 1800-2017 22), which a macro use can't be named.
+_DIRECTIVES = frozenset(
+    {
+        "define",
+        "undef",
+        "undefineall",
+        "ifdef",
+        "ifndef",
+        "elsif",
+        "else",
+        "endif",
+        "include",
+        "timescale",
+        "resetall",
+        "default_nettype",
+        "celldefine",
+        "endcelldefine",
+        "line",
+        "pragma",
+        "begin_keywords",
+        "end_keywords",
+        "unconnected_drive",
+        "nounconnected_drive",
+    }
+)
 _STRING = re.compile(r'"(?:\\.|[^"\\\n])*"')
 _KEYWORD_RE = re.compile(r"^([a-z_][a-z0-9_]*)\(\?!\[a-zA-Z0-9_\$\]\)$")
 _MAX_EXPECTED = 8
+# (Expected after a label where only an assertion takes one.)
+_ASSERTION_KEYWORDS = frozenset({"'assert'", "'assume'", "'cover'", "'restrict'"})
 
 
 def _readable_terminal(name: str, pattern: Any) -> str | None:
@@ -296,7 +316,11 @@ def from_lark(
         construct, offset, length = found
         message = construct.message
         notes.append(construct.note)
-    elif macro := _MACRO_USE.match(text, offset):
+    elif (macro := _MACRO_USE.match(text, offset)) and macro.group(1) in _DIRECTIVES:
+        length = len(macro.group())
+        message = f"compiler directive {macro.group()} was not processed"
+        notes.append("a directive must start a line, also in a macro's text; or is the file not preprocessed?")
+    elif macro:
         length = len(macro.group())
         message = f"undefined macro {macro.group()}"
         notes.append(f"define it before this line, or pass it as a define ({macro.group(1)}=...)")
@@ -308,6 +332,8 @@ def from_lark(
         expected = _expected(exc, terminals or {})
         if 0 < len(expected) <= _MAX_EXPECTED:
             message += f", expected {_join(expected)}"
+        if expected and set(expected) <= _ASSERTION_KEYWORDS:
+            notes.append("here only an assertion can follow 'name:'; statement labels are not supported")
         if "';'" in expected and found_text != "end of file":
             prev = text[:offset].rstrip()
             line_start = text.rfind("\n", 0, offset) + 1

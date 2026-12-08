@@ -46,13 +46,6 @@ def _error(parser: VerilogParser, text: str) -> VerilogSyntaxError:
         ),
         ("module m;\n  typedef union tagged { int a; } u_t;\nendmodule\n", "tagged unions", 2, 17, "tagged"),
         ("module m;\n  mailbox #(int) mb;\nendmodule\n", "mailboxes, semaphores and process objects", 2, 3, "mailbox"),
-        (
-            "module m;\n  assert property (@(posedge clk) a |-> b);\nendmodule\n",
-            "concurrent assertions",
-            2,
-            3,
-            "assert property",
-        ),
         ("module m;\n  clocking cb @(posedge clk);\n  endclocking\nendmodule\n", "clocking blocks", 2, 3, "clocking"),
         ("nature Voltage;\nendnature\n", "Verilog-AMS", 1, 1, "nature Voltage"),
     ],
