@@ -100,6 +100,12 @@ All 3 engines share primitives from `event_queue.py`:
 - **Assertions** — no engine knows them: `lower_assertions` (sim/jumps.py) makes an immediate assertion a plain
   `if` (a bare `$error` as the default fail action, as Icarus reports it) and a concurrent assertion in procedural
   code an empty block; a module's concurrent assertions are left out (not checked; logged at info level)
+- **`unique`/`priority`** — no engine knows them: `lower_unique_priority` (sim/jumps.py) gives a qualified case or
+  if that has no `default`/final `else` one running `$warning` with Icarus' "value is unhandled for priority or unique
+  case statement" (`unique0` none; overlapping items are not reported, as in Icarus)
+- **Severity messages** — `$info`/`$warning`/`$error`/`$fatal` print Icarus' two lines, `ERROR: file:line: message`
+  and `       Time: t  Scope: top.blk` (`severity.DisplayLog`; the scope is recorded where `%m` is substituted).
+  The time is in delay units: `` `timescale `` is not modeled, so Icarus' time in precision units can differ
 - **Static locals** — no engine knows lifetimes: `materialize_process_locals` gives a static block local with an
   initializer a module variable's initializer (set once, at time 0), and moves a function's static locals
   (`static`, or initialized with no lifetime in a static function) to module variables `__vf_static_<f>__<name>`;

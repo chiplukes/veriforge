@@ -1149,7 +1149,7 @@ def _route_defparams(
     return routed
 
 
-def _pre_apply_param_overrides(
+def _pre_apply_param_overrides(  # noqa: PLR0912
     flat: Module, inst: Instance, sub: Module, defparams: dict[str, Expression] | None = None
 ) -> Module:
     """Apply parameter overrides to *sub* before recursive flatten/generates.
@@ -1160,7 +1160,7 @@ def _pre_apply_param_overrides(
     module-level defaults.
     """
     override_map = _param_override_map(inst, sub, defparams or {}, warn=False)  # _apply_param_overrides warns
-    if not override_map:
+    if not override_map and not any(p.param_type == "type" for p in sub.parameters):
         return sub
 
     # Resolve override expressions using the parent (flat) module's param env
@@ -1174,6 +1174,10 @@ def _pre_apply_param_overrides(
     for param in sub.parameters:
         if param.name in override_map:
             value = override_map[param.name]
+            if param.param_type == "type":  # (the default's typedef, `resolve_builtin_type_parameters`, is not T here)
+                sub.typedefs = [td for td in sub.typedefs if td.name != param.name]
+            if param.param_type == "type" and _alias_builtin_type(sub, param, value, resolve_env, type_aliases):
+                continue  # (`.T(logic [69:0])`)
             if value is not None and not isinstance(value, Literal):
                 try:
                     val = _eval_const_expr(value, resolve_env)
@@ -1203,10 +1207,32 @@ def _pre_apply_param_overrides(
             sub.typedefs.append(copy.deepcopy(parent_td))
             existing_typedefs.add(type_name)
 
+    sub_env = _build_param_env(sub)
+    for param in sub.parameters:  # (a built-in default, `parameter type T = logic [3:0]`)
+        if param.param_type == "type" and param.name not in override_map:
+            _alias_builtin_type(sub, param, param.default_value, sub_env, type_aliases)
+
     if type_aliases:
         _apply_type_aliases(sub, type_aliases)
 
     return sub
+
+
+def _alias_builtin_type(
+    sub: Module, param: Parameter, value: Expression | None, env: dict, type_aliases: dict[str, str]
+) -> bool:
+    """When type parameter *param* of *sub* has a built-in type *value*
+    (evaluated in *env*), alias it to a typedef named after that type and add
+    the typedef to *sub*: the flattened module holds every instance's types
+    in one scope, so a typedef named after the parameter would be every
+    instance's ``T``. True when aliased."""
+    typedef = builtin_type_typedef(None, value, {k: v for k, v in env.items() if isinstance(v, int)})
+    if typedef is None:
+        return False
+    sub.typedefs = [td for td in sub.typedefs if td.name not in (param.name, typedef.name)] + [typedef]
+    type_aliases[param.name] = typedef.name
+    param.default_value = Identifier(typedef.name)
+    return True
 
 
 def _resolved_param_literal_width(param: Parameter, env: dict[str, int | str]) -> int | None:
@@ -1389,6 +1415,61 @@ def _four_state_parameter(
     if prefix:
         scope |= {k[len(prefix) + 1 :]: v for k, v in scope.items() if k.startswith(prefix + ".")}
     return evaluate_constant(param.default_value, parameter_signal_width(param, env), scope)
+
+
+_BUILTIN_TYPE_PREFIX = "__vf_"
+_BUILTIN_VECTOR_TYPES = frozenset({"logic", "bit", "reg"})
+_BUILTIN_TYPES = _BUILTIN_VECTOR_TYPES | frozenset({"int", "integer", "byte", "shortint", "longint", "time"})
+
+
+def builtin_type_typedef(
+    name: str | None, value: Expression | None, env: dict[str, int] | None = None
+) -> TypedefDecl | None:  # cm:9e5a2c
+    """For a type parameter whose value is a built-in type -- ``logic``,
+    ``int``, ``logic [W-1:0]`` (parsed as an expression: a ``RangeSelect`` of
+    ``logic``) -- the typedef ``typedef <value> name;``; None for anything
+    else (a typedef name is an alias, `_apply_type_aliases`). With *env* the
+    range is evaluated, and when *name* is None the typedef is named after
+    the type (``__vf_logic_69_0``), so equal types share it. Before
+    (2026-12-08) such a parameter left every port and signal of its type
+    unresolved: one bit wide, and 0."""
+    from ..codegen.verilog_emitter import emit_expression  # noqa: PLC0415
+    from ..semantics import const_int  # noqa: PLC0415
+
+    if isinstance(value, Identifier) and not value.hierarchy and value.name in _BUILTIN_TYPES:
+        return TypedefDecl(name or f"{_BUILTIN_TYPE_PREFIX}{value.name}", type_ref=value.name)
+    if not (
+        isinstance(value, RangeSelect)
+        and isinstance(value.target, Identifier)
+        and not value.target.hierarchy
+        and value.target.name in _BUILTIN_VECTOR_TYPES
+    ):
+        return None
+    msb, lsb = copy.deepcopy(value.msb), copy.deepcopy(value.lsb)
+    if env is not None:
+        msb_val, lsb_val = const_int(msb, env), const_int(lsb, env)
+        if msb_val is None or lsb_val is None:
+            return None
+        msb, lsb = Literal(msb_val, width=32), Literal(lsb_val, width=32)
+    base = value.target.name
+    if name is None:
+        name = f"{_BUILTIN_TYPE_PREFIX}{base}_{emit_expression(msb)}_{emit_expression(lsb)}".replace("-", "m")
+    type_ref = f"{base} [{emit_expression(msb)}:{emit_expression(lsb)}]"
+    return TypedefDecl(name, type_ref=type_ref, width=Range(msb, lsb))
+
+
+def resolve_builtin_type_parameters(module: Module) -> Module:
+    """Each type parameter of *module* whose default is a built-in type as a
+    typedef of that name (`builtin_type_typedef`), in place, so its ports and
+    signals have the type; an instance's override replaces it when the
+    module is flattened."""
+    names = {td.name for td in module.typedefs}
+    for param in module.parameters:
+        if param.param_type == "type" and param.name not in names:
+            typedef = builtin_type_typedef(param.name, param.default_value)
+            if typedef is not None:
+                module.typedefs.append(typedef)
+    return module
 
 
 def _resolve_type_alias(type_name: str, alias_map: dict[str, str]) -> str:
@@ -2403,6 +2484,8 @@ def _eval_const_expr(expr: Expression, env: dict[str, int | str]) -> int | str:
                 bits_key = f"$bits:{arg.name}"
                 if bits_key in env:
                     return env[bits_key]
+                if not arg.hierarchy and arg.name in INTEGER_ATOM_WIDTHS:  # (`$bits(int)`)
+                    return INTEGER_ATOM_WIDTHS[arg.name]
             # Fall back: try evaluating the argument and returning 32 (integer)
             raise ValueError(f"Cannot resolve $bits({arg}) — unknown type")
         raise ValueError(f"Unsupported system function '{expr.name}' in constant expression")
@@ -2771,6 +2854,10 @@ def _seed_bits_entries(env: dict[str, int | str], module: Module) -> None:
             env[f"$bits:{td.name}"] = INTEGER_ATOM_WIDTHS.get(et.base_type or "int", 1)
             continue
         st = getattr(td, "struct_type", None)
+        atom = (td.type_ref or "").split(" ")[0]
+        if st is None and getattr(td, "union_type", None) is None and atom in INTEGER_ATOM_WIDTHS:
+            env[f"$bits:{td.name}"] = INTEGER_ATOM_WIDTHS[atom]  # (`typedef int t;`: was missing, $bits(t) 1)
+            continue
         if (st is not None and getattr(st, "packed", False)) or getattr(td, "union_type", None) is not None:
             struct_tds.append(td)
 
@@ -3595,6 +3682,10 @@ def _resolve_typedef_widths(module: Module) -> None:
         w = getattr(td, "width", None)
         if w is not None:
             td_width_map[td.name] = w
+            continue
+        atom = (td.type_ref or "").split(" ")[0] if not (td.enum_type or td.struct_type or td.union_type) else ""
+        if atom in INTEGER_ATOM_WIDTHS:  # (`typedef int t;`: t was 1 bit wide)
+            td_width_map[td.name] = Range(Literal(INTEGER_ATOM_WIDTHS[atom] - 1), Literal(0))
             continue
         # Enum typedef: typedef enum logic [N:M] { ... } name_t;
         et = getattr(td, "enum_type", None)

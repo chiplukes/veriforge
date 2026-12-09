@@ -206,6 +206,6 @@ def test_dsl_conversion_reports_assertions():
 
 def test_label_before_a_non_assertion_gets_a_note():
     with pytest.raises(VerilogSyntaxError) as info:
-        parse_text("module m;\n  initial begin\n    lbl: begin end\n  end\nendmodule\n")
+        parse_text("module m;\n  initial begin\n    lbl: x = 1;\n  end\nendmodule\n")
     assert "expected 'assert'" in info.value.message
-    assert any("statement labels are not supported" in n for n in info.value.notes)
+    assert any("only on begin, fork and assertions" in n for n in info.value.notes)

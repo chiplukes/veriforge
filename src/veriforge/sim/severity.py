@@ -22,6 +22,8 @@ from collections.abc import Callable, Iterable
 from veriforge.model.expressions import FunctionCall, Literal, StringLiteral
 from veriforge.model.statements import SystemTaskCall
 
+# The task's scope, recorded where display_format substitutes %m.
+SCOPE_ATTR = "_vf_scope"
 SEVERITIES = {"$info": "INFO", "$warning": "WARNING", "$error": "ERROR", "$fatal": "FATAL"}
 _MARK = "\x1e"
 # Ends the text of a `$write` (no newline) from engines that emit it as a
@@ -48,7 +50,8 @@ def severity_display(task: SystemTaskCall) -> tuple[SystemTaskCall, bool] | None
         fmt, rest = args[0].value, args[1:]
     else:
         fmt, rest = " ".join(["%0d"] * len(args)), args
-    marked = StringLiteral(value=f"{_MARK}{severity[0]}%0d{_SEP}{where}{fmt}")
+    scope = str(task.attributes.get(SCOPE_ATTR, "")).replace("%", "%%")
+    marked = StringLiteral(value=f"{_MARK}{severity[0]}%0d{_SEP}{scope}{_SEP}{where}{fmt}")
     display = SystemTaskCall(
         task_name="$display", arguments=[marked, FunctionCall(name="$time", arguments=[]), *rest], loc=loc
     )
@@ -88,8 +91,9 @@ class DisplayLog(list):
         if i < 0 or i + 1 >= len(text):
             return text
         severity = _BY_LETTER.get(text[i + 1])
-        time_str, sep, message = text[i + 2 :].partition(_SEP)
-        if severity is None or not sep:
+        time_str, sep, rest = text[i + 2 :].partition(_SEP)
+        scope, sep2, message = rest.partition(_SEP)
+        if severity is None or not sep or not sep2:
             return text
         try:
             time = int(time_str)
@@ -99,4 +103,6 @@ class DisplayLog(list):
         self.events.append(event)
         for listener in list(self.listeners):
             listener(*event)
-        return f"{text[:i]}{severity}: {message}"
+        # (Icarus' second line, under the message: `       Time: 3  Scope: top.blk`.)
+        where = f"\n{' ' * (len(severity) + 2)}Time: {time}  Scope: {scope}" if scope else ""
+        return f"{text[:i]}{severity}: {message}{where}"

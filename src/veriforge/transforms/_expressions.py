@@ -25,6 +25,7 @@ from ..model.expressions import (
     Replication,
     StreamingConcatenation,
     StringLiteral,
+    decode_string_escapes,
     TernaryOp,
     UnaryOp,
     WidthCast,
@@ -491,7 +492,7 @@ def _token_to_expression(token: Token, source_file: str | None) -> Expression:
         pass
 
     if text.startswith('"') and text.endswith('"'):
-        return StringLiteral(value=text[1:-1])
+        return StringLiteral(value=decode_string_escapes(text[1:-1]))
 
     return Identifier(name=text)
 
@@ -542,7 +543,7 @@ def _build_string_literal(tree: Tree, source_file: str | None) -> StringLiteral:
     for child in tree.children:
         text = str(child)
         if text.startswith('"') and text.endswith('"'):
-            text = text[1:-1]
+            text = decode_string_escapes(text[1:-1])
         loc = _loc_from_tree(tree, source_file)
         return StringLiteral(value=text, loc=loc)
     return StringLiteral(value="", loc=_loc_from_tree(tree, source_file))
@@ -1327,6 +1328,7 @@ def _build_assignment_pattern(
     named_pairs: list[tuple[str, Expression]] = []
     positional: list[Expression] = []
     default_value: Expression | None = None
+    replication: Expression | None = None
 
     children = list(tree.children)
     index = 0
@@ -1344,6 +1346,8 @@ def _build_assignment_pattern(
             index, expr = _consume_pattern_value(children, index + 1, source_file, callbacks)
             if expr is not None:
                 named_pairs.append((field_name, expr))
+        elif isinstance(child, Tree) and child.data == "pattern_replication_count":
+            replication = callbacks.build_expression(child.children[0], source_file)
         elif isinstance(child, Tree):
             positional.append(callbacks.build_expression(child, source_file))
         index += 1
@@ -1352,6 +1356,7 @@ def _build_assignment_pattern(
         named_pairs=named_pairs if named_pairs else None,
         positional=positional if positional else None,
         default_value=default_value,
+        replication=replication,
         loc=loc,
     )
 

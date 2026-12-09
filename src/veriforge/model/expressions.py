@@ -115,8 +115,62 @@ class Literal(Expression):
         return d
 
 
+_SIMPLE_ESCAPES = {"n": "\n", "t": "\t", "\\": "\\", '"': '"', "v": "\v", "f": "\f", "a": "\a", "\n": ""}
+_OCTAL_DIGITS = "01234567"
+_HEX_DIGITS = "0123456789abcdefABCDEF"
+_MAX_OCTAL_DIGITS = 3
+_MAX_HEX_DIGITS = 2
+
+
+def decode_string_escapes(text: str) -> str:  # cm:3e9b07
+    """The characters a string literal's source text (between the quotes)
+    stands for (IEEE 1800-2017 5.9.1): ``\\n``, ``\\t``, ``\\\\``, ``\\"``,
+    ``\\v``, ``\\f``, ``\\a``, ``\\ddd`` (octal), ``\\xhh``, a backslash before a
+    newline continues the line, and any other escaped character is itself."""
+    if "\\" not in text:
+        return text
+    out: list[str] = []
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if ch != "\\" or i + 1 == len(text):
+            out.append(ch)
+            i += 1
+            continue
+        esc = text[i + 1]
+        if esc in _OCTAL_DIGITS:
+            j = i + 1
+            while j < len(text) and j < i + 1 + _MAX_OCTAL_DIGITS and text[j] in _OCTAL_DIGITS:
+                j += 1
+            out.append(chr(int(text[i + 1 : j], 8) & 0xFF))
+            i = j
+        elif esc == "x" and i + 2 < len(text) and text[i + 2] in _HEX_DIGITS:
+            j = i + 2
+            while j < len(text) and j < i + 2 + _MAX_HEX_DIGITS and text[j] in _HEX_DIGITS:
+                j += 1
+            out.append(chr(int(text[i + 2 : j], 16)))
+            i = j
+        else:
+            out.append(_SIMPLE_ESCAPES.get(esc, esc))
+            i += 2
+    return "".join(out)
+
+
+_ENCODE = {"\n": "\\n", "\t": "\\t", "\\": "\\\\", '"': '\\"'}
+
+
+def encode_string_escapes(value: str) -> str:
+    """Source text (between the quotes) for a string with *value*'s characters:
+    the inverse of :func:`decode_string_escapes`."""
+    return "".join(
+        _ENCODE.get(ch) or (f"\\{ord(ch):03o}" if ord(ch) < 0x20 or ord(ch) == 0x7F else ch)  # noqa: PLR2004
+        for ch in value
+    )
+
+
 class StringLiteral(Expression):
-    """A string literal: "hello" """
+    """A string literal: "hello". ``value`` holds the characters the literal
+    stands for, its escape sequences decoded (:func:`decode_string_escapes`)."""
 
     __slots__ = ("value",)
 
@@ -318,9 +372,13 @@ class StreamingConcatenation(Expression):
 
 
 class AssignmentPattern(Expression):
-    """SystemVerilog assignment pattern: '{field: val, ...} or '{val, ...} or '{default: val}"""
+    """SystemVerilog assignment pattern: '{field: val, ...} or '{val, ...} or '{default: val}
 
-    __slots__ = ("default_value", "named_pairs", "positional")
+    ``'{n{a, b}}`` (IEEE 1800-2017 10.9.1) has ``replication`` n and
+    ``positional`` [a, b]: n copies of them. The simulator expands it once
+    parameter values are known (``sim/sv_functions.expand_pattern_replications``)."""
+
+    __slots__ = ("default_value", "named_pairs", "positional", "replication")
 
     def __init__(
         self,
@@ -328,12 +386,14 @@ class AssignmentPattern(Expression):
         named_pairs: list[tuple[str, Expression]] | None = None,
         positional: list[Expression] | None = None,
         default_value: Expression | None = None,
+        replication: Expression | None = None,
         loc: SourceLocation | None = None,
     ):
         super().__init__(loc=loc)
         self.named_pairs: list[tuple[str, Expression]] = named_pairs or []
         self.positional: list[Expression] | None = positional
         self.default_value: Expression | None = default_value
+        self.replication: Expression | None = replication
 
     def __repr__(self) -> str:
         parts = []
@@ -347,6 +407,8 @@ class AssignmentPattern(Expression):
 
     def _child_nodes(self) -> list[VerilogNode]:
         nodes: list[VerilogNode] = [v for _, v in self.named_pairs]
+        if self.replication is not None:
+            nodes.append(self.replication)
         if self.positional:
             nodes.extend(self.positional)
         if self.default_value is not None:
@@ -361,6 +423,8 @@ class AssignmentPattern(Expression):
             d["positional"] = [v.to_dict() for v in self.positional]
         if self.default_value is not None:
             d["default_value"] = self.default_value.to_dict()
+        if self.replication is not None:
+            d["replication"] = self.replication.to_dict()
         return d
 
 

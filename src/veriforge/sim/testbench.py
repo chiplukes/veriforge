@@ -21,6 +21,7 @@ from veriforge.model.ports import PortDirection
 
 from .elaborate import (
     FINAL_SCOPE_ATTR,
+    resolve_builtin_type_parameters,
     _resolve_top_references,
     _validate_hierarchical_calls,
     resolve_parameter_signedness,
@@ -42,7 +43,7 @@ from .display_format import lower_display_args, lower_empty_arguments
 from .reals import from_bits, lower_reals, to_bits
 from .enum_methods import lower_enum_methods
 from .struct_members import lower_struct_member_types
-from .jumps import lower_assertions, lower_jumps
+from .jumps import lower_assertions, lower_jumps, lower_unique_priority
 from .timed_tasks import inline_timed_tasks
 from .expr_assign import lower_expression_assignments
 from .implication import lower_logical_implications
@@ -52,6 +53,7 @@ from .strings import lower_strings
 from .system_calls import check_system_calls
 from .severity import WRITE_MARK
 from .sv_functions import (
+    expand_pattern_replications,
     lower_array_slices,
     lower_assign_delays,
     is_two_state,
@@ -291,6 +293,9 @@ class Simulator:  # cm:a5c8f4
         for each in design.modules if design is not None else [module]:
             lower_logical_implications(each)  # (`->`, `<->`: `||`, `==` for every later pass)
             lower_assertions(each)  # (immediate ones as plain ifs, before any pass rebuilds an if)
+            lower_unique_priority(each)  # (a violation's $warning, before scope names are substituted)
+            resolve_builtin_type_parameters(each)  # (`parameter type T = logic [3:0]`: a typedef T)
+            expand_pattern_replications(each, final=False)  # (`'{3{x}}`; a parameter count after flattening)
             resolve_subprogram_lifetimes(each)  # (`module automatic`: before any pass copies a subprogram)
             resolve_sv_imports(each, design)  # (first: imported enum typedefs, for lower_enum_methods)
             resolve_parameter_signedness(each)  # (after resolve_sv_imports: a value may name a package's)
@@ -319,6 +324,7 @@ class Simulator:  # cm:a5c8f4
         _resolve_top_references(module)
         _validate_hierarchical_calls(module)
         self._module = module
+        expand_pattern_replications(module, final=True)  # (`'{N{x}}`, with the instance's N)
 
         # Resolve SV package imports on the flattened module (picks up any
         # remaining imports from inlined submodules).

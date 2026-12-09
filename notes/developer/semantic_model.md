@@ -205,7 +205,7 @@ A wire or other net-type declaration: `wire [3:0] bus`, `tri1 enable`.
 | `signed` | `bool` | Signed declaration |
 | `dimensions` | `list[Range]` | Array dimensions: `wire [7:0] mem [0:15]` |
 | `initial_value` | `Expression \| None` | Net initialization |
-| `data_type` | `str \| None` | A data type that isn't a vector: `"real"`/`"realtime"` (`wire real r`, no `width`) or an integer atom (`wire int n`, whose `width` and `signed` follow from it) |
+| `data_type` | `str \| None` | A data type that isn't a vector: `"real"`/`"realtime"` (`wire real r`, no `width`) or an integer atom (`wire int n`, whose `width` and `signed` follow from it). (`wire logic [3:0] x` is a plain net; a net of a user-defined or struct type, `wire s_t w = e`, is a `Variable` of that type plus a `ContinuousAssign` for `e`.) |
 | `drivers` | `list[Driver]` | What drives this net (populated by analysis) |
 | `loads` | `list[Load]` | What reads this net (populated by analysis) |
 
@@ -253,14 +253,14 @@ walked, serialized, and (eventually) evaluated.
 |-------|----------------|------------|
 | `Identifier` | `clk`, `a.b.c` | `name`, `hierarchy`, `resolved` |
 | `Literal` | `8'hFF`, `42`, `4'b1x0z` | `value`, `width`, `base`, `signed`, `is_x`, `is_z`, `original_text` |
-| `StringLiteral` | `"hello"` | `value` |
+| `StringLiteral` | `"hello"` | `value`: the characters, escapes decoded (`"a\\tb"` is a, tab, b; `decode_string_escapes`); the emitter re-escapes |
 | `BinaryOp` | `a + b`, `x == y` | `op`, `left`, `right` |
 | `UnaryOp` | `~a`, `!valid`, `&bus` | `op`, `operand` |
 | `TernaryOp` | `sel ? a : b` | `condition`, `true_expr`, `false_expr` |
 | `AssignExpr` | `i++`, `--i`, `(a += b)` | `target`, `op`, `value`, `prefix` |
 | `Concatenation` | `{a, b, c}` | `parts` |
 | `Replication` | `{4{data}}` | `count`, `value` |
-| `AssignmentPattern` | `'{field: val, ...}` | `named_pairs`, `positional`, `default_value` |
+| `AssignmentPattern` | `'{field: val, ...}`, `'{n{a, b}}` | `named_pairs`, `positional`, `default_value`, `replication` (the n of `'{n{a, b}}`, whose `positional` is [a, b]; the simulator expands it) |
 | `BitSelect` | `bus[3]` | `target`, `index` |
 | `RangeSelect` | `bus[7:4]` | `target`, `msb`, `lsb` |
 | `PartSelect` | `data[i +: 8]` | `target`, `base`, `width`, `direction` |
@@ -359,14 +359,14 @@ form a tree structure that mirrors the source nesting.
 |-------|---------|------------|
 | `BlockingAssign` | `a = b;` | `lhs`, `rhs` |
 | `NonblockingAssign` | `q <= d;` | `lhs`, `rhs` |
-| `IfStatement` | `if (...) ... else ...` | `condition`, `then_body`, `else_body` |
-| `CaseStatement` | `case/casex/casez` | `case_type`, `expression`, `items` |
+| `IfStatement` | `[unique\|unique0\|priority] if (...) ... else ...` | `condition`, `then_body`, `else_body`, `qualifier` (of the whole else-if chain; the chain's inner ifs have none) |
+| `CaseStatement` | `[unique\|unique0\|priority] case/casex/casez` | `case_type`, `expression`, `items`, `qualifier` |
 | `CaseItem` | `2'b01: ...` / `default:` | `values`, `body`, `is_default` |
 | `ForLoop` | `for (i=0; ...)` | `init`, `condition`, `update`, `body` |
 | `WhileLoop` | `while (cond) ...` | `condition`, `body` |
 | `ForeverLoop` | `forever ...` | `body` |
 | `RepeatLoop` | `repeat (n) ...` | `count`, `body` |
-| `SeqBlock` | `begin ... end` | `name`, `statements`, `local_vars` |
+| `SeqBlock` | `begin ... end` | `name` (from `begin : name` or a statement label, `name: begin`), `statements`, `local_vars` |
 | `ParBlock` | `fork ... join` | `name`, `statements`, `local_vars` |
 | `WaitStatement` | `wait (cond) ...` | `condition`, `body` |
 | `DisableStatement` | `disable blk;` | `target` |

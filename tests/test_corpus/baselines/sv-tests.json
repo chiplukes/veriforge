@@ -570,16 +570,22 @@
    }
   },
   "chapter-12/12.4.2--priority_if": {
-   "parse": "VerilogSyntaxError: line 19 col 12: unexpected 'if'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "if_tb": "agree"
+   }
   },
   "chapter-12/12.4.2--unique0_if": {
-   "parse": "VerilogSyntaxError: line 19 col 11: unexpected 'if'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "if_tb": "agree"
+   }
   },
   "chapter-12/12.4.2--unique_if": {
-   "parse": "VerilogSyntaxError: line 19 col 10: unexpected 'if'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "if_tb": "agree"
+   }
   },
   "chapter-12/12.5--case": {
    "parse": null,
@@ -1767,8 +1773,10 @@
    }
   },
   "chapter-22/22.5.1--define-expansion_25": {
-   "parse": "VerilogSyntaxError: line 18 col 32: unexpected 'right'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-22/22.5.1--define-expansion_26": {
    "parse": null,
@@ -1930,7 +1938,7 @@
    }
   },
   "chapter-5/5.10-structure-replication": {
-   "parse": "VerilogSyntaxError: line 16 col 32: unexpected '{'",
+   "parse": "VerilogSyntaxError: line 17 col 26: unexpected '[', expected ',' or ';'",
    "modules": {}
   },
   "chapter-5/5.10-structures": {
@@ -1940,16 +1948,20 @@
    }
   },
   "chapter-5/5.11-arrays": {
-   "parse": "VerilogSyntaxError: line 16 col 35: unexpected '{'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-5/5.11-arrays-key-index": {
    "parse": "VerilogSyntaxError: line 16 col 22: unexpected '[', expected ';'",
    "modules": {}
   },
   "chapter-5/5.11-arrays-replication": {
-   "parse": "VerilogSyntaxError: line 16 col 24: unexpected '{'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-5/5.12-attributes-case": {
    "parse": null,
@@ -2169,8 +2181,10 @@
    }
   },
   "chapter-5/5.9.1-string-special-chars": {
-   "parse": "VerilogSyntaxError: line 21 col 23: unexpected '\"'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-6/6.10--implicit_continuous_assignment": {
    "parse": null,
@@ -3360,12 +3374,16 @@
    }
   },
   "chapter-9/9.3.5--statement_labels_par": {
-   "parse": "VerilogSyntaxError: line 19 col 9: unexpected 'fork', expected 'assert', 'assume', 'cover' or 'restrict'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "block_tb": "agree"
+   }
   },
   "chapter-9/9.3.5--statement_labels_seq": {
-   "parse": "VerilogSyntaxError: line 20 col 9: unexpected 'begin', expected 'assert', 'assume', 'cover' or 'restrict'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "block_tb": "agree"
+   }
   },
   "chapter-9/9.4.1--delay_control": {
    "parse": null,

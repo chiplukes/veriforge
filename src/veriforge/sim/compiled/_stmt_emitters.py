@@ -3405,22 +3405,7 @@ class _StmtEmittersMixin:
 
         while i < len(fmt):
             ch = fmt[i]
-            if ch == "\\" and i + 1 < len(fmt):
-                # Escape sequences
-                nch = fmt[i + 1]
-                if nch == "n":
-                    lines.append(f"{pad}_out_newline(c)")
-                    i += 2
-                elif nch == "t":
-                    lines.append(f"{pad}_out_char(c, 9)  # tab")
-                    i += 2
-                elif nch == "\\":
-                    lines.append(f"{pad}_out_char(c, 92)  # backslash")
-                    i += 2
-                else:
-                    lines.append(f"{pad}_out_char(c, {ord(nch)})")
-                    i += 2
-            elif ch == "%" and i + 1 < len(fmt):
+            if ch == "%" and i + 1 < len(fmt):
                 i += 1
                 signed = fmt[i] == SIGNED_FLAG  # see sim/display_format.py
                 if signed:
@@ -3497,7 +3482,7 @@ class _StmtEmittersMixin:
                 if left and len(lines) > lj_at:
                     lines.append(f"{pad}_out_left_justify(c, c.lj_start)")
             else:
-                lines.append(f"{pad}_out_char(c, {ord(ch)})  # '{ch}'")
+                lines.append(f"{pad}_out_char(c, {ord(ch)})  # {ch!r}")
                 i += 1
 
         return lines

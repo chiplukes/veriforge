@@ -125,8 +125,8 @@ _DIRECTIVES = frozenset(
 _STRING = re.compile(r'"(?:\\.|[^"\\\n])*"')
 _KEYWORD_RE = re.compile(r"^([a-z_][a-z0-9_]*)\(\?!\[a-zA-Z0-9_\$\]\)$")
 _MAX_EXPECTED = 8
-# (Expected after a label where only an assertion takes one.)
-_ASSERTION_KEYWORDS = frozenset({"'assert'", "'assume'", "'cover'", "'restrict'"})
+# (What a statement label may precede: what is expected after `name:` elsewhere.)
+_LABELED_KEYWORDS = frozenset({"'assert'", "'assume'", "'cover'", "'restrict'", "'begin'", "'fork'"})
 
 
 def _readable_terminal(name: str, pattern: Any) -> str | None:
@@ -332,8 +332,8 @@ def from_lark(
         expected = _expected(exc, terminals or {})
         if 0 < len(expected) <= _MAX_EXPECTED:
             message += f", expected {_join(expected)}"
-        if expected and set(expected) <= _ASSERTION_KEYWORDS:
-            notes.append("here only an assertion can follow 'name:'; statement labels are not supported")
+        if expected and set(expected) <= _LABELED_KEYWORDS:
+            notes.append("a label 'name:' is supported only on begin, fork and assertions")
         if "';'" in expected and found_text != "end of file":
             prev = text[:offset].rstrip()
             line_start = text.rfind("\n", 0, offset) + 1

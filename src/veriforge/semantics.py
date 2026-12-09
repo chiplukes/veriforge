@@ -567,7 +567,7 @@ def typedef_signed(td: object) -> bool | None:
     words = type_ref.replace("[", " [").split()
     if "unsigned" in words:
         return False
-    return "signed" in words or words[0] in INTEGER_ATOM_WIDTHS
+    return "signed" in words or (words[0] in INTEGER_ATOM_WIDTHS and words[0] != "time")  # (time is unsigned)
 
 
 def expr_signed(

@@ -510,7 +510,7 @@ def _extract_seq_block(
     for child in tree.children:
         if isinstance(child, Token):
             if child.type == "BLOCK_IDENTIFIER":
-                name = str(child)
+                name = name or str(child)  # (`lbl: begin` or `begin : lbl`)
         elif isinstance(child, Tree):
             if child.data == "block_item_declaration":
                 local_vars.extend(callbacks.extract_block_item_variables(child, source_file))
@@ -537,7 +537,7 @@ def _extract_par_block(
     for child in tree.children:
         if isinstance(child, Token):
             if child.type == "BLOCK_IDENTIFIER":
-                name = str(child)
+                name = name or str(child)  # (`lbl: begin` or `begin : lbl`)
             elif child.type in ("KW_JOIN_ANY", "KW_JOIN_NONE"):
                 join = str(child)
         elif isinstance(child, Tree):
@@ -606,6 +606,7 @@ def _extract_conditional_statement(
     condition: Expression | None = None
     then_body: Statement | None = None
     else_body: Statement | None = None
+    qualifier: str | None = None
     loc = _loc_from_tree(tree, source_file)
 
     seen_else = False
@@ -613,7 +614,9 @@ def _extract_conditional_statement(
         if isinstance(child, Token) and str(child).lower() == _ELSE:
             seen_else = True
         elif isinstance(child, Tree):
-            if child.data == "expression" and condition is None:
+            if child.data == "case_qualifier":
+                qualifier = str(child.children[0])
+            elif child.data == "expression" and condition is None:
                 condition = callbacks.build_expression(child, source_file)
             elif child.data in ("statement_or_null", "matched_statement_or_null"):
                 stmt = _extract_statement_from_tree(child, source_file, callbacks)
@@ -626,6 +629,7 @@ def _extract_conditional_statement(
         condition=condition or Identifier("?"),
         then_body=then_body,
         else_body=else_body,
+        qualifier=qualifier,
         loc=loc,
     )
 
@@ -639,6 +643,7 @@ def _extract_case_statement(
     case_type = "case"
     expression: Expression | None = None
     items: list[CaseItem] = []
+    qualifier: str | None = None
     loc = _loc_from_tree(tree, source_file)
 
     for child in tree.children:
@@ -647,7 +652,9 @@ def _extract_case_statement(
             if token_str in _CASE_TYPES:
                 case_type = token_str
         elif isinstance(child, Tree):
-            if child.data == "expression" and expression is None:
+            if child.data == "case_qualifier":
+                qualifier = str(child.children[0])
+            elif child.data == "expression" and expression is None:
                 expression = callbacks.build_expression(child, source_file)
             elif child.data == "case_item":
                 items.append(_extract_case_item(child, source_file, callbacks))
@@ -656,6 +663,7 @@ def _extract_case_statement(
         case_type=case_type,
         expression=expression or Identifier("?"),
         items=items,
+        qualifier=qualifier,
         loc=loc,
     )
 

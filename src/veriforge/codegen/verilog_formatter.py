@@ -59,6 +59,7 @@ from ..model.variables import Variable
 from ..model.variables import INTEGER_ATOM_WIDTHS
 from .format_style import FormatStyle
 from .verilog_emitter import (
+    qualifier_prefix,
     _emit_generate_block_item,
     _ends_with_open_if,
     _emit_import,
@@ -501,7 +502,7 @@ class VerilogFormatter:
         inner = ci + self._ind
         lines: list[str] = []
 
-        control = f"{ci}if ({emit_expression(stmt.condition)})"
+        control = f"{ci}{qualifier_prefix(stmt)}if ({emit_expression(stmt.condition)})"
 
         # ---- Then branch ----
         then_body = stmt.then_body
@@ -586,7 +587,7 @@ class VerilogFormatter:
 
     def _case_stmt(self, stmt: CaseStatement, ci: str) -> str:
         inner = ci + self._ind
-        lines = [f"{ci}{stmt.case_type} ({emit_expression(stmt.expression)})"]
+        lines = [f"{ci}{qualifier_prefix(stmt)}{stmt.case_type} ({emit_expression(stmt.expression)})"]
         for item in stmt.items:
             lines.append(self._case_item(item, inner))
         lines.append(f"{ci}endcase")

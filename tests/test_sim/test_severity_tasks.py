@@ -6,8 +6,9 @@ Before: reference and compiled ignored all four severity tasks; vm printed
 ``%t`` printed 0 (reference) or the current time, without consuming its
 argument, on every engine -- shifting every later argument -- and ``$time``
 in a timed initial block (run through the reference executor) was 0 on
-vm/vm-fast/compiled. Expected outputs below are Icarus Verilog's (first
-line of each severity message; the ``Time:``/``Scope:`` line is omitted).
+vm/vm-fast/compiled. Expected outputs below are Icarus Verilog's. (The
+second line of a message, ``Time: 5  Scope: t``, was missing until
+2026-12-08.)
 """
 
 from __future__ import annotations
@@ -49,12 +50,17 @@ endmodule
 def test_severity_tasks(engine):
     sim = _sim(_SEVERITY, engine)
     sim.run(max_time=100)
-    assert list(sim.display_output) == [
+    assert "\n".join(sim.display_output).splitlines() == [
         "INFO: sev.v:4: info 42",
+        "      Time: 5  Scope: t",
         "WARNING: sev.v:5: warn 2a",
+        "         Time: 10  Scope: t",
         "ERROR: sev.v:6: err 42",
+        "       Time: 15  Scope: t",
         "ERROR: sev.v:7: ",
+        "       Time: 15  Scope: t",
         "FATAL: sev.v:8: fatal 42",
+        "       Time: 20  Scope: t",
     ]
     assert [(t, s) for t, s, _m in sim.severity_events] == [
         (5, "INFO"),
@@ -81,7 +87,10 @@ endmodule
 def test_severity_in_clocked_process(engine):
     sim = _sim(_CLOCKED, engine, clock=True)
     sim.run(max_time=200)
-    assert list(sim.display_output) == ["ERROR: sev.v:5: c reached 3 at 30", "FATAL: sev.v:6: stop"]
+    assert list(sim.display_output) == [
+        "ERROR: sev.v:5: c reached 3 at 30\n       Time: 30  Scope: t",
+        "FATAL: sev.v:6: stop\n       Time: 50  Scope: t",
+    ]
     assert [(t, s) for t, s, _m in sim.severity_events] == [(30, "ERROR"), (50, "FATAL")]
     assert sim.time == 50
 
@@ -178,3 +187,12 @@ def test_batch_finish_counts_completed_cycles(engine):
     assert sim.run_cycles(20) == 5
     assert {n: sim.read(n).val for n in _FINISH_EXPECTED} == _FINISH_EXPECTED
     assert sim.time == 50
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_scope_in_info(engine):
+    # (`%m` in `$info` printed `%m`: the task-name check stripped the `o` of
+    # `$info` as if it were the radix suffix of `$displayo`.)
+    sim = _sim('module t;\n  initial begin : b\n    $info("in %m");\n  end\nendmodule\n', engine)
+    sim.run(max_time=10)
+    assert list(sim.display_output) == ["INFO: sev.v:3: in t.b\n      Time: 0  Scope: t.b"]

@@ -125,9 +125,12 @@ class NonblockingAssign(Statement):
 
 
 class IfStatement(Statement):
-    """if (condition) then_body [else else_body]"""
+    """[unique|unique0|priority] if (condition) then_body [else else_body]
 
-    __slots__ = ("condition", "else_body", "then_body")
+    ``qualifier`` (IEEE 1800-2017 12.4.2) applies to the whole ``else if``
+    chain; the chain's inner ifs have none."""
+
+    __slots__ = ("condition", "else_body", "qualifier", "then_body")
 
     def __init__(
         self,
@@ -135,12 +138,14 @@ class IfStatement(Statement):
         then_body: Statement | None,
         else_body: Statement | None = None,
         *,
+        qualifier: str | None = None,
         loc: SourceLocation | None = None,
     ):
         super().__init__(loc=loc)
         self.condition = condition
         self.then_body = then_body
         self.else_body = else_body
+        self.qualifier = qualifier
 
     def __repr__(self) -> str:
         if self.else_body:
@@ -163,6 +168,8 @@ class IfStatement(Statement):
             d["then_body"] = self.then_body.to_dict()
         if self.else_body:
             d["else_body"] = self.else_body.to_dict()
+        if self.qualifier:
+            d["qualifier"] = self.qualifier
         return d
 
 
@@ -208,9 +215,9 @@ class CaseItem(VerilogNode):
 
 
 class CaseStatement(Statement):
-    """case/casex/casez (expression) case_item ... endcase"""
+    """[unique|unique0|priority] case/casex/casez (expression) case_item ... endcase"""
 
-    __slots__ = ("case_type", "expression", "items")
+    __slots__ = ("case_type", "expression", "items", "qualifier")
 
     def __init__(
         self,
@@ -218,12 +225,14 @@ class CaseStatement(Statement):
         expression: Expression,
         items: list[CaseItem],
         *,
+        qualifier: str | None = None,
         loc: SourceLocation | None = None,
     ):
         super().__init__(loc=loc)
         self.case_type = case_type  # "case", "casex", "casez"
         self.expression = expression
         self.items = items
+        self.qualifier = qualifier  # (IEEE 1800-2017 12.5.3: "unique", "unique0", "priority")
 
     def __repr__(self) -> str:
         return f"CaseStatement({self.case_type}, {len(self.items)} items)"
@@ -239,6 +248,8 @@ class CaseStatement(Statement):
         d["case_type"] = self.case_type
         d["expression"] = self.expression.to_dict()
         d["items"] = [i.to_dict() for i in self.items]
+        if self.qualifier:
+            d["qualifier"] = self.qualifier
         return d
 
 

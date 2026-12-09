@@ -1537,19 +1537,6 @@ class StatementExecutor:  # cm:c2f9a1
                         result.append("%" + spec)
                 else:
                     result.append("%" + spec)
-            elif ch == "\\":
-                i += 1
-                if i < len(fmt):
-                    esc = fmt[i]
-                    i += 1
-                    if esc == "n":
-                        result.append("\n")
-                    elif esc == "t":
-                        result.append("\t")
-                    elif esc == "\\":
-                        result.append("\\")
-                    else:
-                        result.append("\\" + esc)
             else:
                 result.append(ch)
                 i += 1

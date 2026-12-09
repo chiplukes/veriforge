@@ -27,6 +27,8 @@ arguments; compiled ignored x bits entirely and truncated wide values to
 
 from __future__ import annotations
 
+import re
+
 import math
 import struct
 from collections.abc import Iterator
@@ -39,6 +41,7 @@ from veriforge.model.statements import ParBlock, SeqBlock, SystemTaskCall
 from veriforge.model.variables import Variable
 from veriforge.semantics import expr_signed, signed_memory_names, typedef_signed
 
+from .severity import SCOPE_ATTR as SEVERITY_SCOPE_ATTR
 from .sv_functions import iter_nodes
 
 if TYPE_CHECKING:
@@ -205,9 +208,19 @@ def substitute_scope_names(module: Module) -> None:
     _substitute_scope(module, "", module.name, set())
 
 
+_RADIX_SUFFIX = re.compile(r"^(\$f?(?:display|write|strobe|monitor))[hbo]$")
+
+
+def _base_task_name(name: str) -> str:
+    """``$display`` for ``$displayh``/``b``/``o`` (and likewise for write,
+    strobe, monitor and their $f forms). (``rstrip("hbo")`` made ``$info``
+    ``$inf``, so its ``%m`` was never replaced.)"""
+    return _RADIX_SUFFIX.sub(r"\1", name.lower())
+
+
 def _iter_scope_tasks(node: object, seen: set[int]) -> Iterator[SystemTaskCall]:
     for n in iter_nodes(node, seen):
-        if isinstance(n, SystemTaskCall) and n.task_name.lower().rstrip("hbo") in _SCOPE_TASKS:
+        if isinstance(n, SystemTaskCall) and _base_task_name(n.task_name) in _SCOPE_TASKS:
             yield n
 
 
@@ -220,9 +233,11 @@ def _substitute_scope(node: object, named: str, top: str, seen: set[int]) -> Non
     elif isinstance(node, (SeqBlock, ParBlock)) and node.name:
         named = f"{named}.{node.name}"
     if isinstance(node, SystemTaskCall):
-        if node.task_name.lower().rstrip("hbo") in _SCOPE_TASKS:
+        if _base_task_name(node.task_name) in _SCOPE_TASKS:
             inst = node.attributes.get(_SCOPE_ATTR)
-            scope = f"{top}{'.' + inst if inst else ''}{named}".replace("%", "%%")
+            scope = f"{top}{'.' + inst if inst else ''}{named}"
+            node.attributes[SEVERITY_SCOPE_ATTR] = scope  # (severity.severity_display's "Scope:")
+            scope = scope.replace("%", "%%")
             for arg in node.arguments:
                 if isinstance(arg, StringLiteral) and "%" in arg.value:
                     arg.value = _replace_scope_spec(arg.value, scope)
@@ -376,10 +391,6 @@ def _canonical(
         j = 0
         while j < len(fmt):
             ch = fmt[j]
-            if ch == "\\" and j + 1 < len(fmt):
-                out.append(fmt[j : j + 2])
-                j += 2
-                continue
             if ch != "%":
                 out.append(ch)
                 j += 1

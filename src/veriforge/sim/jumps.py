@@ -310,6 +310,43 @@ def lower_assertions(module: Module) -> Module:
     return module
 
 
+UNHANDLED_CASE = "value is unhandled for priority or unique case statement"
+UNHANDLED_IF = "no condition is true in priority or unique if statement"
+
+
+def lower_unique_priority(module: Module) -> Module:  # cm:8b2f4d
+    """``unique``/``priority`` case and if statements (IEEE 1800-2017 12.4.2,
+    12.5.3), in place: one that takes no branch reports a violation, as an
+    added ``default:``/final ``else`` that runs ``$warning`` with Icarus'
+    message (``WARNING: file:line: value is unhandled for priority or unique
+    case statement``, then the time and scope). ``unique0`` reports nothing,
+    and, as in Icarus, two matching items of a ``unique`` statement are not
+    reported. Running it again changes nothing: the statement then has its
+    default or else."""
+    from veriforge.model.assertions import ImmediateAssertion  # noqa: PLC0415
+    from veriforge.model.expressions import StringLiteral  # noqa: PLC0415
+    from veriforge.model.statements import CaseItem, CaseStatement, SystemTaskCall  # noqa: PLC0415
+
+    from .sv_functions import iter_nodes  # noqa: PLC0415
+
+    def warning(text: str, node: Statement) -> SystemTaskCall:
+        return SystemTaskCall("$warning", [StringLiteral(text)], loc=node.loc)
+
+    for node in list(iter_nodes(module, set())):
+        if getattr(node, "qualifier", None) not in ("unique", "priority"):
+            continue
+        if isinstance(node, CaseStatement):
+            if not any(item.is_default for item in node.items):
+                node.items.append(CaseItem(None, warning(UNHANDLED_CASE, node), is_default=True, loc=node.loc))
+        elif isinstance(node, IfStatement) and not isinstance(node, ImmediateAssertion):
+            last = node
+            while isinstance(last.else_body, IfStatement) and last.else_body.qualifier is None:
+                last = last.else_body
+            if last.else_body is None:
+                last.else_body = warning(UNHANDLED_IF, node)
+    return module
+
+
 # cm:6d3e91
 def lower_jumps(module: Module) -> Module:
     """Lower *module*'s ``return``/``break``/``continue`` statements, in place

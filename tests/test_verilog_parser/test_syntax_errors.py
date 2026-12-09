@@ -70,16 +70,17 @@ def test_class_method_is_not_a_virtual_interface(parser):
 
 
 def test_construct_word_inside_a_string_is_ignored(parser):
-    err = _error(parser, 'module m;\n  initial $display("class Foo; int q[$];");\n  wire a b;\nendmodule\n')
+    err = _error(parser, 'module m;\n  initial $display("class Foo; int q[$];");\n  wire a b c;\nendmodule\n')
     assert err.construct is None
-    assert (err.line, err.column) == (3, 10)
+    assert (err.line, err.column) == (3, 12)  # (`wire a b;` is a net b of a user type a)
 
 
 def test_generic_error_lists_expected_tokens_in_source_terms(parser):
     err = _error(parser, "module m;\n  wire a\n  wire b;\nendmodule\n")
     assert err.construct is None
     assert (err.line, err.column) == (3, 3)
-    assert err.message == "unexpected 'wire', expected '(', ',', ';', '=' or '['"
+    # (`wire a` may also start a net named after a type a: `wire a b;`.)
+    assert err.message == "unexpected 'wire', expected '(', ',', '::', ';', '=', '[' or an identifier"
     assert err.notes == ("is a ';' missing at the end of line 2?",)
     for internal in ("KW_", "__ANON", "SEMICOLON", "CH8"):
         assert internal not in str(err)

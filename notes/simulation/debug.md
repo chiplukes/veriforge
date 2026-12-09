@@ -317,7 +317,9 @@ default). With `on_failure=True` (default), an HDL `$fatal`, an exception
 from `run`/`run_step`/`batch_run`/`run_cycles`/`settle`, or one leaving the
 `with` block writes the window up to the failure. `bench.run(capture={...})`
 takes the same arguments. `sim.severity_events` lists every
-`$info`/`$warning`/`$error`/`$fatal` as `(time, severity, message)`.
+`$info`/`$warning`/`$error`/`$fatal` as `(time, severity, message)`; its
+display line is Icarus' two lines (`ERROR: file:line: message`, then
+`       Time: 15  Scope: top.blk`), one `display_output` entry.
 
 ---
 

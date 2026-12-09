@@ -720,6 +720,8 @@ def _extract_typedef_declaration(
         if isinstance(child, Token):
             if child.type == "VARIABLE_IDENTIFIER":
                 name = str(child)
+            elif child.type == "KW_TIME":
+                type_ref = "time"
         elif isinstance(child, Tree):
             if child.data == "enum_declaration":
                 enum_type = _extract_enum_type(child, source_file, build_constant_expression)

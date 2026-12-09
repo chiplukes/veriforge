@@ -11,6 +11,7 @@ from ..model.assignments import ContinuousAssign
 from ..model.base import VerilogNode
 from ..model.behavioral import AlwaysBlock, InitialBlock
 from ..model.design import Design, Module
+from ..model.expressions import Identifier
 from ..model.functions import FunctionDecl, TaskDecl
 from ..model.generate import GenerateCase, GenerateFor, GenerateIf, GenvarDecl
 from ..model.instances import DefParam, Instance
@@ -819,9 +820,42 @@ def _extract_non_declaration_module_item(  # noqa: PLR0912
         typedef, variables = _anonymous_type_declaration(node, source_file, callbacks)
         _append_optional(items.typedefs, typedef)
         items.variables.extend(variables)
+    elif node.data == "typed_net_declaration":
+        _typed_net_declaration(node, source_file, items, callbacks)
     else:
         loc = _loc_from_tree(node, source_file)
         raise ValueError(f"Unhandled module item node '{node.data}' at {loc}")
+
+
+def _typed_net_declaration(
+    node: Tree, source_file: str | None, items: _ModuleItems, callbacks: _DesignBuilderCallbacks
+) -> None:
+    """`wire pair_t p = e;`, `wire struct packed {...} w;`: variables of the
+    type, as the declaration without `wire` gives, whose declaration
+    assignment is a continuous assign (a net's, IEEE 1800-2017 10.3.1) rather
+    than an initial value. (A variable with one continuous driver behaves as
+    the net does; resolving several drivers of a struct net is not modeled.)"""
+    type_node, *rest = node.children[1:]
+    ids = [
+        Tree("sv_type_var_id", [Token("VARIABLE_IDENTIFIER", str(c.children[0])), *c.children[1:]], meta=c.meta)
+        if isinstance(c, Tree) and c.data == "typed_net_id"
+        else c
+        for c in rest
+    ]
+    anonymous = isinstance(type_node, Tree) and type_node.data != "scoped_identifier"
+    decl = Tree("anonymous_type_declaration" if anonymous else "sv_type_declaration", [type_node, *ids], meta=node.meta)
+    if decl.data == "anonymous_type_declaration":
+        typedef, variables = _anonymous_type_declaration(decl, source_file, callbacks)
+        _append_optional(items.typedefs, typedef)
+    else:
+        variables = callbacks.extract_sv_type_declaration(decl, source_file)
+    for var in variables:
+        if var.initial_value is not None:
+            items.continuous_assigns.append(
+                ContinuousAssign(lhs=Identifier(var.name), rhs=var.initial_value, loc=var.loc)
+            )
+            var.initial_value = None
+    items.variables.extend(variables)
 
 
 def _anonymous_type_declaration(

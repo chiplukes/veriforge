@@ -43,6 +43,7 @@ from ..model.expressions import (
     WidthCast,
     StreamingConcatenation,
     StringLiteral,
+    encode_string_escapes,
     EmptyArgument,
     TernaryOp,
     UnaryOp,
@@ -807,7 +808,7 @@ def _emit_net(net: Net, indent: str, assign_rhs: Expression | None = None) -> st
     if assign_rhs is not None:
         parts.append("=")
         parts.append(emit_expression(assign_rhs))
-    elif net.initial_value and not net.dimensions:
+    elif net.initial_value and (not split_dimensions(net)[1] or isinstance(net.initial_value, AssignmentPattern)):
         # Array/memory nets can't take an inline initializer in Verilog --
         # only scalar/vector nets can. Any runtime default for an array is
         # established elsewhere (e.g. synchronous reset logic); silently
@@ -891,11 +892,12 @@ def _emit_variable(var: Variable, indent: str, *, type_text: str | None = None) 
     parts.append(emit_name(var.name))
     for dim in split_dimensions(var)[1]:
         parts.append(_emit_range(dim))
-    if var.initial_value and not var.dimensions:
-        # Array/memory regs can't take an inline initializer in Verilog --
-        # only scalar/vector regs can. Any runtime default for an array is
-        # established elsewhere (e.g. synchronous reset logic); silently
-        # drop it here rather than emit illegal `reg ... [0:N-1] = 0;`.
+    if var.initial_value and (not split_dimensions(var)[1] or isinstance(var.initial_value, AssignmentPattern)):
+        # An unpacked array takes an assignment pattern (`= '{1, 2}`, SV), not
+        # a plain value: a scalar default for an array is established
+        # elsewhere (e.g. synchronous reset logic) and dropped here rather than
+        # emit illegal `reg ... [0:N-1] = 0;`. (Its pattern used to be dropped
+        # too.)
         parts.append("=")
         parts.append(emit_expression(var.initial_value))
     return " ".join(parts) + ";"
@@ -1427,7 +1429,7 @@ def emit_expression(expr: Expression) -> str:  # noqa: PLR0911, PLR0912
             args = ", ".join(emit_expression(a) for a in expr.arguments)
         return f"{expr.name}({args})"
     if isinstance(expr, StringLiteral):
-        return f'"{expr.value}"'
+        return f'"{encode_string_escapes(expr.value)}"'
     if isinstance(expr, EmptyArgument):
         return ""  # (`$display(a, , b)`)
     if isinstance(expr, Mintypmax):
@@ -1442,6 +1444,8 @@ def emit_expression(expr: Expression) -> str:  # noqa: PLR0911, PLR0912
             items = [f"{name}: {emit_expression(value)}" for name, value in expr.named_pairs]
             if expr.default_value is not None:
                 items.append(f"default: {emit_expression(expr.default_value)}")
+        if expr.replication is not None:
+            return f"'{{{emit_expression(expr.replication)}{{{', '.join(items)}}}}}"
         return "'{" + ", ".join(items) + "}"
     return "/* unknown expression */"
 
@@ -1733,12 +1737,17 @@ def emit_assertion_text(
     return "\n".join(lines)
 
 
+def qualifier_prefix(stmt: IfStatement | CaseStatement) -> str:
+    """``"unique "``, ``"priority "``, ... or "" (IEEE 1800-2017 12.4.2, 12.5.3)."""
+    return f"{stmt.qualifier} " if stmt.qualifier else ""
+
+
 def _emit_if_statement(stmt: IfStatement, indent: str, current_indent: str, prefix: str) -> str:
     """Emit if/else statement."""
     lines: list[str] = []
     inner_indent = current_indent + indent
 
-    lines.append(f"{prefix}if ({emit_expression(stmt.condition)})")
+    lines.append(f"{prefix}{qualifier_prefix(stmt)}if ({emit_expression(stmt.condition)})")
     if stmt.then_body is None:
         lines.append(f"{inner_indent};")  # (`if (c) ; else ...`: the `;` used to be dropped)
     if stmt.then_body:
@@ -1774,7 +1783,7 @@ def _emit_case_statement(stmt: CaseStatement, indent: str, current_indent: str, 
     lines: list[str] = []
     inner_indent = current_indent + indent
 
-    lines.append(f"{prefix}{stmt.case_type} ({emit_expression(stmt.expression)})")
+    lines.append(f"{prefix}{qualifier_prefix(stmt)}{stmt.case_type} ({emit_expression(stmt.expression)})")
     case_rng = _style().case_rng
     items = stmt.items
     if _style().split_case_items:

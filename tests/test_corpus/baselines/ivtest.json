@@ -2392,8 +2392,17 @@
    }
   },
   "ivltests/br974c": {
-   "parse": "VerilogSyntaxError: line 6 col 18: unexpected 'i', expected '(', ',', ';' or '['",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "dut": "agree",
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/br977": {
    "parse": null,
@@ -3262,8 +3271,17 @@
    }
   },
   "ivltests/br_gh307": {
-   "parse": "VerilogSyntaxError: line 19 col 18: unexpected 'dst', expected '(', ',', ';', '=' or '['",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "main": "mismatch",
+    "simple": "agree"
+   },
+   "gold": {
+    "reference": false,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": false
+   }
   },
   "ivltests/br_gh309": {
    "parse": null,
@@ -5776,8 +5794,18 @@
    }
   },
   "ivltests/def_nettype": {
-   "parse": "VerilogSyntaxError: line 10 col 30: unexpected 's'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "all": "agree",
+    "top_tri": "error",
+    "top_tri0": "error",
+    "top_tri1": "error",
+    "top_triand": "error",
+    "top_trior": "error",
+    "top_wand": "error",
+    "top_wire": "error",
+    "top_wor": "error"
+   }
   },
   "ivltests/define1": {
    "parse": null,
@@ -7900,12 +7928,34 @@
    }
   },
   "ivltests/implicit_cast12": {
-   "parse": "VerilogSyntaxError: line 114 col 12: unexpected 'unsigned', expected '(', ',', ';', '=' or '['",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "cp_s4l": "agree",
+    "cp_s4s": "agree",
+    "cp_u4l": "agree",
+    "cp_u4s": "agree",
+    "implicit_cast": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/implicit_cast13": {
-   "parse": "VerilogSyntaxError: line 94 col 12: unexpected 'unsigned', expected '(', ',', ';', '=' or '['",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "cp_s4": "agree",
+    "cp_u4": "agree",
+    "implicit_cast": "agree"
+   },
+   "gold": {
+    "reference": false,
+    "vm": false,
+    "vm-fast": false,
+    "compiled": false
+   }
   },
   "ivltests/implicit_cast2": {
    "parse": null,
@@ -7932,16 +7982,40 @@
    }
   },
   "ivltests/implicit_cast4": {
-   "parse": "VerilogSyntaxError: line 32 col 12: unexpected 'unsigned', expected '(', ',', ';', '=' or '['",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "implicit_cast": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/implicit_cast5": {
-   "parse": "VerilogSyntaxError: line 65 col 12: unexpected 'unsigned', expected '(', ',', ';', '=' or '['",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "implicit_cast": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/implicit_cast6": {
-   "parse": "VerilogSyntaxError: line 65 col 12: unexpected 'unsigned', expected '(', ',', ';', '=' or '['",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "implicit_cast": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/implicit_cast7": {
    "parse": null,
@@ -9375,8 +9449,17 @@
    }
   },
   "ivltests/packeda2": {
-   "parse": "VerilogSyntaxError: line 3 col 26: unexpected 'foo', expected ',', ';' or '['",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "main": "agree",
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/param-extend": {
    "parse": null,
@@ -11058,10 +11141,10 @@
     "test": "mismatch"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/pr1662508": {
@@ -13896,8 +13979,16 @@
    }
   },
   "ivltests/pr2202706c": {
-   "parse": "VerilogSyntaxError: line 167 col 49: unexpected 'x'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": false,
+    "vm": false,
+    "vm-fast": false,
+    "compiled": false
+   }
   },
   "ivltests/pr2202846a": {
    "parse": null,
@@ -14892,8 +14983,16 @@
    }
   },
   "ivltests/pr2728547": {
-   "parse": "VerilogSyntaxError: line 18 col 42: unexpected 'First'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr2728812a": {
    "parse": null,
@@ -15121,10 +15220,10 @@
     "top": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/pr2829776": {
@@ -15615,8 +15714,16 @@
    }
   },
   "ivltests/pr2971207": {
-   "parse": "VerilogSyntaxError: line 11 col 41: unexpected 's'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": false,
+    "vm": false,
+    "vm-fast": false,
+    "compiled": false
+   }
   },
   "ivltests/pr2972866": {
    "parse": null,
@@ -16056,20 +16163,52 @@
    }
   },
   "ivltests/pr3098439": {
-   "parse": "VerilogSyntaxError: line 59 col 56: unexpected '2007'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr3098439a": {
-   "parse": "VerilogSyntaxError: line 14 col 47: unexpected '\\\",'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr3098439b": {
-   "parse": "VerilogSyntaxError: line 14 col 47: unexpected '\\\",'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr3103880": {
-   "parse": "VerilogSyntaxError: line 12 col 45: unexpected '3'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr3104254": {
    "parse": null,
@@ -16149,8 +16288,16 @@
    }
   },
   "ivltests/pr3284821": {
-   "parse": "VerilogSyntaxError: line 14 col 41: unexpected '32768'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr3292735": {
    "parse": null,
@@ -16586,8 +16733,16 @@
    }
   },
   "ivltests/pr3563412": {
-   "parse": "VerilogSyntaxError: line 3 col 21: unexpected 'FloatTest'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr3571573": {
    "parse": null,
@@ -18096,8 +18251,17 @@
    }
   },
   "ivltests/pull371": {
-   "parse": "VerilogSyntaxError: line 16 col 11: unexpected 'out', expected '(', ',', ';', '=' or '['",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "M": "agree",
+    "main": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pull371b": {
    "parse": null,
@@ -20079,8 +20243,17 @@
    }
   },
   "ivltests/simparam": {
-   "parse": "VerilogSyntaxError: line 33 col 29: unexpected 'timeUnit'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "lower": "skipped",
+    "top": "error"
+   },
+   "gold": {
+    "reference": false,
+    "vm": false,
+    "vm-fast": false,
+    "compiled": false
+   }
   },
   "ivltests/simple_byte": {
    "parse": null,
@@ -20488,10 +20661,10 @@
     "main": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/string12": {
@@ -20555,8 +20728,16 @@
    }
   },
   "ivltests/string7": {
-   "parse": "VerilogSyntaxError: line 35 col 54: unexpected '12345'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "main": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/string8": {
    "parse": null,
@@ -20571,8 +20752,16 @@
    }
   },
   "ivltests/string9": {
-   "parse": "VerilogSyntaxError: line 35 col 54: unexpected '12345'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "main": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/string_events": {
    "parse": null,
@@ -20611,16 +20800,40 @@
    }
   },
   "ivltests/struct2": {
-   "parse": "VerilogSyntaxError: line 10 col 16: unexpected 'packed', expected '(', ',', ';', '=' or '['",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "main": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/struct3": {
-   "parse": "VerilogSyntaxError: line 10 col 16: unexpected 'packed', expected '(', ',', ';', '=' or '['",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "main": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/struct3b": {
-   "parse": "VerilogSyntaxError: line 10 col 16: unexpected 'packed', expected '(', ',', ';', '=' or '['",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "main": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/struct4": {
    "parse": null,
@@ -20671,8 +20884,16 @@
    }
   },
   "ivltests/struct8": {
-   "parse": "VerilogSyntaxError: line 3 col 16: unexpected 'packed', expected '(', ',', ';', '=' or '['",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "main": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/struct9": {
    "parse": null,
@@ -20707,8 +20928,16 @@
    }
   },
   "ivltests/struct_packed_write_read2": {
-   "parse": "VerilogSyntaxError: line 14 col 16: unexpected 'word_se0', expected '(', ',', ';', '=' or '['",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/supply1": {
    "parse": null,
@@ -21074,8 +21303,16 @@
    }
   },
   "ivltests/sv_macro2": {
-   "parse": "VerilogSyntaxError: line 6 col 26: unexpected 'right'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/sv_macro3a": {
    "parse": null,
@@ -21770,8 +22007,16 @@
    }
   },
   "ivltests/swrite": {
-   "parse": "VerilogSyntaxError: line 276 col 29: unexpected '\"'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "error"
+   },
+   "gold": {
+    "reference": false,
+    "vm": false,
+    "vm-fast": false,
+    "compiled": false
+   }
   },
   "ivltests/synth_if_no_else": {
    "parse": null,
@@ -22376,8 +22621,16 @@
    "modules": {}
   },
   "ivltests/test_width": {
-   "parse": "VerilogSyntaxError: line 115 col 53: unexpected 'A'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "main": "agree"
+   },
+   "gold": {
+    "reference": false,
+    "vm": false,
+    "vm-fast": false,
+    "compiled": false
+   }
   },
   "ivltests/time1": {
    "parse": null,

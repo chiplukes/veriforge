@@ -58,9 +58,11 @@ def test_immediate_assertions(engine):
     out = _run(_IMMEDIATE, engine)
     assert [line.split(":")[0] if line.startswith("ERROR") else line for line in out] == [
         "ERROR",
+        "       Time: 0  Scope: top",
         "4 shown",
         "5 shown",
         "ERROR",
+        "       Time: 0  Scope: top",
         "7 shown",
         "wide shown",
         "wide2 shown",

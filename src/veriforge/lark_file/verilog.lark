@@ -295,6 +295,7 @@ module_or_generate_item: attribute_instance* module_or_generate_item_declaration
 // EXAMPLE: wire [7:0] data;
 // SUPPORT: YES
 module_or_generate_item_declaration: net_declaration
+    | typed_net_declaration
     | reg_declaration
     | logic_declaration
     | bit_declaration
@@ -573,6 +574,19 @@ net_declaration: net_type (KW_SIGNED | _KW_UNSIGNED)? delay3? list_of_net_identi
     | KW_TRIREG charge_strength? ( KW_VECTORED | KW_SCALARED )? (KW_SIGNED | _KW_UNSIGNED)? range delay3? list_of_net_identifiers ";"
     | KW_TRIREG drive_strength? ( KW_VECTORED | KW_SCALARED )? (KW_SIGNED | _KW_UNSIGNED)? range delay3? list_of_net_decl_assignments ";"
     | net_type_true _net_data_type delay3? (list_of_net_identifiers | list_of_net_decl_assignments) ";"
+    | net_type_true drive_strength? KW_LOGIC (KW_SIGNED | _KW_UNSIGNED)? range* delay3? (list_of_net_identifiers | list_of_net_decl_assignments) ";"
+// SV: a net of a user-defined type or of a packed struct, union or enum
+// (IEEE 1800-2017 6.7.1): the builder makes its names variables of that type
+// and a declaration assignment a continuous assign. (`wire logic [3:0] x;`,
+// logic being the default data type of a net, is a net_declaration above.)
+// EXAMPLE: wire pair_t p = '0;
+// EXAMPLE: wire struct packed { logic a; logic [2:0] b; } w;
+// SUPPORT: YES
+typed_net_declaration: net_type_true (SV_TYPE_NAME | scoped_identifier | enum_declaration | struct_declaration | union_declaration) dimension* typed_net_id ("," typed_net_id)* ";"
+// (Never a keyword: `wire a` then `wire b;` on the next line is a missing `;`,
+// not a net named `wire` of type `a`.)
+typed_net_id: TYPED_NET_IDENTIFIER dimension* ( "=" expression )?
+TYPED_NET_IDENTIFIER: SV_TYPE_NAME
 // A net's data type when it is no vector (IEEE 1800 6.7.1; Icarus): `wire real
 // r;`, a net of real values, or `wire int n;`.
 // SUPPORT: YES
@@ -645,6 +659,7 @@ typedef_declaration: KW_TYPEDEF enum_declaration VARIABLE_IDENTIFIER ";"
     | KW_TYPEDEF enum_base_type VARIABLE_IDENTIFIER ";"
     | KW_TYPEDEF struct_declaration VARIABLE_IDENTIFIER ";"
     | KW_TYPEDEF union_declaration VARIABLE_IDENTIFIER ";"
+    | KW_TYPEDEF KW_TIME VARIABLE_IDENTIFIER ";"  // (no enum's base type, so not in enum_base_type)
 // SV: enum_declaration ::= enum [ enum_base_type ] { enum_name_declaration { , enum_name_declaration } }
 // PRIORITY: HIGH
 // SYNTHESIZABLE: YES
@@ -1984,17 +1999,22 @@ variable_assignment: variable_lvalue "=" expression
 // SYNTHESIZABLE: NO
 // EXAMPLE: fork : par_blk #10 a = 1; #20 b = 2; join
 // SUPPORT: YES
-par_block: KW_FORK ( ":" BLOCK_IDENTIFIER )? block_item_declaration* statement* (KW_JOIN | KW_JOIN_ANY | KW_JOIN_NONE) _END_LABEL?
+par_block: _statement_label? KW_FORK ( ":" BLOCK_IDENTIFIER )? block_item_declaration* statement* (KW_JOIN | KW_JOIN_ANY | KW_JOIN_NONE) _END_LABEL?
 // BNF: seq_block ::= begin [ : block_identifier
 //     { block_item_declaration } ] { statement } end
 // PRIORITY: HIGH
 // SYNTHESIZABLE: YES
 // EXAMPLE: begin : blk reg [7:0] temp; x = 1; y = 2; end
+// EXAMPLE: blk: begin x = 1; end
 // SUPPORT: YES
 // An end label (`end : name`, `endmodule : top`, IEEE 1800 9.3.4); filtered
 // out of the tree (a leading underscore), so builders never see it.
 _END_LABEL: /:\s*[a-zA-Z_][a-zA-Z0-9_$]*/
-seq_block: KW_BEGIN ( ":" BLOCK_IDENTIFIER )? block_item_declaration* statement* KW_END _END_LABEL?
+// SV: a statement label (IEEE 1800-2017 9.3.5): `name: begin ... end` names
+// the block as `begin : name` does. (Labels on other statements are not
+// supported; an assertion's label is `_assertion_label`.)
+_statement_label: BLOCK_IDENTIFIER ":"
+seq_block: _statement_label? KW_BEGIN ( ":" BLOCK_IDENTIFIER )? block_item_declaration* statement* KW_END _END_LABEL?
 
 // SECTION: A.6.4 Statements
 // BNF: statement ::=
@@ -2241,13 +2261,14 @@ matched_wait_statement: KW_WAIT "(" expression ")" matched_statement_or_null
 // been removed (see `_extract_conditional_statement` in
 // `transforms/_statements.py`, which already builds the same nested
 // IfStatement chain from this recursion).
-conditional_statement: KW_IF "(" expression ")" statement_or_null
-    | KW_IF "(" expression ")" matched_statement_or_null KW_ELSE statement_or_null
+// EXAMPLE: priority if (a) x = 1; else if (b) x = 2;
+conditional_statement: case_qualifier? KW_IF "(" expression ")" statement_or_null
+    | case_qualifier? KW_IF "(" expression ")" matched_statement_or_null KW_ELSE statement_or_null
 // Matched variant (see "Dangling-else disambiguation" above
 // `statement_or_null`) for use as an if-then-branch -- an `if` is only
 // matched at all when it *has* an `else`, and then both branches must
 // themselves be matched.
-matched_conditional_statement: KW_IF "(" expression ")" matched_statement_or_null KW_ELSE matched_statement_or_null
+matched_conditional_statement: case_qualifier? KW_IF "(" expression ")" matched_statement_or_null KW_ELSE matched_statement_or_null
 
 // SECTION: A.6.7 Case statements
 // BNF: case_statement ::=
@@ -2265,7 +2286,7 @@ matched_conditional_statement: KW_IF "(" expression ")" matched_statement_or_nul
 case_statement: case_qualifier? KW_CASE "(" expression ")" case_item case_item* KW_ENDCASE
     | case_qualifier? KW_CASEZ "(" expression ")" case_item case_item* KW_ENDCASE
     | case_qualifier? KW_CASEX "(" expression ")" case_item case_item* KW_ENDCASE
-// SV: case_qualifier ::= unique | unique0 | priority
+// SV: case_qualifier ::= unique | unique0 | priority (also of an if: unique_priority, 12.4.2)
 // SUPPORT: YES
 case_qualifier: KW_UNIQUE | KW_UNIQUE0 | KW_PRIORITY
 // BNF: case_item ::=
@@ -3253,10 +3274,15 @@ streaming_concatenation: "{" (OP_BINARY_LOGIC_SHIFTR | OP_BINARY_LOGIC_SHIFTL) [
 // EXAMPLE: '{32'hFF, 32'h00}
 // EXAMPLE: '{a: 1, b: 2}
 // EXAMPLE: '{1: 8'd7, default: 8'd9}
+// EXAMPLE: '{N{8'd0}}
+// EXAMPLE: '{2{a, b}}
 // SUPPORT: YES
 assignment_pattern: "'{" KW_DEFAULT ":" expression "}"
     | "'{" expression ( "," expression )* "}"
+    | "'{" pattern_replication_count "{" expression ( "," expression )* "}" "}"
     | "'{" _pattern_key ":" expression ( "," _pattern_key ":" expression )* ("," KW_DEFAULT ":" expression)? "}"
+// The n of `'{n{a, b}}` (IEEE 1800-2017 10.9.1: a constant expression).
+pattern_replication_count: expression
 // A member name (`'{a: 1}`) or an array index (`'{1: 8'd7, default: 8'd9}`).
 _pattern_key: IDENTIFIER | PATTERN_INDEX_KEY
 PATTERN_INDEX_KEY: /[0-9][0-9_]*/
@@ -4029,7 +4055,7 @@ z_digit: CHLZ | CHZ | CHQ
 // SYNTHESIZABLE: NO
 // EXAMPLE: "Hello World"
 // SUPPORT: YES
-string: /"[^"]*"/
+string: /"(?:\\[\s\S]|[^"\\])*"/
 
 // SECTION: A.9 General
 // SECTION: A.9.1 Attributes

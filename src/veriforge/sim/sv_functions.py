@@ -64,6 +64,32 @@ def _processes(module: Module) -> list[InitialBlock | AlwaysBlock]:
     return [*module.initial_blocks, *module.always_blocks]
 
 
+def expand_pattern_replications(module: Module, *, final: bool) -> Module:  # cm:4c7e19
+    """``'{n{a, b}}`` (IEEE 1800-2017 10.9.1) as ``'{a, b, a, b, ...}``, in
+    place. Before flattening (*final* False) only a literal n is expanded: a
+    parameter may still be overridden by the instance. After (*final*) n is
+    evaluated with the module's parameters, and one that is not constant is
+    an error."""
+    from .elaborate import _build_param_env  # noqa: PLC0415
+
+    patterns = [n for n in iter_nodes(module, set()) if isinstance(n, AssignmentPattern) and n.replication is not None]
+    if not patterns:
+        return module
+    env = {k: v for k, v in _build_param_env(module).items() if isinstance(v, int)} if final else {}
+    for pattern in patterns:
+        assert pattern.replication is not None
+        count = const_int(pattern.replication, env)
+        if count is None or count < 0:
+            if not final:
+                continue
+            where = f" at {pattern.loc}" if pattern.loc else ""
+            raise NotImplementedError(f"assignment pattern replication count{where} is not a constant")
+        items = pattern.positional or []
+        pattern.positional = [copy.deepcopy(item) for _ in range(count) for item in items] or None
+        pattern.replication = None
+    return module
+
+
 # cm:201aad
 def lower_sv_functions(module: Module) -> Module:
     """Rewrite the functions above everywhere in *module*, in place."""
@@ -103,7 +129,7 @@ def lower_sv_functions(module: Module) -> Module:
             # sliced one bit (vm/compiled read the elaboration env).
             arg = expr.arguments[0]
             if isinstance(arg, Identifier) and not arg.hierarchy and arg.name not in decls:
-                bits = env.get(f"$bits:{arg.name}")
+                bits = env.get(f"$bits:{arg.name}", INTEGER_ATOM_WIDTHS.get(arg.name))  # (or `$bits(int)`)
                 if isinstance(bits, int):
                     return _integer_literal(bits)
             return None
