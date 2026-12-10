@@ -661,7 +661,10 @@ def _emit_typedef(td: TypedefDecl, indent: str) -> str:
     if td.union_type is not None:
         return f"{indent}typedef {_emit_struct_or_union_type(td.union_type, 'union', indent)} {td.name};"
     if td.type_ref is not None:
-        return f"{indent}typedef {td.type_ref} {td.name};"
+        # (`dimensions` follow a type's name; a vector's are in its type_ref)
+        packed = "".join(_emit_range(r) for r in td.dimensions) if td.width is None else ""
+        unpacked = "".join(f" {_emit_range(r)}" for r in td.unpacked_dimensions)
+        return f"{indent}typedef {td.type_ref}{' ' + packed if packed else ''} {td.name}{unpacked};"
     return f"{indent}typedef {td.name};"
 
 
@@ -753,6 +756,8 @@ def _emit_port(port: Port) -> str:
             parts.append("signed")
         if port.width:
             parts.append("".join(_emit_range(d) for d in [*split_dimensions(port)[0], port.width]))
+        elif split_dimensions(port)[0]:  # (`input w [1:0] p`)
+            parts.append("".join(_emit_range(d) for d in split_dimensions(port)[0]))
     parts.append(emit_name(port.name))
     for dim in split_dimensions(port)[1]:  # (port dimensions used to be dropped)
         parts.append(_emit_range(dim))
@@ -880,6 +885,8 @@ def _emit_variable(var: Variable, indent: str, *, type_text: str | None = None) 
     lifetime = f"{var.lifetime} " if getattr(var, "lifetime", None) else ""
     if var.type_name:
         parts = [f"{indent}{lifetime}{type_text or var.type_name}"]
+        if split_dimensions(var)[0]:  # (`w [1:0] v`)
+            parts.append("".join(_emit_range(d) for d in split_dimensions(var)[0]))
     else:
         parts = [f"{indent}{lifetime}{var.kind.value}"]
         # Only where it differs from the kind's default (`integer` is signed).
@@ -1053,6 +1060,8 @@ _BINARY_PREC: dict[str, int] = {
     "!=": 6,
     "===": 6,
     "!==": 6,
+    "==?": 6,
+    "!=?": 6,
     "&": 5,
     "^": 4,
     "~^": 4,

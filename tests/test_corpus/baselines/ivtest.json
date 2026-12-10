@@ -890,8 +890,16 @@
    }
   },
   "ivltests/array_packed": {
-   "parse": "VerilogSyntaxError: line 16 col 17: unexpected 'EP', expected '('",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": false,
+    "vm": false,
+    "vm-fast": false,
+    "compiled": false
+   }
   },
   "ivltests/array_packed_2d": {
    "parse": null,
@@ -1886,8 +1894,16 @@
    }
   },
   "ivltests/br1027b": {
-   "parse": "VerilogSyntaxError: line 4 col 3: unexpected '$display'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/br1027d": {
    "parse": null,
@@ -2547,8 +2563,16 @@
    }
   },
   "ivltests/br_gh105a": {
-   "parse": "VerilogSyntaxError: line 8 col 33: unexpected ';'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/br_gh105b": {
    "parse": null,
@@ -3447,8 +3471,16 @@
    }
   },
   "ivltests/br_gh368": {
-   "parse": "VerilogSyntaxError: line 20 col 13: unexpected ';'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "error"
+   },
+   "gold": {
+    "reference": false,
+    "vm": false,
+    "vm-fast": false,
+    "compiled": false
+   }
   },
   "ivltests/br_gh37": {
    "parse": null,
@@ -3537,8 +3569,16 @@
    "modules": {}
   },
   "ivltests/br_gh411": {
-   "parse": "VerilogSyntaxError: line 4 col 3: unexpected ';'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/br_gh412": {
    "parse": "VerilogSyntaxError: line 2 col 10: queues are not supported (IEEE 1800-2017 7.10)",
@@ -3653,8 +3693,17 @@
    }
   },
   "ivltests/br_gh478": {
-   "parse": "VerilogSyntaxError: line 3 col 8: unexpected '[', expected ',', '=' or '}'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "bug": "agree",
+    "other": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/br_gh484": {
    "parse": "PreprocessorError: /home/chipl/corpora/ivtest/ivltests/br_gh484.v:6: invalid `include syntax: `include `MY_FILE(ivltests, br_gh484.vh)",
@@ -6403,8 +6452,16 @@
    }
   },
   "ivltests/edge": {
-   "parse": "VerilogSyntaxError: line 99 col 17: unexpected 'evt'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/eeq": {
    "parse": null,
@@ -6467,12 +6524,28 @@
    }
   },
   "ivltests/enum_base_range": {
-   "parse": "VerilogSyntaxError: line 4 col 29: unexpected '[', expected ',', '=' or '}'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/enum_elem_ranges": {
-   "parse": "VerilogSyntaxError: line 7 col 28: unexpected '[', expected ',', '=' or '}'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/enum_next": {
    "parse": null,
@@ -6487,12 +6560,29 @@
    }
   },
   "ivltests/enum_ports": {
-   "parse": "VerilogSyntaxError: line 24 col 36: unexpected 'var_i', expected ')', ',', '=' or '['",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "enum_ports": "agree",
+    "test_unit": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/enum_test1": {
-   "parse": "VerilogSyntaxError: line 6 col 28: unexpected '[', expected ',', '=' or '}'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/enum_test2": {
    "parse": null,
@@ -6531,8 +6621,16 @@
    }
   },
   "ivltests/enum_value_expr": {
-   "parse": "VerilogSyntaxError: line 4 col 12: unexpected '[', expected ',', '=' or '}'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/enum_values": {
    "parse": null,
@@ -6730,8 +6828,16 @@
    }
   },
   "ivltests/extra_semicolon": {
-   "parse": "VerilogSyntaxError: line 4 col 6: unexpected ';'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/fatal_et_al": {
    "parse": null,
@@ -7346,13 +7452,13 @@
   "ivltests/function7": {
    "parse": null,
    "modules": {
-    "test": "mismatch"
+    "test": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/function8": {
@@ -7649,12 +7755,28 @@
    }
   },
   "ivltests/gh161a": {
-   "parse": "VerilogSyntaxError: line 11 col 19: unexpected '[', expected '::' or an identifier",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/gh161b": {
-   "parse": "VerilogSyntaxError: line 11 col 19: unexpected '[', expected '::' or an identifier",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/hello1": {
    "parse": null,
@@ -10943,10 +11065,10 @@
     "bug": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/pr1629683": {
@@ -10976,13 +11098,13 @@
   "ivltests/pr1634526": {
    "parse": null,
    "modules": {
-    "test": "mismatch"
+    "test": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/pr1636409": {
@@ -11120,8 +11242,16 @@
    }
   },
   "ivltests/pr1650842": {
-   "parse": "VerilogSyntaxError: line 8 col 16: unexpected '$ID241', expected ',', ';', '=' or '['",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr1657307": {
    "parse": null,
@@ -11129,10 +11259,10 @@
     "test": "mismatch"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/pr1661640": {
@@ -11424,8 +11554,16 @@
    }
   },
   "ivltests/pr1698499": {
-   "parse": "VerilogSyntaxError: line 27 col 18: unexpected '$D_IN', expected ',', ';', '=' or '['",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "sysSimpleTest": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr1698658": {
    "parse": null,
@@ -12250,8 +12388,16 @@
    }
   },
   "ivltests/pr1841300": {
-   "parse": "VerilogSyntaxError: line 13 col 20: unexpected '$Finv5', expected '(' or ';'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr1845683": {
    "parse": null,
@@ -13078,8 +13224,16 @@
    }
   },
   "ivltests/pr1960619": {
-   "parse": "VerilogSyntaxError: line 12 col 20: unexpected '$Finv5', expected '(' or ';'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr1960625": {
    "parse": null,
@@ -13292,10 +13446,10 @@
     "main": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/pr1993479": {
@@ -13311,8 +13465,19 @@
    }
   },
   "ivltests/pr2001162": {
-   "parse": "VerilogSyntaxError: line 34 col 21: unexpected '$Fadd32', expected '(' or ';'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "main": "skipped",
+    "top": "agree",
+    "trig1": "skipped",
+    "trig2": "skipped"
+   },
+   "gold": {
+    "reference": false,
+    "vm": false,
+    "vm-fast": false,
+    "compiled": false
+   }
   },
   "ivltests/pr2002443": {
    "parse": null,
@@ -16386,8 +16551,16 @@
    }
   },
   "ivltests/pr3366217e": {
-   "parse": "VerilogSyntaxError: line 4 col 15: unexpected '[', expected ',', '=' or '}'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr3366217f": {
    "parse": null,
@@ -16558,10 +16731,10 @@
     "task_time_arg": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/pr3452808": {
@@ -16668,8 +16841,16 @@
    }
   },
   "ivltests/pr3534333": {
-   "parse": "VerilogSyntaxError: line 11 col 21: unexpected ';'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "pr3534333": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr3534422": {
    "parse": null,
@@ -20908,12 +21089,28 @@
    }
   },
   "ivltests/struct_packed_array": {
-   "parse": "VerilogSyntaxError: line 8 col 23: unexpected 'dword', expected '('",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "main": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/struct_packed_array2": {
-   "parse": "VerilogSyntaxError: line 8 col 23: unexpected 'dword', expected '('",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "main": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/struct_packed_sysfunct": {
    "parse": null,
@@ -21210,7 +21407,7 @@
    }
   },
   "ivltests/sv_end_label": {
-   "parse": "VerilogSyntaxError: line 30 col 1: unexpected 'macromodule'",
+   "parse": "VerilogSyntaxError: line 45 col 1: program blocks are not supported (IEEE 1800-2017 24)",
    "modules": {}
   },
   "ivltests/sv_end_labels": {
@@ -23793,16 +23990,40 @@
    "modules": {}
   },
   "ivltests/wild_cmp_const": {
-   "parse": "VerilogSyntaxError: line 2 col 28: unexpected '?'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/wild_cmp_net": {
-   "parse": "VerilogSyntaxError: line 6 col 22: unexpected '?'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/wild_cmp_var": {
-   "parse": "VerilogSyntaxError: line 10 col 16: unexpected '?'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/wildsense": {
    "parse": null,

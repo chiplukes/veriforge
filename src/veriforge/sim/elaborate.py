@@ -1472,6 +1472,157 @@ def resolve_builtin_type_parameters(module: Module) -> Module:
     return module
 
 
+def _set_dimensions(decl, packed: list[Range], unpacked: list[Range]) -> None:
+    """*decl*'s packed ranges (those outside its `width`) and unpacked ranges,
+    counted as the parser counts a vector's (`Net.packed_dim_count`)."""
+    decl.dimensions = [*packed, *unpacked]
+    decl.packed_dim_count = len(packed) if unpacked else max(0, len(packed) - 1)
+    decl.packed_only = bool(packed) and not unpacked
+
+
+# cm:5d8a3f
+def expand_typedef_aliases(module: Module) -> Module:
+    """Every use of a typedef with dimensions, or of another typedef's name,
+    as the type it stands for, in place (variables and locals, ports,
+    subprogram ports, struct and union members):
+
+    - ``typedef word_t [1:0] dword_t; dword_t [2:0] v [4];`` declares
+      ``word_t [2:0][1:0] v [4]`` (the use's own packed ranges outside the
+      typedef's, its unpacked ranges outside the typedef's);
+    - ``typedef logic [1:0][3:0] t; t v;`` declares ``logic [1:0][3:0] v``;
+    - ``typedef state_t s2_t;`` is ``state_t`` (an enum keeps its methods).
+
+    The typedefs stay, for ``$bits`` and casts (`typedef_bits`). Run after
+    ``resolve_sv_imports`` (a package's typedefs) and again after flattening
+    (a type parameter's value). Before (2026-12-09) neither typedef form
+    parsed, and a multi-range typedef kept only its first range (2 bits).
+    """
+    from .sv_functions import iter_nodes  # noqa: PLC0415
+
+    typedefs = {td.name: td for td in getattr(module, "typedefs", None) or ()}
+
+    def expandable(td: TypedefDecl) -> bool:
+        if td.enum_type is not None or td.struct_type is not None or td.union_type is not None:
+            return False
+        named = td.width is None and _bare_type(td.type_ref) in typedefs
+        return named or bool(td.dimensions or td.unpacked_dimensions)
+
+    def resolve(name: str | None, seen: frozenset = frozenset()):
+        """(the typedef it ends at, packed, unpacked) for an expandable type name, else None."""
+        td = typedefs.get(_bare_type(name) or "")
+        if td is None or not expandable(td) or td.name in seen:
+            return None
+        packed, unpacked = list(td.dimensions), list(td.unpacked_dimensions)
+        if td.width is None and _bare_type(td.type_ref) in typedefs:
+            inner = resolve(td.type_ref, seen | {td.name})
+            if inner is not None:
+                base, inner_packed, inner_unpacked = inner
+                return base, [*packed, *inner_packed], [*unpacked, *inner_unpacked]
+            return typedefs[_bare_type(td.type_ref) or ""], packed, unpacked
+        return td, packed, unpacked
+
+    def builtin(td: TypedefDecl) -> tuple[str, bool]:
+        """(kind keyword, signed) of a built-in typedef's type_ref."""
+        words = (td.type_ref or "logic").split()
+        kind = words[0]
+        return kind, "signed" in words or (kind in INTEGER_ATOM_WIDTHS and "unsigned" not in words)
+
+    from veriforge.codegen.verilog_emitter import split_dimensions  # noqa: PLC0415
+
+    for node in list(iter_nodes(module, set())):
+        if isinstance(node, Variable):
+            hit = resolve(node.type_name)
+            if hit is None:
+                continue
+            base, packed, unpacked = copy.deepcopy(hit)
+            own_packed, own_unpacked = split_dimensions(node)
+            if base.width is None and base.type_ref not in INTEGER_ATOM_WIDTHS and base.type_ref != "time":
+                node.type_name = base.name
+            else:
+                kind, signed = builtin(base)
+                node.type_name = None
+                node.kind = VariableKind(kind)
+                node.width = copy.deepcopy(base.width)
+                node.signed = signed
+            _set_dimensions(node, [*own_packed, *packed], [*own_unpacked, *unpacked])
+        elif isinstance(node, Port):
+            hit = resolve(node.data_type)
+            if hit is None:
+                continue
+            base, packed, unpacked = copy.deepcopy(hit)
+            own_packed, own_unpacked = split_dimensions(node)
+            if base.width is None and base.type_ref not in INTEGER_ATOM_WIDTHS and base.type_ref != "time":
+                node.data_type = base.name
+            else:
+                kind, signed = builtin(base)
+                node.data_type = kind
+                node.width = copy.deepcopy(base.width)
+                node.signed = signed
+            _set_dimensions(node, [*own_packed, *packed], [*own_unpacked, *unpacked])
+    for td in typedefs.values():
+        for fld in getattr(td.struct_type or td.union_type, "fields", None) or ():
+            hit = resolve(fld.data_type)
+            if hit is None:
+                continue
+            base, packed, unpacked = copy.deepcopy(hit)
+            if unpacked:
+                raise NotImplementedError(
+                    f"struct member {fld.name!r} has an unpacked type ({fld.data_type}), module {module.name!r}"
+                )
+            if base.width is None and base.type_ref not in INTEGER_ATOM_WIDTHS and base.type_ref != "time":
+                fld.data_type = base.name
+            else:
+                fld.data_type, fld.signed = builtin(base)
+                fld.width = copy.deepcopy(base.width)
+            fld.dimensions = [*fld.dimensions, *packed]
+    for td in typedefs.values():
+        # An enum whose base is a typedef's name (`enum num_t {...}`, IEEE 1800 6.19) as that type.
+        et = td.enum_type
+        base = typedefs.get(_bare_type(et.base_type) or "") if et is not None and et.width is None else None
+        seen: set[str] = set()
+        while base is not None and base.width is None and _bare_type(base.type_ref) in typedefs:
+            if base.name in seen:
+                break
+            seen.add(base.name)
+            base = typedefs[_bare_type(base.type_ref) or ""]
+        if et is None or base is None:
+            continue
+        kind, signed = builtin(base)
+        if (base.enum_type or base.struct_type or base.union_type or base.dimensions or base.unpacked_dimensions) or (
+            base.width is None and kind not in INTEGER_ATOM_WIDTHS
+        ):
+            raise NotImplementedError(f"enum {td.name!r}: base type {et.base_type!r} is not a simple vector type")
+        et.base_type, et.signed = kind, signed
+        et.width = copy.deepcopy(base.width) if base.width is not None else None
+    return module
+
+
+def _bare_type(name: str | None) -> str | None:
+    return name.rsplit("::", 1)[-1] if name else None
+
+
+def typedef_bits(td: TypedefDecl, known: Mapping[str, int | str], env: Mapping[str, int | str]) -> int | None:
+    """The width of typedef *td* -- its `width`, or the width *known* for the
+    type it names, times its other packed and unpacked ranges -- or None."""
+    if td.width is not None:
+        ranges = [*td.dimensions, td.width, *td.unpacked_dimensions]
+        bits = 1
+    else:
+        base = known.get(_bare_type(td.type_ref) or "")
+        if not isinstance(base, int):
+            return None
+        ranges, bits = [*td.dimensions, *td.unpacked_dimensions], base
+    for r in ranges:
+        try:
+            msb, lsb = _eval_const_expr(r.msb, dict(env)), _eval_const_expr(r.lsb, dict(env))
+        except (ValueError, TypeError):
+            return None
+        if not (isinstance(msb, int) and isinstance(lsb, int)):
+            return None
+        bits *= abs(msb - lsb) + 1
+    return bits
+
+
 def _resolve_type_alias(type_name: str, alias_map: dict[str, str]) -> str:
     """Resolve chained type-parameter aliases to a final type name."""
     seen: set[str] = set()
@@ -2834,12 +2985,9 @@ def _seed_bits_entries(env: dict[str, int | str], module: Module) -> None:
     for td in typedefs:
         w = getattr(td, "width", None)
         if w is not None:
-            try:
-                msb = _eval_const_expr(w.msb, env)
-                lsb = _eval_const_expr(w.lsb, env)
-                env[f"$bits:{td.name}"] = int(msb) - int(lsb) + 1
-            except (ValueError, TypeError):
-                pass
+            bits = typedef_bits(td, env, env)  # (`typedef logic [1:0][3:0] t`: 8, it was 2)
+            if bits is not None:
+                env[f"$bits:{td.name}"] = bits
             continue
         et = getattr(td, "enum_type", None)
         if et is not None and getattr(et, "width", None) is not None:
@@ -2860,11 +3008,20 @@ def _seed_bits_entries(env: dict[str, int | str], module: Module) -> None:
             continue
         if (st is not None and getattr(st, "packed", False)) or getattr(td, "union_type", None) is not None:
             struct_tds.append(td)
+        elif st is None and td.type_ref:  # (another type's name: `typedef word_t [1:0] dword_t;`)
+            struct_tds.append(td)
 
-    # Pass 2: packed structs and unions, in order (fields may reference the
-    # alias/enum types above, or a struct/union before them -- an anonymous
-    # member's type is placed just before its parent).
+    # Pass 2: packed structs and unions, and typedefs of another type's name,
+    # in order (fields may reference the alias/enum types above, or a
+    # struct/union before them -- an anonymous member's type is placed just
+    # before its parent).
     for td in struct_tds:
+        if td.struct_type is None and td.union_type is None:
+            known = {k[len("$bits:") :]: v for k, v in env.items() if k.startswith("$bits:")}
+            bits = typedef_bits(td, known, env)
+            if bits is not None:
+                env[f"$bits:{td.name}"] = bits
+            continue
         widths = [_field_bits(fld, env) for fld in (td.struct_type or td.union_type).fields]
         if widths and None not in widths:
             env[f"$bits:{td.name}"] = sum(widths) if td.struct_type is not None else max(widths)  # type: ignore[type-var,arg-type]
@@ -2887,9 +3044,17 @@ def _field_bits(fld, env: dict[str, int | str]) -> int | None:
         return width
     dt = fld.data_type
     bits = env.get(f"$bits:{dt}")
-    if isinstance(bits, int):
-        return bits
-    return INTEGER_ATOM_WIDTHS.get(dt, 1)
+    if not isinstance(bits, int):
+        bits = INTEGER_ATOM_WIDTHS.get(dt, 1)
+    for r in fld.dimensions:  # (`word_t [1:0] f`)
+        try:
+            msb, lsb = _eval_const_expr(r.msb, env), _eval_const_expr(r.lsb, env)
+        except (ValueError, TypeError):
+            return None
+        if not (isinstance(msb, int) and isinstance(lsb, int)):
+            return None
+        bits *= abs(msb - lsb) + 1
+    return bits
 
 
 def _build_type_width_map(module: Module, env: dict[str, int | str] | None = None) -> dict[str, int]:
@@ -2905,12 +3070,9 @@ def _build_type_width_map(module: Module, env: dict[str, int | str] | None = Non
     for td in typedefs:
         w = getattr(td, "width", None)
         if w is not None:
-            try:
-                msb = _eval_const_expr(w.msb, env)
-                lsb = _eval_const_expr(w.lsb, env)
-                type_widths[td.name] = int(msb) - int(lsb) + 1
-            except (TypeError, ValueError):
-                pass
+            bits = typedef_bits(td, env, env)
+            if bits is not None:
+                type_widths[td.name] = bits
             continue
         if td.enum_type is not None:
             w = td.enum_type.width
@@ -2929,7 +3091,11 @@ def _build_type_width_map(module: Module, env: dict[str, int | str] | None = Non
 
     # Pass 2: resolve packed struct widths using the alias/enum widths collected above.
     for td in typedefs:
-        if td.struct_type is not None:
+        if td.width is None and td.enum_type is None and td.struct_type is None and td.union_type is None:
+            bits = typedef_bits(td, type_widths, env)  # (`typedef word_t [1:0] dword_t;`)
+            if bits is not None:
+                type_widths[td.name] = bits
+        elif td.struct_type is not None:
             type_widths[td.name] = _struct_total_width(td.struct_type, type_widths)
         elif getattr(td, "union_type", None) is not None:
             type_widths[td.name] = max((_resolved_field_width(f, type_widths) for f in td.union_type.fields), default=1)
@@ -2958,15 +3124,19 @@ def _resolved_field_width(field, type_widths: dict[str, int]) -> int:
         except (TypeError, ValueError):
             pass
     data_type = getattr(field, "data_type", None)
+    count = 1
+    for r in getattr(field, "dimensions", None) or ():  # (`word_t [1:0] f`)
+        if isinstance(r.msb, Literal) and isinstance(r.lsb, Literal):
+            count *= abs(int(r.msb.value) - int(r.lsb.value)) + 1
     if data_type in type_widths:
-        return type_widths[data_type]
+        return type_widths[data_type] * count
     if isinstance(data_type, str) and "::" in data_type:
         bare = data_type.rsplit("::", 1)[-1]
         if bare in type_widths:
-            return type_widths[bare]
+            return type_widths[bare] * count
     if data_type in INTEGER_ATOM_WIDTHS:  # (`int n;` was 1 bit wide)
-        return INTEGER_ATOM_WIDTHS[data_type]
-    return 1
+        return INTEGER_ATOM_WIDTHS[data_type] * count
+    return count
 
 
 def _eval_assignment_pattern(
@@ -3676,6 +3846,7 @@ def _resolve_typedef_widths(module: Module) -> None:
     # Build typedef map: name -> Range (resolved or raw)
     td_width_map: dict[str, Range] = {}
     enum_kinds: dict[str, VariableKind] = {}  # (enum typedef -> its base type's kind, when not logic/reg)
+    enum_signed: dict[str, bool] = {}
     struct_typedefs: list = []
     for td in typedefs:
         # Simple type alias: typedef logic [N:M] name_t;
@@ -3693,6 +3864,8 @@ def _resolve_typedef_widths(module: Module) -> None:
             base = et.base_type or "int"  # (IEEE 6.19: the default base type is int)
             if base in _ENUM_BASE_KINDS:
                 enum_kinds[td.name] = _ENUM_BASE_KINDS[base]
+                # (`enum byte unsigned {..}`: unsigned -- it took the atom's sign, and 200 read -56)
+                enum_signed[td.name] = bool(et.signed) if et.base_type else True
             if getattr(et, "width", None) is not None:
                 td_width_map[td.name] = et.width
             elif base in INTEGER_ATOM_WIDTHS:  # (`enum {A, B, C}` was 1 bit wide: `C` read 0)
@@ -3757,10 +3930,22 @@ def _resolve_typedef_widths(module: Module) -> None:
                 fw = INTEGER_ATOM_WIDTHS[dt]
             else:
                 fw = 1  # (logic/bit/reg)
+            count = 1
+            if fld.dimensions:  # (`word_t [1:0] f`: the element is the width, the ranges outside it)
+                try:
+                    fld.dimensions = [
+                        Range(Literal(int(_eval_const_expr(r.msb, env))), Literal(int(_eval_const_expr(r.lsb, env))))
+                        for r in fld.dimensions
+                    ]
+                except (ValueError, TypeError):
+                    ok = False
+                    break
+                for r in fld.dimensions:
+                    count *= abs(int(r.msb.value) - int(r.lsb.value)) + 1
             # Set the resolved width on the field so _field_width/compute_layout work
-            if fw > 1 and fld.width is None:
+            if (fw > 1 or fld.dimensions) and fld.width is None:
                 fld.width = Range(Literal(fw - 1), Literal(0))
-            total = max(total, fw) if is_union else total + fw
+            total = max(total, fw * count) if is_union else total + fw * count
         if ok and total > 0:
             td_width_map[td.name] = Range(Literal(total - 1), Literal(0))
             resolved_widths[td.name] = total
@@ -3830,7 +4015,7 @@ def _resolve_typedef_widths(module: Module) -> None:
         kind = enum_kinds.get(tn.rsplit("::", 1)[-1]) if tn else None
         if kind is not None and var.kind in (VariableKind.LOGIC, VariableKind.REG):
             var.kind = kind
-            if kind in SIGNED_KINDS:
+            if kind in SIGNED_KINDS and enum_signed.get(tn.rsplit("::", 1)[-1], True):  # type: ignore[union-attr]
                 var.signed = True
 
 

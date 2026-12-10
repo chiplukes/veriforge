@@ -22,6 +22,8 @@ Before this, every enum method raised ``Unresolved hierarchical function``.
 
 from __future__ import annotations
 
+import copy
+
 from typing import TYPE_CHECKING
 
 from veriforge.model.expressions import (
@@ -106,6 +108,38 @@ def _lower_call(base: str, method: str, args: list[Expression], enum: EnumType) 
     return _chain(var, enum, lambda i: Identifier(members[(i + sign * k) % n].name), _default(enum))
 
 
+def _inline_unknown_members(module: Module, enums: dict[str, EnumType]) -> None:
+    """Each use of a member whose value has x/z bits (``XX = 'bx``,
+    ``XZ = 32'h1x2z3xxz``) as that value, cast to the type's width: the
+    engines know a member as an integer, so it read as one (1 and 3;
+    ivtest enum_test1)."""
+    from veriforge.model.expressions import Literal, WidthCast  # noqa: PLC0415
+    from veriforge.model.variables import INTEGER_ATOM_WIDTHS  # noqa: PLC0415
+
+    from .sv_functions import _rewrite, iter_nodes  # noqa: PLC0415
+
+    values: dict[str, Expression] = {}
+    for enum in enums.values():
+        if enum.width is not None:
+            width: Expression = BinaryOp("+", BinaryOp("-", enum.width.msb, enum.width.lsb), Literal(1, width=32))
+        else:
+            width = Literal(INTEGER_ATOM_WIDTHS.get(enum.base_type or "int", 32), width=32)
+        for member in enum.members:
+            if member.value is not None and any(
+                isinstance(n, Literal) and (n.is_x or n.is_z) for n in iter_nodes(member.value, set())
+            ):
+                values[member.name] = WidthCast(copy.deepcopy(width), member.value)
+    if not values:
+        return
+
+    def inline(expr: Expression) -> Expression | None:
+        if isinstance(expr, Identifier) and not expr.hierarchy and expr.name in values:
+            return copy.deepcopy(values[expr.name])
+        return None
+
+    _rewrite(module, inline, set())
+
+
 # cm:5c81e2
 def lower_enum_methods(module: Module) -> Module:
     """Lower *module*'s enum method calls, in place (see the module docstring)."""
@@ -118,6 +152,7 @@ def lower_enum_methods(module: Module) -> Module:
     }
     if not enums:
         return module
+    _inline_unknown_members(module, enums)
     variables: dict[str, EnumType] = {}
     for node in iter_nodes(module, set()):
         type_name = node.type_name if isinstance(node, Variable) else getattr(node, "data_type", None)

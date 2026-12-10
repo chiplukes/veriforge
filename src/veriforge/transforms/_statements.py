@@ -58,6 +58,7 @@ _CASE_TYPES = frozenset({"case", "casex", "casez"})
 _LOOP_TYPES = frozenset({"for", "while", "forever", "repeat", "do", "foreach"})
 _POSEDGE = "posedge"
 _NEGEDGE = "negedge"
+_EDGE = "edge"
 _LEVEL = "level"
 _DEFAULT = "default"
 _FOR_MIN_ASSIGNMENTS = 2
@@ -293,12 +294,18 @@ def _collect_sensitivity_edges(
                 edge_type = _POSEDGE
             elif token_str == _NEGEDGE:
                 edge_type = _NEGEDGE
+            elif token_str == _EDGE:
+                edge_type = _EDGE
         elif isinstance(child, Tree) and child.data == "expression":
             signal_tree = child
 
     if signal_tree is not None:
         signal = callbacks.build_expression(signal_tree, source_file)
         loc = _loc_from_tree(tree, source_file)
+        if edge_type == _EDGE:  # `@(edge e)` is `@(posedge e or negedge e)` (IEEE 1800 9.4.2)
+            edges.append(SensitivityEdge(edge=_POSEDGE, signal=signal, loc=loc))
+            edges.append(SensitivityEdge(edge=_NEGEDGE, signal=copy.deepcopy(signal), loc=loc))
+            return
         edges.append(SensitivityEdge(edge=edge_type, signal=signal, loc=loc))
 
 

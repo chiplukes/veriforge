@@ -67,6 +67,8 @@ current detailed story.
 | Common system tasks: `$display`, `$write`, `$monitor`, `$finish`, `$stop` | Supported | Supported | Supported | Partial | Supported | Partial | Limited |
 | Memory load tasks: `$readmemh`, `$readmemb` | Supported | Supported | Supported for intended memory patterns | Partial | Supported | Partial | Limited |
 | Packages, imports, typedefs, enums | Supported | Supported | Supported for intended RTL subset | Partial | Partial | Partial | Partial |
+| Typedef aliases and packed typedef arrays (`typedef word_t [1:0] dword_t`, `typedef logic [1:0][3:0] t`, `typedef logic [7:0] m_t [4]`), enum name ranges (`S[3]`), typedef-named enum bases | Supported | Supported | Supported (expanded to the underlying type before simulation; an unpacked typedef as a struct member is rejected) | Supported | Out of scope | Partial | Partial |
+| Wildcard equality (`==?`, `!=?`) and `inside` with x/z values | Supported | Supported | Supported (a generated bitwise function) | Supported | Out of scope | Unsupported | Partial |
 | Packed structs and unions | Supported | Supported | Partial | Partial | Partial | Partial | Partial |
 | Interfaces and modports | Supported | Supported | Partial | Partial | Partial | Partial | Partial |
 | Assignment patterns | Supported | Supported | Partial | Partial | Partial | Partial | Limited |

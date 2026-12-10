@@ -332,17 +332,22 @@ def _extract_parameters(
     """Extract parameters from a parameter port list or declaration."""
     if tree.data == "module_parameter_port_list":
         params: list[Parameter] = []
+        previous_local = False
         for child in tree.children:
             if isinstance(child, Tree) and child.data in (
                 "local_parameter_declaration",
                 "parameter_declaration",
                 "parameter_port_declaration",
             ):
+                # A keywordless entry (`#(localparam A = 1, int B = 2)`) inherits the previous entry's kind.
+                keywordless = child.data == "parameter_port_declaration"
+                local = previous_local if keywordless else child.data == "local_parameter_declaration"
+                previous_local = local
                 params.extend(
                     _extract_parameters(
                         child,
                         source_file,
-                        is_local=child.data == "local_parameter_declaration",
+                        is_local=local,
                         build_constant_expression=build_constant_expression,
                     )
                 )
@@ -697,6 +702,10 @@ def _extract_sv_type_variable(
         name=name,
         kind=VariableKind.LOGIC,
         dimensions=[*ctx.declared_dims, *dims],
+        # (`w [1:0] v`: packed, counted as a vector's are. They were counted
+        # unpacked, and written back `w v [1:0]`.)
+        packed_dim_count=len(ctx.declared_dims) if dims else max(0, len(ctx.declared_dims) - 1),
+        packed_only=bool(ctx.declared_dims) and not dims,
         initial_value=_extract_variable_initial_value(tree, ctx.source_file, ctx.build_constant_expression),
         loc=ctx.loc,
         type_name=ctx.type_name,
@@ -715,6 +724,8 @@ def _extract_typedef_declaration(
     union_type: UnionType | None = None
     type_ref: str | None = None
     typedef_width: Range | None = None
+    packed: list[Range] = []
+    unpacked: list[Range] = []
 
     for child in tree.children:
         if isinstance(child, Token):
@@ -722,6 +733,8 @@ def _extract_typedef_declaration(
                 name = str(child)
             elif child.type == "KW_TIME":
                 type_ref = "time"
+            elif child.type == "SV_TYPE_NAME":  # (`typedef word_t [1:0] dword_t;`)
+                type_ref = str(child)
         elif isinstance(child, Tree):
             if child.data == "enum_declaration":
                 enum_type = _extract_enum_type(child, source_file, build_constant_expression)
@@ -731,8 +744,18 @@ def _extract_typedef_declaration(
                 union_type = _extract_union_type(child, source_file, build_constant_expression)
             elif child.data == "enum_base_type":
                 type_ref = _extract_base_type_string(child, source_file, build_constant_expression)
-                typedef_width = _extract_typedef_width(child, source_file, build_constant_expression)
+                _base, typedef_width, _signed, packed = _parse_enum_base_type(
+                    child, source_file, build_constant_expression
+                )
+            elif child.data == "scoped_identifier":
+                type_ref = "::".join(str(t) for t in child.children if isinstance(t, Token))
+            elif child.data == "dimension":
+                dim = _extract_dimension_range(child, source_file, build_constant_expression)
+                if dim is not None:
+                    (unpacked if name else packed).append(dim)
 
+    if enum_type is None and struct_type is None and union_type is None and type_ref is None:
+        return None  # a forward typedef (`typedef struct s_t;`): the full one comes later
     if name:
         loc = _loc_from_tree(tree, source_file)
         return TypedefDecl(
@@ -742,19 +765,10 @@ def _extract_typedef_declaration(
             union_type=union_type,
             type_ref=type_ref,
             width=typedef_width,
+            dimensions=packed,
+            unpacked_dimensions=unpacked,
             loc=loc,
         )
-    return None
-
-
-def _extract_typedef_width(
-    tree: Tree,
-    source_file: str | None,
-    build_constant_expression: BuildConstantExpressionFn,
-) -> Range | None:
-    for child in tree.children:
-        if isinstance(child, Tree) and child.data == "range":
-            return _build_range(child, source_file, build_constant_expression)
     return None
 
 
@@ -830,6 +844,12 @@ def _extract_struct_fields(
                 data_type = str(child)
         elif isinstance(child, Tree) and child.data == "enum_base_type":
             data_type, width, signed, dims = _parse_enum_base_type(child, source_file, build_constant_expression)
+        elif isinstance(child, Tree) and child.data == "scoped_identifier" and data_type is None:
+            data_type = "::".join(str(t) for t in child.children if isinstance(t, Token))
+        elif isinstance(child, Tree) and child.data == "dimension":  # (`word_t [1:0] pair;`: packed)
+            dim = _extract_dimension_range(child, source_file, build_constant_expression)
+            if dim is not None:
+                dims.append(dim)
         elif isinstance(child, Tree) and child.data in ("struct_declaration", "union_declaration", "enum_declaration"):
             # (An anonymous member type, `struct packed {...} words;` in a
             # union, didn't parse; its name is settled by add_inline_member_types.)
@@ -870,33 +890,67 @@ def _extract_enum_type(
     for child in tree.children:
         if isinstance(child, Tree):
             if child.data == "enum_name_declaration":
-                member = _extract_enum_member(child, source_file, build_constant_expression)
-                if member:
-                    members.append(member)
+                members.extend(_extract_enum_members(child, source_file, build_constant_expression))
             elif child.data == "enum_base_type":
                 base_type, width, signed, _dims = _parse_enum_base_type(child, source_file, build_constant_expression)
+            elif child.data == "enum_named_base_type":  # (`enum num_t {...}`: the simulator resolves the name)
+                base_type = "::".join(str(t) for t in child.scan_values(lambda v: isinstance(v, Token)))
 
     return EnumType(members=members, base_type=base_type, width=width, signed=signed)
 
 
-def _extract_enum_member(
+def _extract_enum_members(
     tree: Tree,
     source_file: str | None,
     build_constant_expression: BuildConstantExpressionFn,
-) -> EnumMember | None:
-    """Extract an EnumMember from an enum_name_declaration tree node."""
+) -> list[EnumMember]:
+    """The EnumMembers of an enum_name_declaration tree node: one, or a
+    range's (`S[3]`: S0, S1, S2; `S[3:1] = 5`: S3 = 5, S2, S1 -- IEEE
+    1800-2017 6.19.2; it did not parse)."""
+    from ..semantics import const_int  # noqa: PLC0415
+    from ..syntax_errors import VerilogSyntaxError  # noqa: PLC0415
+
     name = ""
     value: Expression | None = None
+    bounds: list[int] = []
 
     for child in tree.children:
         if isinstance(child, Token) and child.type == "VARIABLE_IDENTIFIER":
             name = str(child)
         elif isinstance(child, Tree) and child.data == "constant_expression":
             value = build_constant_expression(child, source_file)
+        elif isinstance(child, Tree) and child.data == "enum_name_range":
+            for part in child.children:
+                if isinstance(part, Tree):
+                    n = const_int(build_constant_expression(part, source_file), {})
+                    if n is None or n < 0:
+                        loc = _loc_from_tree(child, source_file)
+                        raise VerilogSyntaxError(
+                            f"the range of enum name {name!r} must be a non-negative number",
+                            source_file=source_file,
+                            line=loc.line if loc else 0,
+                            column=loc.column if loc else 0,
+                        )
+                    bounds.append(n)
 
-    if name:
-        return EnumMember(name=name, value=value)
-    return None
+    if not name:
+        return []
+    if not bounds:
+        return [EnumMember(name=name, value=value)]
+    if len(bounds) == 1:
+        if bounds[0] == 0:
+            loc = _loc_from_tree(tree, source_file)
+            raise VerilogSyntaxError(
+                f"the range of enum name {name!r} must not be empty",
+                source_file=source_file,
+                line=loc.line if loc else 0,
+                column=loc.column if loc else 0,
+            )
+        numbers = list(range(bounds[0]))
+    else:
+        first, last = bounds
+        numbers = list(range(first, last + 1)) if first <= last else list(range(first, last - 1, -1))
+    return [EnumMember(name=f"{name}{n}", value=value if k == 0 else None) for k, n in enumerate(numbers)]
 
 
 def _extract_variable_initial_value(
@@ -1062,6 +1116,10 @@ def _extract_port_declaration(  # noqa: PLR0912
                     width = Range(Literal(atom_width - 1, width=32), Literal(0, width=32))
                 signed = signed or (data_type != "time" and not explicit_unsigned)
 
+            if data_type not in (None, "reg", "real", "realtime", *_PORT_ATOM_WIDTHS) and not packed_ranges:
+                # (`input w [1:0] p`: a typedef's packed dimensions, which were
+                # counted unpacked and written back `input w p [1:0]`.)
+                extra_packed_dims, declared_dims = declared_dims, []
             for name, dims, default_value in port_items:
                 # See the identical borrow-one-dim-for-addressing comment
                 # in `_extract_net_declaration` for why this isn't simply

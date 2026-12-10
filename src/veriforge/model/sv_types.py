@@ -278,7 +278,18 @@ class TypedefDecl(VerilogNode):
     (type alias).
     """
 
-    __slots__ = ("anonymous", "enum_type", "inline", "name", "struct_type", "type_ref", "union_type", "width")
+    __slots__ = (
+        "anonymous",
+        "dimensions",
+        "enum_type",
+        "inline",
+        "name",
+        "struct_type",
+        "type_ref",
+        "union_type",
+        "unpacked_dimensions",
+        "width",
+    )
 
     def __init__(  # noqa: PLR0913
         self,
@@ -289,6 +300,8 @@ class TypedefDecl(VerilogNode):
         union_type: UnionType | None = None,
         type_ref: str | None = None,
         width: Range | None = None,
+        dimensions: list[Range] | None = None,
+        unpacked_dimensions: list[Range] | None = None,
         anonymous: bool = False,
         loc: SourceLocation | None = None,
     ):
@@ -306,7 +319,15 @@ class TypedefDecl(VerilogNode):
         self.struct_type: StructType | None = struct_type
         self.union_type: UnionType | None = union_type
         self.type_ref: str | None = type_ref  # e.g. "logic", "bit [7:0]"
-        self.width: Range | None = width  # Range from typedef base type (e.g. [3:0])
+        self.width: Range | None = width  # Range from typedef base type (e.g. [3:0]; the last of several)
+        # The packed ranges before *width* (`typedef logic [1:0][3:0] t;`:
+        # [1:0], which *type_ref* spells too) or, when *type_ref* is another
+        # type's name, after it (`typedef word_t [1:0] dword_t;`: type_ref
+        # "word_t"); outermost first. Before (2026-12-09) the second did not
+        # parse and the first was dropped: `t` was 2 bits wide.
+        self.dimensions: list[Range] = dimensions or []
+        # After the name (`typedef logic [7:0] mem_t [4];`), outermost first.
+        self.unpacked_dimensions: list[Range] = unpacked_dimensions or []
 
     def _child_nodes(self) -> list[VerilogNode]:
         if self.enum_type is not None:
@@ -315,7 +336,7 @@ class TypedefDecl(VerilogNode):
             return [self.struct_type]
         if self.union_type is not None:
             return [self.union_type]
-        return []
+        return [e for r in [*self.dimensions, *self.unpacked_dimensions] for e in (r.msb, r.lsb)]
 
     def __repr__(self) -> str:
         if self.enum_type:
@@ -337,6 +358,10 @@ class TypedefDecl(VerilogNode):
             d["union_type"] = self.union_type.to_dict()
         if self.type_ref is not None:
             d["type_ref"] = self.type_ref
+        if self.dimensions:
+            d["dimensions"] = [r.to_dict() for r in self.dimensions]
+        if self.unpacked_dimensions:
+            d["unpacked_dimensions"] = [r.to_dict() for r in self.unpacked_dimensions]
         if self.inline:
             d["inline"] = True
         return d

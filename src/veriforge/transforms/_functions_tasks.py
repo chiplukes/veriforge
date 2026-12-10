@@ -132,6 +132,7 @@ def _extract_function_declaration(
     if not ctx.name:
         return None
 
+    ctx.local_vars = _merge_redeclared_ports(ctx.ports, ctx.local_vars)
     scope = {ctx.name, *(p.name for p in ctx.ports), *(v.name for v in ctx.local_vars)}
     inits = local_initializer_statements(ctx.local_vars, scope, automatic=ctx.is_automatic)
     body = _combine_function_body([*inits, *ctx.body_statements], loc)
@@ -150,6 +151,29 @@ def _extract_function_declaration(
     )
     _attach_function_children(func, ctx.ports, ctx.local_vars, body)
     return func
+
+
+def _merge_redeclared_ports(ports: list[Port], local_vars: list[Variable]) -> list[Variable]:
+    """*local_vars* without those redeclaring a port, whose type goes to the
+    port: `input l; reg [4:0] l;` (old style, as a module's ports) is one
+    5-bit input. The local used to shadow the port, so the body read x
+    (reference, compiled) or a 1-bit value (vm)."""
+    by_name = {p.name: p for p in ports}
+    kept: list[Variable] = []
+    for var in local_vars:
+        port = by_name.get(var.name)
+        if port is None or var.dimensions:
+            kept.append(var)
+            continue
+        kind = var.kind.value if isinstance(var.kind, VariableKind) else str(var.kind)
+        if var.width is not None:
+            port.width = copy.deepcopy(var.width)
+        elif kind in INTEGER_ATOM_WIDTHS and port.width is None:
+            port.width = Range(Literal(INTEGER_ATOM_WIDTHS[kind] - 1, width=32), Literal(0, width=32))
+        if kind not in ("reg", "logic"):
+            port.data_type = kind
+        port.signed = port.signed or bool(var.signed)
+    return kept
 
 
 def _update_function_context(
@@ -639,6 +663,7 @@ def _extract_task_declaration(
     if not name:
         return None
 
+    local_vars = _merge_redeclared_ports(ports, local_vars)
     scope = {name, *(p.name for p in ports), *(v.name for v in local_vars)}
     init_statements = local_initializer_statements(local_vars, scope, automatic=is_automatic)
     body = _combine_function_body([*init_statements, *statements], loc)

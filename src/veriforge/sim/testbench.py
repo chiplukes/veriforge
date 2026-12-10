@@ -22,6 +22,7 @@ from veriforge.model.ports import PortDirection
 from .elaborate import (
     FINAL_SCOPE_ATTR,
     resolve_builtin_type_parameters,
+    expand_typedef_aliases,
     _resolve_top_references,
     _validate_hierarchical_calls,
     resolve_parameter_signedness,
@@ -54,6 +55,7 @@ from .system_calls import check_system_calls
 from .severity import WRITE_MARK
 from .sv_functions import (
     expand_pattern_replications,
+    lower_wildcard_equality,
     lower_array_slices,
     lower_assign_delays,
     is_two_state,
@@ -298,6 +300,7 @@ class Simulator:  # cm:a5c8f4
             expand_pattern_replications(each, final=False)  # (`'{3{x}}`; a parameter count after flattening)
             resolve_subprogram_lifetimes(each)  # (`module automatic`: before any pass copies a subprogram)
             resolve_sv_imports(each, design)  # (first: imported enum typedefs, for lower_enum_methods)
+            expand_typedef_aliases(each)  # (after resolve_sv_imports: `typedef pkg::w_t [1:0] d_t;`)
             resolve_parameter_signedness(each)  # (after resolve_sv_imports: a value may name a package's)
             lower_enum_methods(each)  # (before lower_strings: `v.name()` is a string)
             lower_struct_member_types(each)  # (before lower_struct_array_fields: `a[i].n` still names n)
@@ -329,7 +332,9 @@ class Simulator:  # cm:a5c8f4
         # Resolve SV package imports on the flattened module (picks up any
         # remaining imports from inlined submodules).
         resolve_sv_imports(module, design)
+        expand_typedef_aliases(module)  # (a type parameter's value may be one)
         _resolve_typedef_widths(module)
+        lower_wildcard_equality(module)  # (`==?`: widths known; before lower_width_casts, which sees its calls)
         lower_named_arguments(module)  # (first: every later pass sees positional calls)
         lower_function_outputs(module)  # (before materialize_task_locals: makes tasks)
         inline_timed_tasks(module)  # (after lower_function_outputs: its tasks too; before the timing passes)

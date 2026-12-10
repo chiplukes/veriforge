@@ -606,15 +606,16 @@ inside a module.
 
 | Class | Key Fields |
 |-------|-----------|
-| `TypedefDecl` | `name`, `enum_type: EnumType\|None`, `struct_type: StructType\|None`, `type_ref: str\|None`, `anonymous: bool` (a variable's type with no typedef in the source; the name is invented), `inline: bool` (a local's or a member's anonymous type, printed where declared) |
-| `EnumType` | `members: list[EnumMember]`, `base_type: str\|None`, `width: Range\|None`, `signed: bool` |
+| `TypedefDecl` | `name`, `enum_type: EnumType\|None`, `struct_type: StructType\|None`, `type_ref: str\|None` (a built-in type's text with all its ranges, or the aliased type's name), `width: Range\|None` (a built-in vector's last range), `dimensions: list[Range]` (the other packed ranges: a vector's leading ones, or an alias's, `typedef word_t [1:0] dword_t`), `unpacked_dimensions: list[Range]` (`typedef logic [7:0] mem_t [4]`), `anonymous: bool` (a variable's type with no typedef in the source; the name is invented), `inline: bool` (a local's or a member's anonymous type, printed where declared) |
+| `EnumType` | `members: list[EnumMember]` (a name range `S[3]` is expanded to S0..S2), `base_type: str\|None` (a keyword, or a typedef's name, `enum num_t {...}`, which the simulator resolves), `width: Range\|None`, `signed: bool` |
 | `EnumMember` | `name`, `value: Expression\|None` |
 | `StructType` | `fields: list[StructField]`, `packed: bool`, `signed: bool` |
 | `StructField` | `name`, `data_type: str`, `width: Range\|None`, `signed: bool`, `dimensions: list[Range]`, `anonymous_type: TypedefDecl\|None` (an anonymous struct/union/enum member type; `data_type` names it among the scope's typedefs) |
 | `AssignmentPattern` | `named_pairs`, `positional`, `default_value` — SV `'{...}` expression |
 
 Stored in `Module.typedefs`. Supports `typedef enum`, `typedef struct packed`,
-`typedef union packed`, and type-alias (`typedef <base> name`) forms.
+`typedef union packed`, and type-alias (`typedef <base> name`) forms. A forward
+typedef (`typedef struct s_t;`) adds nothing.
 
 ### Interface, Modport, ModportPort (`model/design.py`, `model/interface.py`)
 

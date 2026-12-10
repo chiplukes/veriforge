@@ -1893,8 +1893,10 @@
    "modules": {}
   },
   "chapter-23/23.2--macromodule-definition": {
-   "parse": "VerilogSyntaxError: line 15 col 1: unexpected 'macromodule'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-23/23.2--module-definition": {
    "parse": null,
@@ -1954,8 +1956,10 @@
    }
   },
   "chapter-5/5.11-arrays-key-index": {
-   "parse": "VerilogSyntaxError: line 16 col 22: unexpected '[', expected ';'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-5/5.11-arrays-replication": {
    "parse": null,
@@ -2008,8 +2012,10 @@
    }
   },
   "chapter-5/5.6--identifiers": {
-   "parse": "VerilogSyntaxError: line 21 col 8: unexpected '$657', expected '(', ',', ';', '=' or '['",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "identifiers": "agree"
+   }
   },
   "chapter-5/5.6.1--escaped-identifiers": {
    "parse": null,
@@ -2043,8 +2049,10 @@
    }
   },
   "chapter-5/5.6.4--compiler-directives-debug": {
-   "parse": "VerilogSyntaxError: line 18 col 10: unexpected ';'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "directives": "agree"
+   }
   },
   "chapter-5/5.6.4--compiler-directives-debug-line": {
    "parse": null,
@@ -2378,12 +2386,16 @@
    }
   },
   "chapter-6/6.19.2--enum_sequence": {
-   "parse": "VerilogSyntaxError: line 16 col 22: unexpected '[', expected ',', '=' or '}'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-6/6.19.2--enum_sequence_range": {
-   "parse": "VerilogSyntaxError: line 16 col 22: unexpected '[', expected ',', '=' or '}'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-6/6.19.3--enum_type_checking": {
    "parse": null,
@@ -2458,8 +2470,10 @@
    }
   },
   "chapter-6/6.20.2--parameter_port_list": {
-   "parse": "VerilogSyntaxError: line 15 col 14: unexpected 'p', expected 'localparam' or 'parameter'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-6/6.20.2--parameter_range": {
    "parse": null,
@@ -2474,8 +2488,10 @@
    }
   },
   "chapter-6/6.20.3--parameter_type": {
-   "parse": "VerilogSyntaxError: line 16 col 14: unexpected 'type', expected 'localparam' or 'parameter'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-6/6.20.4--localparam": {
    "parse": null,
@@ -2964,8 +2980,10 @@
    }
   },
   "chapter-7/arrays/unpacked/subroutines": {
-   "parse": "VerilogSyntaxError: line 22 col 8: unexpected ';'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-7/arrays/unpacked/unpacked_multidim_array": {
    "parse": null,
@@ -3242,7 +3260,7 @@
    "modules": {}
   },
   "chapter-8/8.27--forward_declaration": {
-   "parse": "VerilogSyntaxError: line 16 col 10: classes are not supported (IEEE 1800-2017 8)",
+   "parse": "VerilogSyntaxError: line 20 col 2: classes are not supported (IEEE 1800-2017 8)",
    "modules": {}
   },
   "chapter-8/8.4--instantiation": {
@@ -3404,8 +3422,10 @@
    }
   },
   "chapter-9/9.4.2--event_control_edge": {
-   "parse": "VerilogSyntaxError: line 18 col 16: unexpected 'clk'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "block_tb": "agree"
+   }
   },
   "chapter-9/9.4.2--event_control_negedge": {
    "parse": null,
@@ -4280,12 +4300,16 @@
    }
   },
   "generic/struct/struct_test_0": {
-   "parse": "VerilogSyntaxError: line 15 col 16: unexpected 'mystruct_fwd', expected 'packed', 'signed', 'unsigned' or '{'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   }
   },
   "generic/typedef/typedef_test_0": {
-   "parse": "VerilogSyntaxError: line 15 col 9: unexpected 'i_am_a_type_really'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   }
   },
   "generic/typedef/typedef_test_1": {
    "parse": null,
@@ -4294,24 +4318,30 @@
    }
   },
   "generic/typedef/typedef_test_10": {
-   "parse": "VerilogSyntaxError: line 17 col 9: unexpected 'data_t'",
+   "parse": "VerilogSyntaxError: line 17 col 29: unexpected '*'",
    "modules": {}
   },
   "generic/typedef/typedef_test_11": {
-   "parse": "VerilogSyntaxError: line 17 col 9: unexpected 'data_t'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   }
   },
   "generic/typedef/typedef_test_12": {
-   "parse": "VerilogSyntaxError: line 17 col 9: unexpected 'data_t'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   }
   },
   "generic/typedef/typedef_test_13": {
-   "parse": "VerilogSyntaxError: line 20 col 9: unexpected 'data_t'",
+   "parse": "VerilogSyntaxError: line 20 col 34: unexpected '['",
    "modules": {}
   },
   "generic/typedef/typedef_test_14": {
-   "parse": "VerilogSyntaxError: line 19 col 9: unexpected 'some_package'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   }
   },
   "generic/typedef/typedef_test_16": {
    "parse": null,
@@ -4330,8 +4360,10 @@
    }
   },
   "generic/typedef/typedef_test_2": {
-   "parse": "VerilogSyntaxError: line 15 col 20: unexpected '[', expected ';'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   }
   },
   "generic/typedef/typedef_test_20": {
    "parse": null,
@@ -4346,12 +4378,16 @@
    }
   },
   "generic/typedef/typedef_test_22": {
-   "parse": "VerilogSyntaxError: line 15 col 14: unexpected 'uvec8_t'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   }
   },
   "generic/typedef/typedef_test_23": {
-   "parse": "VerilogSyntaxError: line 16 col 14: unexpected 'num_t'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   }
   },
   "generic/typedef/typedef_test_24": {
    "parse": null,
@@ -4378,8 +4414,10 @@
    }
   },
   "generic/typedef/typedef_test_3": {
-   "parse": "VerilogSyntaxError: line 15 col 25: unexpected '[', expected ';'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   }
   },
   "generic/typedef/typedef_test_4": {
    "parse": null,
@@ -4406,16 +4444,22 @@
    }
   },
   "generic/typedef/typedef_test_8": {
-   "parse": "VerilogSyntaxError: line 16 col 9: unexpected 'some_other_type'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   }
   },
   "generic/typedef/typedef_test_9": {
-   "parse": "VerilogSyntaxError: line 19 col 9: unexpected 'data_t'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   }
   },
   "generic/union/union_test_0": {
-   "parse": "VerilogSyntaxError: line 15 col 15: unexpected 'myunion_fwd', expected 'packed', 'signed', 'unsigned' or '{'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   }
   }
  }
 }

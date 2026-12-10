@@ -712,9 +712,11 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
         if not raw:
             return
         text = raw.decode("ascii", errors="replace")
-        # Split on newlines: each newline produces a display_output line
-        # (consistent with reference engine where $display appends newline)
-        parts = text.split("\n")
+        # Split at the end of each `$display` (a record separator, `_out_newline`):
+        # an entry as the reference engine's, `$write` text (with any "\n" of
+        # its own) joining the next `$display`'s. (It used to split on "\n",
+        # so `$write("a\n"); $display("b");` was two entries, not one.)
+        parts = text.split("\x1d")
         for i, part in enumerate(parts):
             if i < len(parts) - 1:
                 # There was a newline after this part

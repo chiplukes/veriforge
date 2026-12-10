@@ -201,7 +201,9 @@ cdef inline void _out_left_justify(SimCtx *c, int start) noexcept nogil:
         c.out_buf[start + i] = 32
 
 cdef inline void _out_newline(SimCtx *c) noexcept nogil:
-    _out_char(c, 10)  # newline
+    # The end of a `$display` entry: a record separator, not a newline, so a
+    # `$write`'s own "\n" stays inside its entry (drained by CompiledScheduler).
+    _out_char(c, 29)  # (0x1d: 0x1c, 0x1e and 0x1f are severity.py marks)
 
 cdef inline void _out_int_dec(SimCtx *c, long long v) noexcept nogil:
     cdef char buf[24]

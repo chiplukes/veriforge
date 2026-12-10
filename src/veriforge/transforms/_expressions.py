@@ -62,6 +62,8 @@ _VERILOG_PRECEDENCE: dict[str, int] = {
     "!=": 6,
     "===": 6,
     "!==": 6,
+    "==?": 6,
+    "!=?": 6,
     "&": 7,
     "^": 8,
     "^~": 8,
@@ -83,6 +85,8 @@ _VERILOG_OPERATORS = frozenset(
         "!=",
         "===",
         "!==",
+        "==?",
+        "!=?",
         "<",
         ">",
         "<=",
@@ -1034,7 +1038,11 @@ def _build_inside_open_value_range(
 
     if len(expr_children) == 1:
         value = _build_expression(expr_children[0], source_file, callbacks)
-        return BinaryOp(op="==", left=copy.deepcopy(lhs), right=value, loc=loc)
+        # (IEEE 1800-2017 11.4.13: `==?`, so x/z bits of the value match
+        # anything -- `a inside {4'b1??0}` never matched. A known literal
+        # needs no wildcard: `==` gives the same.)
+        known = isinstance(value, Literal) and not (value.is_x or value.is_z)
+        return BinaryOp(op="==" if known else "==?", left=copy.deepcopy(lhs), right=value, loc=loc)
 
     if len(expr_children) == 2:  # noqa: PLR2004
         lo = _build_expression(expr_children[0], source_file, callbacks)

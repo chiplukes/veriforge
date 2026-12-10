@@ -84,7 +84,7 @@ from ._declarations import (
     _extract_dimensions as _extract_dimensions_from_tree,
     _extract_identifiers,
     _extract_import_declaration,
-    _extract_enum_member as _extract_enum_member_from_tree,
+    _extract_enum_members as _extract_enum_members_from_tree,
     _extract_enum_type as _extract_enum_type_from_tree,
     _extract_net_declaration as _extract_net_declaration_from_tree,
     _extract_net_ids_with_dims as _extract_net_ids_with_dims_from_tree,
@@ -458,9 +458,9 @@ def _extract_enum_type(tree: Tree, source_file: str | None) -> EnumType:
     return _extract_enum_type_from_tree(tree, source_file, _build_constant_expression)
 
 
-def _extract_enum_member(tree: Tree, source_file: str | None) -> EnumMember | None:
-    """Extract an EnumMember from an enum_name_declaration tree node."""
-    return _extract_enum_member_from_tree(tree, source_file, _build_constant_expression)
+def _extract_enum_members(tree: Tree, source_file: str | None) -> list[EnumMember]:
+    """The EnumMembers of an enum_name_declaration tree node (several for `S[3]`)."""
+    return _extract_enum_members_from_tree(tree, source_file, _build_constant_expression)
 
 
 def _parse_enum_base_type(tree: Tree, source_file: str | None) -> tuple[str | None, Range | None, bool, list[Range]]:

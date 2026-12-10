@@ -645,12 +645,31 @@ def _struct_array_field(expr: Identifier, layouts, field_lsbs) -> tuple[Expressi
             offset += field_offset
             lsb = field_lsbs.get((layout.name, field_name))
             current = f"{current}.{field_name}"
-        try:
-            index = _build_expression(verilog_parser(start="expression").build_tree(index_text), None)
-        except Exception:  # noqa: BLE001  (not an expression: leave the access as it was)
-            return None
-        return BitSelect(Identifier(base), index), offset, width, lsb
+        element: Expression = Identifier(base)
+        for text in bracket_texts("[" + index_text + "]"):  # (`m[i][j].f`: each index)
+            try:
+                index = _build_expression(verilog_parser(start="expression").build_tree(text), None)
+            except Exception:  # noqa: BLE001  (not an expression: leave the access as it was)
+                return None
+            element = BitSelect(element, index)
+        return element, offset, width, lsb
     return None
+
+
+def bracket_texts(text: str) -> list[str]:
+    """The contents of each top-level ``[...]`` in *text* (``[i][a[j]]``:
+    ``i``, ``a[j]``)."""
+    out, depth, start = [], 0, 0
+    for i, ch in enumerate(text):
+        if ch == "[":
+            if depth == 0:
+                start = i + 1
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+            if depth == 0:
+                out.append(text[start:i].strip())
+    return out
 
 
 def _struct_field_lsbs(module: Module, env) -> dict[tuple[str, str], int]:
@@ -1248,6 +1267,128 @@ def lower_width_casts(module: Module) -> Module:
     existing = {f.name for f in module.functions}
     module.functions.extend(f for name, f in made.items() if name not in existing)
     return module
+
+
+# cm:6c1f8e
+def lower_wildcard_equality(module: Module) -> Module:
+    """Rewrite every ``a ==? b`` / ``a !=? b`` (IEEE 1800-2017 11.4.6: an x
+    or z bit of *b* matches anything; otherwise 0 on any mismatch, x on an
+    unknown bit of *a*, else 1) in place, for every engine: of two literals,
+    as its value; else as a call to a generated function comparing bit by
+    bit, at the operands' common width (sign-extended when both are
+    signed); ``!=?`` is its ``~``. Before (2026-12-09) neither parsed, and
+    ``inside`` compared with ``==`` (``a inside {4'b1??0}`` never matched).
+    """
+    from veriforge.model.expressions import UnaryOp  # noqa: PLC0415
+
+    from .elaborate import _build_param_env  # noqa: PLC0415
+    from .value import Value  # noqa: PLC0415
+
+    nodes = list(iter_nodes(module, set()))
+    if not any(isinstance(n, BinaryOp) and n.op in ("==?", "!=?") for n in nodes):
+        return module
+    env = {k: v for k, v in _build_param_env(module).items() if isinstance(v, int)}
+    made: dict[str, FunctionDecl] = {}
+    func_signed = {f.name: bool(f.signed) for f in module.functions}
+
+    def literal_bits(expr: Expression) -> Value | None:
+        if isinstance(expr, Literal) and expr.original_text and not isinstance(expr.value, float):
+            try:
+                return Value.from_verilog(expr.original_text)
+            except Exception:  # noqa: BLE001  (not a plain literal)
+                return None
+        return None
+
+    def make_lower(decls: dict) -> Callable[[Expression], Expression | None]:
+        def width_of(name: str) -> int:
+            d = decls.get(name)
+            return d[2] if d is not None else 1
+
+        def signed_of(name: str) -> bool:
+            return name in signed_names
+
+        def lower(expr: Expression) -> Expression | None:
+            if not isinstance(expr, BinaryOp) or expr.op not in ("==?", "!=?"):
+                return None
+            a, b = literal_bits(expr.left), literal_bits(expr.right)
+            if (
+                a is not None
+                and b is not None
+                and not (getattr(expr.left, "signed", False) and getattr(expr.right, "signed", False))
+            ):
+                n = max(a.width, b.width)
+                care = ~b.mask & ((1 << n) - 1)
+                if (a.val ^ b.val) & care & ~a.mask:
+                    result = "0"
+                elif a.mask & care:
+                    result = "x"
+                else:
+                    result = "1"
+                if expr.op == "!=?" and result != "x":
+                    result = "1" if result == "0" else "0"
+                return Literal(
+                    int(result) if result != "x" else "x",
+                    width=1,
+                    base="b",
+                    is_x=result == "x",
+                    original_text=f"1'b{result}",
+                    loc=expr.loc,
+                )
+            fn_signed = lambda f: bool(made[f].signed) if f in made else func_signed.get(f, False)  # noqa: E731
+            both = expr_signed(expr.left, signed_of, fn_signed) and expr_signed(expr.right, signed_of, fn_signed)
+            n = max(1, expr_width(expr.left, width_of, env), expr_width(expr.right, width_of, env))
+            name = f"__vf_wildeq_{n}_{'s' if both else 'u'}"
+            if name not in made:
+                made[name] = _wildcard_function(name, n, both)
+            args = [expr.left, expr.right]
+            if not both:  # (bound to an unsigned port, a signed operand is zero-extended)
+                args = [
+                    FunctionCall("$unsigned", [x], is_system=True) if expr_signed(x, signed_of, fn_signed) else x
+                    for x in args
+                ]
+            call = FunctionCall(name=name, arguments=args, loc=expr.loc)
+            return call if expr.op == "==?" else UnaryOp("~", call, loc=expr.loc)
+
+        return lower
+
+    all_decls: list[Any] = [*module.ports, *module.nets, *module.variables]
+    signed_names = {d.name for d in all_decls if d.signed} | {p.name for p in module.parameters if p.signed}
+    module_decls = _declarations(module, env)
+    seen: set[int] = set()
+    subprograms: list[Any] = [*module.functions, *module.tasks]
+    for tf in subprograms:
+        local = [*tf.ports, *getattr(tf, "locals", ()), *getattr(tf, "local_vars", ())]
+        _rewrite(tf, make_lower({**module_decls, **_declarations(module, env, local)}), seen)
+    lower = make_lower(module_decls)
+    _rewrite(module, lower, seen)
+    for holder in [*module.parameters, *module.nets, *module.variables]:  # (a declaration's own expression)
+        for slot in ("default_value", "initial_value"):
+            value = getattr(holder, slot, None)
+            if isinstance(value, Expression) and (new := lower(value)) is not None:
+                setattr(holder, slot, new)
+    existing = {f.name for f in module.functions}
+    module.functions.extend(f for name, f in made.items() if name not in existing)
+    return module
+
+
+def _wildcard_function(name: str, n: int, signed: bool) -> FunctionDecl:  # noqa: FBT001
+    """``function automatic logic name(input [signed] [n-1:0] a, b)``: a ==? b, bit by bit."""
+    from veriforge.reduce import parse_text  # noqa: PLC0415
+
+    sign = "signed " if signed else ""
+    text = f"""module __vf_m;
+  function automatic logic {name}(input logic {sign}[{n - 1}:0] a, input logic {sign}[{n - 1}:0] b);
+    integer i;
+    {name} = 1'b1;
+    for (i = 0; i < {n}; i = i + 1)
+      if (b[i] !== 1'bx && b[i] !== 1'bz && a[i] !== b[i])
+        {name} = (a[i] !== 1'bx && a[i] !== 1'bz) ? 1'b0 : ({name} & 1'bx);
+  endfunction
+endmodule
+"""
+    module = parse_text(text).get_module("__vf_m")
+    assert module is not None
+    return module.functions[0]
 
 
 _CAST_CALL = re.compile(r"__vf_cast_(\d+)_([su])")
