@@ -11,6 +11,7 @@ from __future__ import annotations
 import copy
 
 import functools
+import logging
 import re
 from typing import TYPE_CHECKING
 
@@ -39,6 +40,7 @@ from .elaborate import (
 )
 from .ascending import flatten_unpacked_arrays, lower_ascending_ranges, lower_memory_bases, lower_signed_indices
 from .packed import lower_packed_dimensions
+from .net_drivers import DriverConflict, resolve_net_drivers
 from .scheduler import Scheduler
 from .display_format import lower_display_args, lower_empty_arguments
 from .reals import from_bits, lower_reals, to_bits
@@ -81,6 +83,8 @@ from .sv_functions import (
     materialize_task_locals,
 )
 from .value import Value
+
+_log = logging.getLogger(__name__)
 
 _ELEMENT_NAME = re.compile(r"^(.+?)((?:\[-?\d+\])+)$")
 _INDEX = re.compile(r"\[(-?\d+)\]")
@@ -245,6 +249,7 @@ class Simulator:  # cm:a5c8f4
         "_sched",
         "_signal_cache",
         "_two_state_inputs",
+        "driver_conflicts",
     )
 
     def __init__(
@@ -372,6 +377,11 @@ class Simulator:  # cm:a5c8f4
         self._memory_shapes: dict[str, list[int]] = {}
         lower_memory_bases(module, self._memory_lows)
         flatten_unpacked_arrays(module, self._memory_shapes)  # after lower_memory_bases: 0-based dims
+        # Several continuous drivers of one net: resolved, the same on every
+        # engine (they used to keep the last one to run); static conflicts logged.
+        self.driver_conflicts: list[DriverConflict] = resolve_net_drivers(module)
+        for conflict in self.driver_conflicts:
+            _log.warning("Module '%s': %s", module.name, conflict.message())
         lower_display_args(module)  # before lower_width_casts: needs WidthCast signedness
         lower_width_casts(module)
         lower_two_state(module)

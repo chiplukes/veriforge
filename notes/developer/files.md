@@ -46,7 +46,8 @@ src/veriforge/
 │   ├── width_inference.py # IEEE 1364-2005 expression width inference
 │   ├── const_fold.py     # Constant folding & parameter evaluation
 │   ├── clock_reset.py    # Clock/reset signal extraction from always blocks
-│   └── lint.py           # Lint-style checks (8 check codes)
+│   ├── lint.py           # Lint-style checks (8 check codes)
+│   └── multi_driver.py   # MULTI_DRIVEN: bit-level, hierarchy-aware multiple-driver detection (find_multi_driven)
 ├── transforms/           # Tree-to-model conversion
 │   ├── __init__.py
 │   ├── tree_to_model.py  # Lark parse tree → model objects
@@ -100,6 +101,7 @@ src/veriforge/
 │   ├── event_queue.py    # TimedEvent + EventQueueMixin + CoroutineMixin + SignalDictBase (shared primitives for all engines)
 │   ├── elaborate.py      # Generate elaboration, hierarchy flattening, enum/package/struct resolution, interface binding
 │   ├── ascending.py      # Range lowering: ascending [L:R] packed ranges -> descending (lower_ascending_ranges), memories rebased to start at 0 (lower_memory_bases), multi-dim unpacked arrays flattened (flatten_unpacked_arrays), sub-array assignments expanded per element
+│   ├── net_drivers.py    # Nets with several continuous drivers resolved for every engine; static conflicts (resolve_net_drivers)
 │   ├── packed.py         # Packed dimension selectors lowered to guarded word slices (lower_packed_dimensions)
 │   ├── readmem.py        # $readmemh/$readmemb file loading (1364-2005 rules: x/z digits, comments, start/end, @address in declared addresses), shared by executor and VM
 │   ├── sv_functions.py   # SV query/bit functions ($size/$left/$countones/$countbits...), width casts, 2-state lowering, dynamic initializers, reference-process marking

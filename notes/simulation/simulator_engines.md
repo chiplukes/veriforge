@@ -162,6 +162,16 @@ always empty.
 
 ## Key Design Decisions
 
+### Several Drivers of One Net
+
+No engine resolves drivers itself: each writes a continuous assignment's
+target bits when it runs. `sim/net_drivers.py` (`resolve_net_drivers`, run by
+`Simulator` after `flatten_unpacked_arrays`) rewrites every bit with more
+than one driver into ordinary assignments -- each driver's value and enable
+as hidden `__vf_ndv*`/`__vf_nde*` nets, combined into `__vf_nres*` -- so the
+four engines agree without engine code. Static conflicts (two always-on
+drivers) are `Simulator.driver_conflicts` and logged as warnings.
+
 ### Mask Propagation in Compiled Engine
 
 The compiled engine's continuous assign code generation tracks per-expression

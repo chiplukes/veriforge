@@ -2718,7 +2718,7 @@
    "parse": null,
    "modules": {
     "copy": "mismatch",
-    "top": "mismatch"
+    "top": "agree"
    },
    "gold": {
     "reference": false,
@@ -2744,7 +2744,7 @@
    "parse": null,
    "modules": {
     "copy": "agree",
-    "top": "mismatch"
+    "top": "agree"
    },
    "gold": {
     "reference": false,
@@ -2757,7 +2757,7 @@
    "parse": null,
    "modules": {
     "copy": "mismatch",
-    "top": "mismatch"
+    "top": "agree"
    },
    "gold": {
     "reference": false,
@@ -3297,14 +3297,14 @@
   "ivltests/br_gh307": {
    "parse": null,
    "modules": {
-    "main": "mismatch",
+    "main": "agree",
     "simple": "agree"
    },
    "gold": {
-    "reference": false,
+    "reference": true,
     "vm": true,
     "vm-fast": true,
-    "compiled": false
+    "compiled": true
    }
   },
   "ivltests/br_gh309": {
@@ -5185,10 +5185,10 @@
     "main": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/concat1": {
@@ -5940,7 +5940,7 @@
   "ivltests/delay": {
    "parse": null,
    "modules": {
-    "assign_test": "mismatch"
+    "assign_test": "agree"
    },
    "gold": {
     "reference": false,
@@ -6398,13 +6398,13 @@
    "parse": null,
    "modules": {
     "drvz": "agree",
-    "main": "mismatch"
+    "main": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/drive_strength3": {
@@ -7638,10 +7638,10 @@
     "top": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/gen_case_opt2": {
@@ -8269,13 +8269,13 @@
     "X1": "agree",
     "X2": "agree",
     "Y1": "agree",
-    "main": "mismatch"
+    "main": "agree"
    },
    "gold": {
-    "reference": false,
+    "reference": true,
     "vm": true,
     "vm-fast": true,
-    "compiled": false
+    "compiled": true
    }
   },
   "ivltests/inside_synth": {
@@ -10523,13 +10523,13 @@
    "parse": null,
    "modules": {
     "bts": "agree",
-    "test": "mismatch"
+    "test": "agree"
    },
    "gold": {
-    "reference": false,
+    "reference": true,
     "vm": true,
     "vm-fast": true,
-    "compiled": false
+    "compiled": true
    }
   },
   "ivltests/pr1449749a": {
@@ -11206,7 +11206,7 @@
   "ivltests/pr1645277": {
    "parse": null,
    "modules": {
-    "test": "mismatch"
+    "test": "agree"
    },
    "gold": {
     "reference": true,
@@ -11256,7 +11256,7 @@
   "ivltests/pr1657307": {
    "parse": null,
    "modules": {
-    "test": "mismatch"
+    "test": "agree"
    },
    "gold": {
     "reference": true,
@@ -11268,7 +11268,7 @@
   "ivltests/pr1661640": {
    "parse": null,
    "modules": {
-    "test": "mismatch"
+    "test": "agree"
    },
    "gold": {
     "reference": true,
@@ -14206,7 +14206,7 @@
    "modules": {
     "child": "agree",
     "parent": "agree",
-    "top": "mismatch"
+    "top": "agree"
    },
    "gold": {
     "reference": false,
@@ -14220,7 +14220,7 @@
    "modules": {
     "child": "agree",
     "parent": "agree",
-    "top": "mismatch"
+    "top": "agree"
    },
    "gold": {
     "reference": false,
@@ -14991,10 +14991,10 @@
     "strength": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/pr2715558b": {
@@ -16683,10 +16683,10 @@
     "top": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/pr3437290b": {
@@ -16695,10 +16695,10 @@
     "top": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/pr3437290c": {
@@ -16707,10 +16707,10 @@
     "top": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/pr3441576": {
@@ -16929,7 +16929,7 @@
    "parse": null,
    "modules": {
     "data_test": "agree",
-    "pr3571573": "mismatch"
+    "pr3571573": "agree"
    },
    "gold": {
     "reference": false,
@@ -18459,7 +18459,7 @@
   "ivltests/pullupdown": {
    "parse": null,
    "modules": {
-    "pullupdown": "mismatch"
+    "pullupdown": "agree"
    },
    "gold": {
     "reference": false,
@@ -19768,7 +19768,7 @@
   "ivltests/sdw_instmod1": {
    "parse": null,
    "modules": {
-    "main": "mismatch",
+    "main": "agree",
     "test_mod": "agree"
    },
    "gold": {
@@ -21167,7 +21167,7 @@
   "ivltests/sv-constants": {
    "parse": null,
    "modules": {
-    "tb": "mismatch"
+    "tb": "agree"
    },
    "gold": {
     "reference": false,
@@ -23092,14 +23092,14 @@
    "parse": null,
    "modules": {
     "long": "agree",
-    "main": "mismatch",
+    "main": "agree",
     "short": "agree"
    },
    "gold": {
-    "reference": false,
+    "reference": true,
     "vm": true,
     "vm-fast": true,
-    "compiled": false
+    "compiled": true
    }
   },
   "ivltests/tri3": {
@@ -23901,7 +23901,7 @@
   "ivltests/vector": {
    "parse": null,
    "modules": {
-    "test": "mismatch"
+    "test": "agree"
    },
    "gold": {
     "reference": true,
@@ -23938,7 +23938,7 @@
   "ivltests/vvp_scalar_value": {
    "parse": null,
    "modules": {
-    "vvp_scalar_value": "mismatch"
+    "vvp_scalar_value": "agree"
    },
    "gold": {
     "reference": false,

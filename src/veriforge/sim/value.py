@@ -224,10 +224,12 @@ class Value:  # cm:c8a1e6
         (``'bx``, ``'hz0``). IEEE 1364-2005 3.5.1: such a literal x/z-extends
         to the full width of its expression context, past its nominal 32
         bits -- e.g. ``out64 = 'bx;`` is 64 x bits, not 32 zeros then 32 x.
-        Callers that know the context width apply that extension."""
+        Callers that know the context width apply that extension. Also SV's
+        ``'x``/``'z`` (IEEE 1800-2017 5.7.1: every bit; a 70-bit ``reg r =
+        'z;`` had only its low 32 bits x)."""
         if not text:
             return False
-        m = re.match(r"\s*'[sS]?[bBoOdDhH]\s*([xXzZ?])", text)
+        m = re.match(r"\s*'(?:[sS]?[bBoOdDhH]\s*)?([xXzZ?])", text)
         return m is not None
 
     def xz_fill_to(self, width: int) -> Value:

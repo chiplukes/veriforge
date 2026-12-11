@@ -1525,7 +1525,7 @@ for mod_name, info in cr_info.items():
 |------|-------- |
 | `UNDRIVEN` | Signal has no drivers |
 | `UNUSED` | Signal has no loads |
-| `MULTI_DRIVEN` | Signal driven from multiple sources |
+| `MULTI_DRIVEN` | Bits driven by more than one source: assigns (z bits and tri-states aside), always blocks, logic gates, child output ports (only the bits the child drives); `wand`/`wor` and unpacked arrays are skipped |
 | `LATCH_INFERRED` | Combinational block with incomplete assignments |
 | `WIDTH_MISMATCH` | Port connection or assign width differs |
 | `MIXED_BLOCKING` | Blocking assign in sequential always block |

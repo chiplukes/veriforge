@@ -936,6 +936,7 @@ def _create_prefixed_signals(flat: Module, sub: Module, prefix: str) -> None:
     """Add prefixed copies of the submodule's signals to *flat*."""
     seen: set[str] = set()
     names = _submodule_signal_names(sub)
+    struct_types = {td.name for td in sub.typedefs if td.struct_type is not None or td.union_type is not None}
 
     def initializer(value: Expression | None) -> Expression | None:
         # (Renamed as the instance's logic is: `reg [7:0] a = A;` read an
@@ -1027,6 +1028,11 @@ def _create_prefixed_signals(flat: Module, sub: Module, prefix: str) -> None:
                     packed_dim_count=port.packed_dim_count,
                     packed_only=port.packed_only,
                     initial_value=port_initial_value,
+                    # (`output pair_t o`: its struct layout. It came only
+                    # through the connecting assignment, from the parent's
+                    # signal -- none when that was a plain `wire [1:0]`,
+                    # and the child's `assign o.f = ...` was lost.)
+                    data_type=port.data_type if _bare_type(port.data_type) in struct_types else None,
                 )
             )
 
@@ -3473,12 +3479,12 @@ def _build_struct_env(module: Module) -> tuple[dict[str, StructLayout], dict[str
                 bare = tn.rsplit("::", 1)[-1] if "::" in tn else tn
                 if bare in type_map:
                     signal_map[var.name] = type_map[bare]
-        for port in module.ports:
-            dt = getattr(port, "data_type", None)
+        for decl in (*module.ports, *module.nets):
+            dt = getattr(decl, "data_type", None)
             if dt:
                 bare = dt.rsplit("::", 1)[-1] if "::" in dt else dt
                 if bare in type_map:
-                    signal_map[port.name] = type_map[bare]
+                    signal_map.setdefault(decl.name, type_map[bare])
 
         changed = True
         while changed:

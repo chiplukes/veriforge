@@ -2261,7 +2261,9 @@ __vf_init_workers()
                             v = v.xz_fill_to(width)
                         return (v.val & wmask, v.mask & wmask)
                     except (ValueError, TypeError):
-                        return (0, ((1 << (expr.width or 32)) - 1) & wmask)
+                        # (`'z`: every bit -- it had only 32.)
+                        bits = width if Value.is_unsized_xz_literal(expr.original_text) else (expr.width or 32)
+                        return (0, ((1 << bits) - 1) & wmask)
                 if isinstance(expr.value, (int, float)):
                     return (int(expr.value) & wmask, 0)
                 if isinstance(expr.value, str):

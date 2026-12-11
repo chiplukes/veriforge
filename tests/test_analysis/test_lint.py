@@ -285,14 +285,14 @@ class TestDriversLoads:
         net_ws = [w for w in ws if w.signal == "ok"]
         assert len(net_ws) == 0
 
-    def test_multi_driven_wire(self):
-        net = Net("conflict", NetKind.WIRE)
+    def test_multi_driven_is_not_a_driver_count(self):
+        # (MULTI_DRIVEN is bit by bit: TestMultiDriven.)
+        net = Net("split", NetKind.WIRE)
         net.drivers.append(Driver(source="src1"))
         net.drivers.append(Driver(source="src2"))
         net.loads.append(Load(consumer=None))
         mod = _mod(nets=[net])
-        ws = _check_drivers_loads(mod)
-        assert any(w.code == LintCode.MULTI_DRIVEN and w.signal == "conflict" for w in ws)
+        assert not any(w.code == LintCode.MULTI_DRIVEN for w in _check_drivers_loads(mod))
 
     def test_undriven_variable(self):
         var = Variable("unused_reg")
@@ -527,3 +527,75 @@ endmodule
     analyze_design(design)
     never_read = {w.signal for w in lint_module(design.modules[0]) if w.code == LintCode.UNUSED}
     assert never_read == {"unused"}
+
+
+_MULTI = """\
+module child(input [3:0] i, output [3:0] o, output [1:0] full);
+  assign o[3:2] = i[3:2];
+  assign full = i[1:0];
+endmodule
+module top(input clk, input [3:0] a, output reg [7:0] q);
+  wire [3:0] w;
+  wire [1:0] f;
+  wire [7:0] parts;
+  wire s, t;
+  reg [3:0] r;
+  wand wa;
+  integer k;
+  child u1(.i(a), .o(w), .full(f));
+  assign w[1:0] = a[1:0];
+  assign f[0] = a[0];
+  assign parts[3:0] = a; assign parts[7:4] = a;
+  assign s = a[0];
+  and g1(s, a[1], a[2]);
+  bufif1 b1(t, a[3], clk);
+  assign t = clk ? 1'bz : a[1];
+  assign wa = a[0]; assign wa = a[1];
+  always @(posedge clk) begin q[3:0] <= a; for (k = 0; k < 2; k = k + 1) r[k] <= 1'b0; end
+  always @(posedge clk) begin q[7:4] <= a; for (k = 0; k < 2; k = k + 1) r[k + 2] <= 1'b1; end
+  always @* q[0] = a[1];
+endmodule
+"""
+
+
+class TestMultiDriven:
+    """MULTI_DRIVEN bit by bit, through a child's output port (analysis/multi_driver.py)."""
+
+    def _warnings(self, src: str) -> list[LintWarning]:
+        from veriforge.analysis import analyze_design
+        from veriforge.reduce import parse_text
+
+        design = parse_text(src)
+        analyze_design(design)
+        return [w for w in lint_design(design) if w.code == LintCode.MULTI_DRIVEN]
+
+    def test_conflicting_bits_only(self):
+        # Not: w (the child drives only o[3:2]), parts, r (both loops only
+        # maybe write a bit), the tri-states on t, the wand.
+        assert [(w.signal, w.message, w.loc.line if w.loc else None) for w in self._warnings(_MULTI)] == [
+            (
+                "f",
+                "Net 'f'[0] has 2 drivers: output 'full' of instance 'u1' (line 13); assign f[0] (line 15)",
+                15,
+            ),
+            ("q", "Variable 'q'[0] has 2 drivers: always block (line 22); always block (line 24)", 24),
+            ("s", "Net 's' has 2 drivers: assign s (line 17); and gate 'g1' (line 18)", 18),
+        ]
+
+    def test_partly_driven_struct_port(self):
+        # ivltests/br_gh307.v: the child drives b2out.b1, the parent dst.b2.
+        src = """\
+typedef struct packed { logic b; } single_bit;
+typedef struct packed { single_bit b1; single_bit b2; } two_bits;
+module simple(input two_bits b2in, output two_bits b2out);
+  assign b2out.b1.b = b2in.b1.b;
+endmodule
+module top;
+  two_bits src;
+  wire two_bits dst;
+  simple copy(src, dst);
+  assign dst.b2.b = src.b2.b;
+endmodule
+"""
+        assert self._warnings(src) == []
+        assert len(self._warnings(src.replace("dst.b2.b = src.b2.b", "dst.b1.b = src.b2.b"))) == 1

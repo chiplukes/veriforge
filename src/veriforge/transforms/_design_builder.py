@@ -833,8 +833,8 @@ def _typed_net_declaration(
     """`wire pair_t p = e;`, `wire struct packed {...} w;`: variables of the
     type, as the declaration without `wire` gives, whose declaration
     assignment is a continuous assign (a net's, IEEE 1800-2017 10.3.1) rather
-    than an initial value. (A variable with one continuous driver behaves as
-    the net does; resolving several drivers of a struct net is not modeled.)"""
+    than an initial value. (A variable with continuous drivers only behaves
+    as the net does: sim/net_drivers.py resolves several of them.)"""
     type_node, *rest = node.children[1:]
     ids = [
         Tree("sv_type_var_id", [Token("VARIABLE_IDENTIFIER", str(c.children[0])), *c.children[1:]], meta=c.meta)

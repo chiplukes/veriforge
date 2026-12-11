@@ -7,7 +7,8 @@ Checks implemented
 ------------------
 - **UNDRIVEN**: Net or variable with no drivers (floating signal).
 - **UNUSED**: Net or variable with no loads (dead signal).
-- **MULTI_DRIVEN**: Net or variable driven from multiple sources.
+- **MULTI_DRIVEN**: Bits of a net or variable driven from multiple sources
+  (bit by bit, through child modules' output ports; ``multi_driver.py``).
 - **LATCH_INFERRED**: Combinational always block with incomplete ``if``
   or ``case`` (not all paths assign every output).
 - **WIDTH_MISMATCH**: Port-connection or continuous-assign width differs
@@ -40,6 +41,8 @@ from dataclasses import dataclass
 from enum import Enum, auto
 
 from veriforge.analysis.const_fold import const_range_width
+from veriforge.analysis.multi_driver import find_multi_driven
+from veriforge.model.base import SourceLocation
 from veriforge.model.behavioral import AlwaysBlock, SensitivityType
 from veriforge.model.design import Design, Module
 from veriforge.model.expressions import Identifier
@@ -96,6 +99,10 @@ class LintWarning:
 
     instance: str | None = None
     """Instance name (for UNCONNECTED_PORT)."""
+
+    loc: SourceLocation | None = None
+    """Where to show it, when better than the signal's declaration
+    (MULTI_DRIVEN: the last of the drivers)."""
 
 
 # ---------------------------------------------------------------------------
@@ -294,15 +301,6 @@ def _check_drivers_loads(module: Module) -> list[LintWarning]:
                     signal=net.name,
                 )
             )
-        if len(net.drivers) > 1 and net.kind.name == "WIRE":
-            warnings.append(
-                LintWarning(
-                    code=LintCode.MULTI_DRIVEN,
-                    message=f"Net '{net.name}' has {len(net.drivers)} drivers",
-                    module=module.name,
-                    signal=net.name,
-                )
-            )
 
     # Check variables (regs)
     for var in module.variables:
@@ -322,15 +320,6 @@ def _check_drivers_loads(module: Module) -> list[LintWarning]:
                 LintWarning(
                     code=LintCode.UNUSED,
                     message=f"Variable '{var.name}' is never read",
-                    module=module.name,
-                    signal=var.name,
-                )
-            )
-        if len(var.drivers) > 1:
-            warnings.append(
-                LintWarning(
-                    code=LintCode.MULTI_DRIVEN,
-                    message=f"Variable '{var.name}' has {len(var.drivers)} drivers",
                     module=module.name,
                     signal=var.name,
                 )
@@ -451,6 +440,7 @@ def lint_module(
     module: Module,
     *,
     skip: set[LintCode] | None = None,
+    design: Design | None = None,
 ) -> list[LintWarning]:
     """Run all lint checks on a module.
 
@@ -461,6 +451,10 @@ def lint_module(
         ``analyze_design()`` and ``infer_widths()`` first.
     skip : set[LintCode] | None
         Optional set of check codes to skip.
+    design : Design | None
+        The design the module's instances come from (MULTI_DRIVEN: which
+        bits a child's output port drives); without it, every connected
+        output drives its whole signal.
 
     Returns
     -------
@@ -471,10 +465,22 @@ def lint_module(
     warnings: list[LintWarning] = []
 
     # Signal driver/load checks
-    if not (skip & {LintCode.UNDRIVEN, LintCode.UNUSED, LintCode.MULTI_DRIVEN}):
+    if not {LintCode.UNDRIVEN, LintCode.UNUSED} <= skip:
         for w in _check_drivers_loads(module):
             if w.code not in skip:
                 warnings.append(w)
+
+    if LintCode.MULTI_DRIVEN not in skip:
+        for found in find_multi_driven(module, design):
+            warnings.append(
+                LintWarning(
+                    code=LintCode.MULTI_DRIVEN,
+                    message=found.message(),
+                    module=module.name,
+                    signal=found.signal,
+                    loc=found.loc,
+                )
+            )
 
     # Always block checks
     for block in module.always_blocks:
@@ -524,5 +530,5 @@ def lint_design(
     """
     warnings: list[LintWarning] = []
     for mod in design.modules:
-        warnings.extend(lint_module(mod, skip=skip))
+        warnings.extend(lint_module(mod, skip=skip, design=design))
     return warnings

@@ -74,7 +74,8 @@ current detailed story.
 | Assignment patterns | Supported | Supported | Partial | Partial | Partial | Partial | Limited |
 | `unique`/`unique0`/`priority` case and if | Supported (`qualifier`) | Supported | Supported (no branch taken: Icarus' `$warning`; overlaps not checked) | Supported | Out of scope | Qualifier dropped | Partial |
 | Statement labels (`name: begin`, `name: fork`) | Supported (names the block; other statements rejected) | Written as `begin : name` | Supported | Supported | Out of scope | Partial | Partial |
-| Typed nets (`wire logic [3:0] x`, `wire s_t w`, `wire struct packed {...} w`) | Supported (a typed net is a variable plus continuous assign) | Supported | Supported (multiple drivers of a typed net not resolved) | Supported | Out of scope | Partial | Partial |
+| Typed nets (`wire logic [3:0] x`, `wire s_t w`, `wire struct packed {...} w`) | Supported (a typed net is a variable plus continuous assign) | Supported | Supported | Supported | Out of scope | Partial | Partial |
+| Nets with several drivers (part and whole drivers, ports, `c ? e : 'z` buses, `inout`, `wand`/`wor`, `tri0`/`tri1`) | Supported | Supported | Supported (resolved bit by bit before simulation; z only where the source writes one -- literal z, the tri-state idiom, an undriven net bit -- and shown as x; no strengths) | Supported | Out of scope | Partial | MULTI_DRIVEN diagnostic (bit by bit, through ports) |
 | Type parameters (`parameter type T`) | Supported | Supported | Supported for built-in types (`logic [W-1:0]`, `int`) and typedef names | Supported | Out of scope | Unsupported | Partial |
 | String literal escapes (`\"`, `\n`, `\101`, `\x41`, ...) | Supported (decoded once at parse) | Supported (re-escaped) | Supported | Supported | Supported | Supported | Partial |
 | Functions and tasks | Supported | Supported | Partial | Partial | Out of scope / Python is preferred | Partial / unsupported | Partial |

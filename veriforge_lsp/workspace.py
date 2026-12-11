@@ -388,8 +388,11 @@ class Workspace:
                 mod = mod_by_name.get(warning.module)
                 if mod is None or not mod.loc or not mod.loc.file:
                     continue
-                # Try to find the declaration location for the specific signal
-                loc = _signal_loc(mod, warning.signal) if warning.signal else None
+                # The warning's own location (MULTI_DRIVEN: a driver), else
+                # the signal's declaration.
+                loc = warning.loc
+                if loc is None or not loc.line:
+                    loc = _signal_loc(mod, warning.signal) if warning.signal else None
                 if loc is None or not loc.line:
                     loc = mod.loc  # fall back to module declaration line
                 lsp_line = max(0, (loc.line or 1) - 1)

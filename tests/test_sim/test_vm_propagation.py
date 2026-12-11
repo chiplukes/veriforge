@@ -202,8 +202,9 @@ def test_ready_set_word_boundaries_and_sparse_groups(count):
         "assign a=data; assign b=a; reg [7:0] observed; always @* observed=a^b;",
         # Cyclic dependencies must still iterate to a fixed point.
         "assign a=b & data; assign b=a | data;",
-        # Two continuous writers must retain their existing execution order.
-        "assign a=data; assign a=~data; assign b=a;",
+        # Two continuous writers must retain their existing execution order
+        # (a variable-index one: sim/net_drivers.py resolves the others).
+        "assign a[data[2:0]]=data[7]; assign a=~data; assign b=a;",
         # A procedural writer prevents assuming a pure single-writer network.
         "assign a=data; assign b=a; always @(posedge clk) a<=data+1;",
         # Partial writes retain the generic path.

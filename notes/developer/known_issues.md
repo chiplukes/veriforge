@@ -420,6 +420,16 @@ deliberate RTL-subset trade-off (consistent with the support matrix's
 "strength and tristate resolution: low priority"), but note that docs and
 docstrings describing the simulator as "4-state" overstate it slightly.
 
+Nets with several drivers are resolved anyway (`sim/net_drivers.py`,
+2026-12-10): a driver's z is taken from the source -- z digits of a literal,
+the tri-state idiom `c ? e : 'z`, a bit read from a net nothing drives -- so
+a tri-state bus, a partly driven port and `wire w; assign w = 'z; assign w =
+a;` resolve as in Icarus (z then shows as x). A driver that reads variables only
+(`assign bus = drv;`) drives nothing on its unknown bits -- a variable's z is
+stored as x -- so there a genuine x loses to another driver's 0/1. Not seen: a z computed at run
+time through a variable, strengths, and nets with a procedural writer or a
+variable-index target (those keep the last writer).
+
 ### Icarus: `**` with a negative exponent and 64-bit-or-wider operands
 
 Icarus returns 0 for any negative signed exponent once the operands are 64
