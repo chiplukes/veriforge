@@ -39,12 +39,15 @@ The expected output is Icarus 12's.
 
 from __future__ import annotations
 
+import logging
+
 import pytest
 
 from veriforge.codegen.verilog_emitter import emit_design, emit_expression, emit_module
 from veriforge.model import EmptyArgument
 from veriforge.model.statements import SystemTaskCall
 from veriforge.reduce import parse_text
+from veriforge.sim.elaborate import ElaborationError
 from veriforge.sim.testbench import Simulator
 
 from .engines import ENGINES
@@ -1408,6 +1411,105 @@ def test_interface_keeps_its_items_and_ports():
         "bus.src b," in text and "interface b," in text and "modport snk(input data, input valid, input clk);" in text
     )
     assert emit_design(parse_text(text)) == text
+
+
+# An array of interface ports (`bus.snk s[N]`, `s[n].d`), an array of interface
+# instances (`bus a[3] ()`, connected whole and by element), an interface's
+# parameter through its port (`s[0].W`, `m.W`), a modport list carrying its
+# direction (`output d, v`) and an elaboration-time `$fatal` (IEEE 1800-2017
+# 20.11): none parsed or elaborated (taxi_axis_register, taxi_axis_broadcast).
+# Values from Verilator 5.050 (Icarus 14 rejects modport ports).
+_INTERFACE_ARRAYS = """\
+interface bus #(parameter W = 8) ();
+  logic [W-1:0] d; logic v;
+  modport src(output d, v);
+  modport snk(input d, v);
+endinterface
+module merge #(parameter N = 3) (bus.snk s[N], bus.src m);
+  localparam W = s[0].W;
+  if (m.W != W) $fatal(0, "W %0d != %0d (instance %m)", m.W, W);
+  logic [W-1:0] part [N];
+  for (genvar n = 0; n < N; n++) begin : g
+    if (n == 0) assign part[n] = s[n].v ? s[n].d : '0;
+    else assign part[n] = part[n-1] ^ (s[n].v ? s[n].d : '0);
+  end
+  assign m.d = part[N-1];
+  assign m.v = s[N-1].v;
+endmodule
+module leaf (bus.src o, input [69:0] x);
+  assign o.d = x; assign o.v = 1'b1;
+endmodule
+module top;
+  bus #(.W(70)) a[3] ();
+  bus #(.W(YW)) y ();
+  reg [69:0] x0 = {6'h21, 64'h0123_4567_89ab_cdef}, x1 = {6'h3f, 64'hffff_0000_ffff_0000};
+  assign a[0].d = x0; assign a[0].v = 1'b1;
+  assign a[1].d = x1; assign a[1].v = 1'b1;
+  leaf l2 (.o(a[2]), .x(70'h5));
+  merge #(.N(3)) u (.s(a), .m(y));
+  initial #1 $display("%h %b", y.d, y.v);
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_interface_arrays_and_parameters(engine):
+    src = _INTERFACE_ARRAYS.replace("YW", "70")
+    assert _run(src, engine) == ["1efedc45677654cdea 1"]
+    assert _run(emit_design(parse_text(src)), engine) == ["1efedc45677654cdea 1"]
+
+
+def test_elaboration_fatal_stops_elaboration():
+    with pytest.raises(ElaborationError, match=r"\$fatal .*: W 8 != 70 \(instance merge\)"):
+        _run(_INTERFACE_ARRAYS.replace("YW", "8"), "reference")
+
+
+_ELABORATION_TASKS = """\
+module sub #(parameter W = 8) ();
+  if (W > 8) $error("W %0d too wide", W);
+  else $info("W is %0d (%h)", W, 70'h3f_0000_0000_0000_0001);
+  $warning;
+endmodule
+module top;
+  sub ok();
+  initial $display("ran");
+endmodule
+"""
+
+
+def test_elaboration_info_and_warning_log(caplog):
+    with caplog.at_level(logging.WARNING, logger="veriforge.sim.elaborate"):
+        assert _run(_ELABORATION_TASKS, "reference") == ["ran"]
+    messages = [r.getMessage() for r in caplog.records]
+    assert any(m.startswith("$info") and m.endswith(": W is 8 (3f0000000000000001)") for m in messages)
+    assert any(m.startswith("$warning") for m in messages)
+    with pytest.raises(ElaborationError, match="W 9 too wide"):
+        _run(_ELABORATION_TASKS.replace("sub ok()", "sub #(.W(9)) ok()"), "reference")
+    text = emit_design(parse_text(_ELABORATION_TASKS))
+    assert '$error("W %0d too wide", W);' in text and "$warning;" in text
+    assert emit_design(parse_text(text)) == text
+
+
+# A cast sized by an expression, `(W+1)'(a)`, did not parse
+# (taxi_axis_async_fifo). Icarus-checked.
+_EXPRESSION_SIZED_CAST = """\
+module top;
+  parameter W = 67;
+  reg [69:0] a = {6'h3f, 64'hffff_0000_ffff_0001};
+  wire [79:0] y = (W+1)'(a);
+  wire [79:0] z = (W-60)'(a) + 4'(a);
+  initial #1 $display("%h %h %0d", y, z, $bits((W+1)'(a)));
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_expression_sized_cast(engine):
+    expected = ["000fffff0000ffff0001 00000000000000000002 68"]
+    assert _run(_EXPRESSION_SIZED_CAST, engine) == expected
+    text = emit_design(parse_text(_EXPRESSION_SIZED_CAST))
+    assert "(W + 1)'(a)" in text
+    assert _run(text, engine) == expected
 
 
 _HIER_PORT_ACTUALS = """\

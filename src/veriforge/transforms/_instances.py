@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from lark import Token, Tree
 
-from ..model.expressions import Expression, Identifier, Range
+from ..model.expressions import BinaryOp, Expression, Identifier, Literal, Range
 from ..model.instances import WILDCARD_PORT, DefParam, Instance, ParameterBinding, PortConnection
 from ._tree_utils import _loc_from_tree
 
@@ -156,6 +156,11 @@ def _extract_instance_name_and_array(tree: Tree, ctx: _InstanceContext) -> tuple
             instance_name = str(child)
         elif isinstance(child, Tree) and child.data == "range":
             instance_array = ctx.build_range(child, ctx.source_file)
+        elif isinstance(child, Tree) and child.data == "instance_array_size":
+            size = ctx.build_expression(child.children[0], ctx.source_file)
+            loc = _loc_from_tree(child, ctx.source_file)
+            last = BinaryOp(op="-", left=size, right=Literal(value="1", loc=loc), loc=loc)
+            instance_array = Range(msb=Literal(value="0", loc=loc), lsb=last, loc=loc)
     return instance_name, instance_array
 
 

@@ -71,6 +71,9 @@ current detailed story.
 | Wildcard equality (`==?`, `!=?`) and `inside` with x/z values | Supported | Supported | Supported (a generated bitwise function) | Supported | Out of scope | Unsupported | Partial |
 | Packed structs and unions | Supported | Supported | Partial | Partial | Partial | Partial | Partial |
 | Interfaces and modports | Supported | Supported | Partial | Partial | Partial | Partial | Partial |
+| Interface arrays (`bus.snk s[N]`, `bus a[N] ()`, `s[i].d`), interface parameters through a port (`s.W`, `s[0].W`) | Supported | Supported | Supported (one dimension; an array of an interface of signals alone; constant index) | Supported | Out of scope | Partial | Partial |
+| Elaboration system tasks (`$fatal`/`$error`/`$warning`/`$info` as a module or generate item) | Supported (`ElaborationTask`) | Supported | Supported (`$fatal`/`$error` stop elaboration with the formatted message; `$warning`/`$info` are logged) | Supported | Out of scope | Partial | Partial |
+| Casts sized by an expression (`(W+1)'(e)`) | Supported | Supported | Supported | Supported | Supported | Supported | Partial |
 | Assignment patterns | Supported | Supported | Partial | Partial | Partial | Partial | Limited |
 | `unique`/`unique0`/`priority` case and if | Supported (`qualifier`) | Supported | Supported (no branch taken: Icarus' `$warning`; overlaps not checked) | Supported | Out of scope | Qualifier dropped | Partial |
 | Statement labels (`name: begin`, `name: fork`) | Supported (names the block; other statements rejected) | Written as `begin : name` | Supported | Supported | Out of scope | Partial | Partial |

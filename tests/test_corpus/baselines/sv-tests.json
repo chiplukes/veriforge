@@ -2256,7 +2256,7 @@
    }
   },
   "chapter-6/6.16.10--string_atoreal": {
-   "parse": "VerilogSyntaxError: line 18 col 12: unexpected '.'",
+   "parse": "VerilogSyntaxError: line 18 col 20: unexpected '('",
    "modules": {}
   },
   "chapter-6/6.16.11--string_itoa": {

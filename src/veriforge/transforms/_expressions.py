@@ -764,6 +764,8 @@ def _build_constant_primary_child(
         result = _build_const_function_call(child, source_file, callbacks)
     elif child.data == "sv_width_cast":
         result = _build_constant_width_cast(child, source_file, callbacks)
+    elif child.data == "constant_hierarchical_identifier":
+        result = _build_hierarchical_identifier(child, source_file)
     else:
         result = _walk_for_expression(child, source_file, callbacks)
     return result
@@ -791,6 +793,8 @@ def _build_constant_width_cast(
         if child.data == "unsigned_number" and width is None:
             digits = "".join(str(tok) for tok in child.scan_values(lambda v: isinstance(v, Token))).replace("_", "")
             width = Literal(int(digits), original_text=digits)
+        elif child.data == "cast_size":
+            width = _build_constant_expression(child.children[0], source_file, callbacks)
         elif child.data == "expression":
             # (A cast's operand is a full `expression` even in a constant
             # context: the constant builder read `32'(!R)` as `Identifier("!")`,
@@ -938,6 +942,8 @@ def _build_width_cast(
         if child.data == "unsigned_number" and width is None:
             digits = "".join(str(tok) for tok in child.scan_values(lambda v: isinstance(v, Token))).replace("_", "")
             width = Literal(int(digits), original_text=digits)
+        elif child.data == "cast_size":
+            width = _build_constant_expression(child.children[0], source_file, callbacks)
         elif child.data in ("expression", "constant_expression", "constant_mintypmax_expression"):
             operand = _build_expression(child, source_file, callbacks)
     if operand is None:

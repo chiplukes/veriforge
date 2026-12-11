@@ -85,6 +85,7 @@ from ..model.statements import (
     SensitivityEdge,
     Statement,
     SystemTaskCall,
+    ElaborationTask,
     TaskEnable,
     WaitStatement,
     WhileLoop,
@@ -1400,7 +1401,10 @@ def emit_expression(expr: Expression) -> str:  # noqa: PLR0911, PLR0912
     if isinstance(expr, WidthCast):
         if _DIALECT.get() == "verilog2005":
             return emit_expression(_cast_2005(expr))
-        return f"{emit_expression(expr.width)}'({emit_expression(expr.operand)})"
+        size = emit_expression(expr.width)
+        if not isinstance(expr.width, (Literal, Identifier)):
+            size = f"({size})"  # (`(W+1)'(e)`)
+        return f"{size}'({emit_expression(expr.operand)})"
     if isinstance(expr, Replication):
         # When the value is a Concatenation, emit its parts directly inside the
         # replication braces to avoid double-wrapping: {4{a, b}} not {4{{a, b}}}
@@ -2148,7 +2152,7 @@ class _GenvarScope:
 
 
 def _emit_generate_construct(
-    gen: GenerateFor | GenerateIf | GenerateCase | GenvarDecl,
+    gen: GenerateFor | GenerateIf | GenerateCase | GenvarDecl | ElaborationTask,
     indent: str,
     current_indent: str,
     hoisted: set[int] | None = None,
@@ -2165,6 +2169,8 @@ def _emit_generate_construct(
         return _emit_generate_if(gen, indent, current_indent)
     elif isinstance(gen, GenerateCase):
         return _emit_generate_case(gen, indent, current_indent)
+    elif isinstance(gen, ElaborationTask):
+        return _emit_system_task_call(gen, current_indent)
     return f"{current_indent}/* unknown generate construct */;"
 
 
@@ -2365,7 +2371,7 @@ def _emit_generate_block_item(item: VerilogNode, indent: str, current_indent: st
         return _emit_always_block(item, indent, current_indent)
     elif isinstance(item, InitialBlock):
         return _emit_initial_block(item, indent, current_indent)
-    elif isinstance(item, (GenerateFor, GenerateIf, GenerateCase, GenvarDecl)):
+    elif isinstance(item, (GenerateFor, GenerateIf, GenerateCase, GenvarDecl, ElaborationTask)):
         return _emit_generate_construct(item, indent, current_indent)
     # (Functions, tasks and typedefs declared in a generate block used to be
     # written as `/* unknown generate item */;` -- ibex_core, ibex_multdiv_fast.)

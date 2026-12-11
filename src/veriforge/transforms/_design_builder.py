@@ -17,6 +17,7 @@ from ..model.generate import GenerateCase, GenerateFor, GenerateIf, GenvarDecl
 from ..model.instances import DefParam, Instance
 from ..model.interface import Interface, Modport, ModportPort
 from ..model.nets import Net
+from ..model.statements import ElaborationTask
 from ..model.package import ImportDecl, Package
 from ..model.parameters import Parameter
 from ..model.ports import Port, PortDirection
@@ -625,13 +626,15 @@ def _extract_modport_declaration(tree: Tree, source_file: str | None) -> Modport
     """Extract a Modport from a modport_declaration tree node."""
     name = ""
     ports: list[ModportPort] = []
+    previous = PortDirection.INPUT
 
     for child in tree.children:
         if isinstance(child, Token):
             if child.type == "MODULE_IDENTIFIER" and not name:
                 name = str(child)
         elif isinstance(child, Tree) and child.data == "modport_port_declaration":
-            direction, sig_name = _extract_modport_port(child)
+            direction, sig_name = _extract_modport_port(child, previous)
+            previous = direction
             if sig_name:
                 ports.append(
                     ModportPort(
@@ -646,9 +649,10 @@ def _extract_modport_declaration(tree: Tree, source_file: str | None) -> Modport
     return None
 
 
-def _extract_modport_port(tree: Tree) -> tuple[PortDirection, str]:
-    """Extract direction and signal name from a modport_port_declaration node."""
-    direction = PortDirection.INPUT
+def _extract_modport_port(tree: Tree, previous: PortDirection = PortDirection.INPUT) -> tuple[PortDirection, str]:
+    """Extract direction and signal name from a modport_port_declaration node
+    (without a direction: *previous*, the one before it in the list)."""
+    direction = previous
     sig_name = ""
     for child in tree.children:
         if isinstance(child, Token):
@@ -822,6 +826,12 @@ def _extract_non_declaration_module_item(  # noqa: PLR0912
         items.variables.extend(variables)
     elif node.data == "typed_net_declaration":
         _typed_net_declaration(node, source_file, items, callbacks)
+    elif node.data == "elaboration_system_task":
+        # (With the generate constructs: elaboration runs it, per instance.)
+        from .tree_to_model import _extract_system_task_enable  # noqa: PLC0415
+
+        call = _extract_system_task_enable(node, source_file)
+        items.generate_blocks.append(ElaborationTask(call.task_name, call.arguments, loc=call.loc))
     else:
         loc = _loc_from_tree(node, source_file)
         raise ValueError(f"Unhandled module item node '{node.data}' at {loc}")

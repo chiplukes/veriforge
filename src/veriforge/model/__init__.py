@@ -8,7 +8,7 @@ Usage:
     from veriforge.model import (
         Statement, BlockingAssign, NonblockingAssign, IfStatement, CaseStatement,
         CaseItem, ForLoop, WhileLoop, ForeverLoop, RepeatLoop, SeqBlock, ParBlock,
-        WaitStatement, DisableStatement, EventTrigger, TaskEnable, SystemTaskCall,
+        WaitStatement, DisableStatement, EventTrigger, TaskEnable, SystemTaskCall, ElaborationTask,
         DelayControl, EventControl, SensitivityEdge,
     )
     from veriforge.model import PortDirection, NetKind, VariableKind
@@ -100,6 +100,7 @@ from .statements import (
     ContinueStatement,
     DelayControl,
     DisableStatement,
+    ElaborationTask,
     DoWhileLoop,
     EventControl,
     EventTrigger,
@@ -143,6 +144,7 @@ __all__ = [
     "Design",
     "DisableStatement",
     "DoWhileLoop",
+    "ElaborationTask",
     "EmptyArgument",
     "EnumMember",
     "EnumType",

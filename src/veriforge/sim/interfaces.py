@@ -14,9 +14,11 @@ from typing import TYPE_CHECKING, Any
 
 from veriforge.model.assignments import ContinuousAssign
 from veriforge.model.design import Interface, Module
-from veriforge.model.expressions import Expression, Identifier
+from veriforge.model.base import VerilogNode
+from veriforge.model.expressions import BitSelect, Expression, Identifier
 from veriforge.model.instances import WILDCARD_PORT, Instance, ParameterBinding, PortConnection
 from veriforge.model.ports import Port, PortDirection
+from veriforge.model.parameters import Parameter
 from veriforge.model.statements import BlockingAssign, NonblockingAssign
 
 if TYPE_CHECKING:
@@ -62,8 +64,14 @@ def lower_interfaces(design: Design) -> None:
     per signal to the interface instance's (or the parent's own interface
     port's) signals.
 
-    Arrays of interfaces and calls of an interface's tasks or functions
-    through a port raise NotImplementedError.
+    An array of interface ports (``taxi_axis_if.snk s[N]``) gives each
+    signal's port the array's unpacked dimension, ``s.tdata[N]``, and
+    ``s[i].tdata`` selects from it; ``s[0].W`` (any element) is the
+    parameter ``s__W``. An array of interface instances
+    (``taxi_axis_if f[N] ();``) of an interface with only signals becomes
+    one unpacked array per signal, ``f.tdata[N]``. Multi-dimensional arrays,
+    arrays of an interface with ports or logic, and calls of an interface's
+    tasks or functions through a port raise NotImplementedError.
     """
     ifaces = {i.name: i for i in design.interfaces}
     if not ifaces:
@@ -74,6 +82,7 @@ def lower_interfaces(design: Design) -> None:
             design.modules.append(_as_module(iface))
     modules = list(design.modules)
     ports_of = {m.name: list(m.ports) for m in modules}  # (as declared: positional connections index them)
+    arrays = {m.name: _lower_instance_arrays(m, ifaces) for m in modules}
 
     # Interface instances in every module (instance name -> interface).
     iface_insts: dict[str, dict[str, Instance]] = {
@@ -86,8 +95,10 @@ def lower_interfaces(design: Design) -> None:
         for port in module.ports:
             if not port.interface_name:
                 continue
-            if port.dimensions:
-                raise NotImplementedError(f"an array of interfaces ({port.name!r} in {module.name!r}) is not supported")
+            if len(port.dimensions) > 1:
+                raise NotImplementedError(
+                    f"a multi-dimensional array of interfaces ({port.name!r} in {module.name!r}) is not supported"
+                )
             iface_name = port.interface_name
             if iface_name == _GENERIC:
                 iface_name = _generic_type(module, port, modules, iface_insts, ifaces) or ""
@@ -123,9 +134,123 @@ def lower_interfaces(design: Design) -> None:
     for module in modules:
         mine = bundles.get(module.name, {})
         for inst in _instances(module):
-            _rewrite_connections(inst, ports_of.get(inst.module_name), bundles, mine, iface_insts[module.name])
+            _rewrite_connections(
+                inst, ports_of.get(inst.module_name), bundles, mine, iface_insts[module.name], arrays[module.name]
+            )
         if mine:
             _rewrite_module(module, mine)
+
+
+class _Array:
+    """An array of interface instances lowered to per-signal arrays."""
+
+    def __init__(self, inst: Instance, iface: Interface) -> None:
+        self.inst = inst
+        self.iface = iface
+        self.signals = _signals(iface, None)
+
+
+def _lower_instance_arrays(module: Module, ifaces: dict[str, Interface]) -> dict[str, _Array]:
+    """Replace *module*'s arrays of interface instances by an unpacked array
+    per signal (``f.tdata``) and localparams ``f__P``, and its references
+    ``f[i].s`` by selects; the result's entries say which were lowered."""
+    found: dict[str, _Array] = {}
+    for inst in _instances(module):
+        iface = ifaces.get(inst.module_name)
+        if iface is None or inst.instance_array is None:
+            continue
+        if inst not in module.instances:
+            raise NotImplementedError(f"an array of interfaces in a generate block ({inst.instance_name!r})")
+        if iface.ports or iface.always_blocks or iface.continuous_assigns or iface.instances or iface.initial_blocks:
+            raise NotImplementedError(
+                f"an array of interface {iface.name!r} ({inst.instance_name!r} in {module.name!r}):"
+                " only an interface of signals alone is supported"
+            )
+        found[inst.instance_name] = _Array(inst, iface)
+    if not found:
+        return found
+    for name, array in found.items():
+        module.instances.remove(array.inst)
+        params = _local_params(module, name, array.iface, _binding_values(array.iface, array.inst))
+        for decl in array.signals.values():
+            if getattr(decl, "dimensions", None):
+                raise NotImplementedError(f"an array of interfaces with an array signal ({name}.{decl.name})")
+            new = copy.deepcopy(decl)
+            new.name = f"{name}.{decl.name}"
+            new.dimensions = [copy.deepcopy(array.inst.instance_array)]
+            _rename(new, params)
+            (module.nets if type(new).__name__ == "Net" else module.variables).append(new)
+    _rewrite_references(module, {n: set(a.signals) for n, a in found.items()}, {n: a.iface for n, a in found.items()})
+    return found
+
+
+def _binding_values(iface: Interface, inst: Instance) -> dict[str, Expression]:
+    public = [p for p in iface.parameters if not p.is_local]
+    values: dict[str, Expression] = {}
+    for index, binding in enumerate(inst.parameter_bindings):
+        if binding.value is None:
+            continue
+        if binding.name is not None:
+            values[binding.name] = binding.value
+        elif index < len(public):
+            values[public[index].name] = binding.value
+    return values
+
+
+def _local_params(module: Module, prefix: str, iface: Interface, values: dict[str, Expression]) -> dict[str, str]:
+    """Add *iface*'s parameters to *module* as localparams ``prefix__P`` (the
+    instance's *values* or the defaults); returns the renaming."""
+    params = {p.name: f"{prefix}__{p.name}" for p in iface.parameters}
+    for p in iface.parameters:
+        param: Parameter = copy.deepcopy(p)
+        param.name = params[p.name]
+        param.in_port_list = False
+        param.is_local = True
+        if p.name in values:
+            param.default_value = copy.deepcopy(values[p.name])
+        else:
+            _rename(param, params)
+        module.parameters.append(param)
+    return params
+
+
+def _split_index(text: str) -> tuple[str, str | None]:
+    """``"s[n+1]"`` -> ``("s", "n+1")``; ``"s"`` -> ``("s", None)``."""
+    if text.endswith("]") and "[" in text:
+        base, index = text.split("[", 1)
+        return base, index[:-1]
+    return text, None
+
+
+def _rewrite_references(module: Module, signals: dict[str, set[str]], ifaces: dict[str, Interface]) -> None:
+    """References ``b.s`` / ``b[i].s`` / ``b[i].P`` to the interface port or
+    array *b* (one of *signals*' keys) become ``b.s`` / a select of it /
+    the parameter ``b__P``."""
+    from veriforge.sim.elaborate import _parse_scope_index  # noqa: PLC0415
+    from veriforge.sim.sv_functions import _replace_statements  # noqa: PLC0415
+
+    replacements: dict[int, object] = {}
+    for node in module.walk():
+        if isinstance(node, Identifier) and node.hierarchy and len(node.hierarchy) == 1:
+            base, index = _split_index(node.hierarchy[0])
+            if base not in signals:
+                continue
+            if any(p.name == node.name for p in ifaces[base].parameters):
+                # (`localparam W = s_axis.DATA_W;`: the instance's value.)
+                node.name, node.hierarchy = f"{base}__{node.name}", None
+                continue
+            if node.name not in signals[base]:
+                raise ValueError(f"{node.hierarchy[0]}.{node.name} in {module.name!r}: not in its interface or modport")
+            node.name, node.hierarchy = f"{base}.{node.name}", None
+            if index is not None:
+                select = BitSelect(Identifier(node.name, loc=node.loc), _parse_scope_index(index), loc=node.loc)
+                replacements[id(node)] = select
+        elif type(node).__name__ in ("FunctionCall", "TaskEnable"):
+            callee = str(getattr(node, "name", None) or getattr(node, "task_name", None) or "")
+            if "." in callee and _split_index(callee.split(".", 1)[0])[0] in signals:
+                raise NotImplementedError(f"calling {callee!r} through an interface port is not supported")
+    if replacements:
+        _replace_statements(module, replacements, set())
 
 
 def _as_module(iface: Interface) -> Module:
@@ -205,7 +330,12 @@ def _assigned(module: Module, port_name: str) -> set[str]:
     for node in module.walk():
         if isinstance(node, (ContinuousAssign, BlockingAssign, NonblockingAssign)):
             for ident in node.lhs.walk():
-                if isinstance(ident, Identifier) and ident.hierarchy == [port_name]:
+                if (
+                    isinstance(ident, Identifier)
+                    and ident.hierarchy
+                    and len(ident.hierarchy) == 1
+                    and _split_index(ident.hierarchy[0])[0] == port_name
+                ):
                     written.add(ident.name)
     return written
 
@@ -226,6 +356,8 @@ def _rewrite_module(module: Module, bundles: dict[str, _Bundle]) -> None:
             param.in_port_list = False
             _rename(param, params)
             module.parameters.append(param)
+        if port.dimensions and any(getattr(d, "dimensions", None) for d in bundle.signals.values()):
+            raise NotImplementedError(f"an array of interfaces with an array signal ({port.name!r} in {module.name!r})")
         for name, decl in bundle.signals.items():
             new = Port(
                 f"{port.name}.{name}",
@@ -233,7 +365,7 @@ def _rewrite_module(module: Module, bundles: dict[str, _Bundle]) -> None:
                 net_type=getattr(decl, "net_type", None),
                 data_type=_data_type(decl),
                 width=copy.deepcopy(decl.width),
-                dimensions=copy.deepcopy(getattr(decl, "dimensions", [])),
+                dimensions=copy.deepcopy(port.dimensions or getattr(decl, "dimensions", [])),
                 packed_dim_count=getattr(decl, "packed_dim_count", 0),
                 packed_only=getattr(decl, "packed_only", False),
                 signed=bool(decl.signed),
@@ -242,19 +374,9 @@ def _rewrite_module(module: Module, bundles: dict[str, _Bundle]) -> None:
             _rename(new, params)
             ports.append(new)
     module.ports = ports
-
-    for node in module.walk():
-        if isinstance(node, Identifier) and node.hierarchy and len(node.hierarchy) == 1:
-            bundle = bundles.get(node.hierarchy[0])
-            if bundle is None:
-                continue
-            if node.name not in bundle.signals:
-                raise ValueError(f"{node.hierarchy[0]}.{node.name} in {module.name!r}: not in its interface or modport")
-            node.name, node.hierarchy = f"{node.hierarchy[0]}.{node.name}", None
-        elif type(node).__name__ in ("FunctionCall", "TaskEnable"):
-            callee = str(getattr(node, "name", None) or getattr(node, "task_name", None) or "")
-            if "." in callee and callee.split(".", 1)[0] in bundles:
-                raise NotImplementedError(f"calling {callee!r} through an interface port is not supported")
+    _rewrite_references(
+        module, {n: set(b.signals) for n, b in bundles.items()}, {n: b.iface for n, b in bundles.items()}
+    )
 
 
 def _data_type(decl: Any) -> str | None:
@@ -278,6 +400,7 @@ def _rewrite_connections(
     bundles: dict[str, dict[str, _Bundle]],
     mine: dict[str, _Bundle],
     iface_insts: dict[str, Instance],
+    arrays: dict[str, _Array] | None = None,
 ) -> None:
     """Expand *inst*'s connections to interface ports into one per signal,
     and pass the interface's parameter values on."""
@@ -296,18 +419,33 @@ def _rewrite_connections(
         keep = [c for c in keep if c.port_name not in child_bundles]
         if any(c.port_name == WILDCARD_PORT for c in inst.port_connections):
             keep.append(PortConnection(port_name=WILDCARD_PORT, loc=inst.loc))
+    arrays = arrays or {}
     for name, actual in conns:
         bundle = child_bundles.get(name)
         if bundle is None:
             continue
+        index: Expression | None = None
+        if isinstance(actual, BitSelect) and isinstance(actual.target, Identifier):
+            index, actual = actual.index, actual.target  # (`.inf(arr[i])`: one element of an array)
         if not isinstance(actual, Identifier):
             raise NotImplementedError(f"interface port {name!r} of {inst.instance_name!r}: {actual!r} is not supported")
         base = actual.name
         if actual.hierarchy:  # (`.inf(inf.src)`: a modport of an instance or port)
             base = actual.hierarchy[0]
-        if base in mine:  # (the parent's own interface port, passed on)
+        if index is None and "[" in base:  # (`.inf(arr[i].src)`)
+            base, text = _split_index(base)
+            if text is not None:
+                from veriforge.sim.elaborate import _parse_scope_index  # noqa: PLC0415
+
+                index = _parse_scope_index(text)
+
+        def element(signal: str, base: str = base, index: Expression | None = index) -> Expression:
+            whole = Identifier(f"{base}.{signal}")
+            return whole if index is None else BitSelect(whole, copy.deepcopy(index))
+
+        if base in mine or base in arrays:  # (the parent's own interface port or array, passed on)
             for sig in bundle.signals:
-                keep.append(PortConnection(port_name=f"{name}.{sig}", expression=Identifier(f"{base}.{sig}")))
+                keep.append(PortConnection(port_name=f"{name}.{sig}", expression=element(sig)))
             for p in bundle.iface.parameters:
                 if not p.is_local:
                     inst.parameter_bindings.append(
@@ -323,15 +461,7 @@ def _rewrite_connections(
 
 
 def _pass_parameters(inst: Instance, port_name: str, bundle: _Bundle, source: Instance) -> None:
-    public = [p for p in bundle.iface.parameters if not p.is_local]
-    values: dict[str, Expression] = {}
-    for index, binding in enumerate(source.parameter_bindings):
-        if binding.value is None:
-            continue
-        if binding.name is not None:
-            values[binding.name] = binding.value
-        elif index < len(public):
-            values[public[index].name] = binding.value
+    values = _binding_values(bundle.iface, source)
     if values:
         inst.has_parameter_override = True
     positional = any(b.name is None for b in inst.parameter_bindings)

@@ -770,6 +770,23 @@ class SystemTaskCall(Statement):
         return d
 
 
+class ElaborationTask(SystemTaskCall):  # cm:4e7a1b
+    """``$fatal``/``$error``/``$warning``/``$info`` as a module or generate
+    item (IEEE 1800-2017 20.11): run when elaboration reaches it -- a
+    generate branch taken, or the module itself -- not at simulation time.
+    Kept with the module's ``generate_blocks``."""
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return f"ElaborationTask({self.task_name!r})"
+
+    def to_dict(self) -> dict:
+        d = super().to_dict()
+        d["type"] = "ElaborationTask"
+        return d
+
+
 class DelayControl(Statement):
     """#5 statement;  (procedural delay)"""
 

@@ -634,7 +634,15 @@ An interface port in a module's ANSI header (`handshake.src inf`,
 `interface bus`) is a `Port` with direction INOUT, `interface_name`
 (`"interface"` for a generic one) and `modport_name`. An interface instance
 (`handshake inf(...)`) is an ordinary `Instance` naming the interface.
-`sim.interfaces.lower_interfaces` lowers both for simulation.
+An array of either keeps its range (`Port.dimensions`,
+`Instance.instance_array`); `s[i].d` and `s[0].W` are `Identifier`s with the
+hierarchy `["s[i]"]`. `sim.interfaces.lower_interfaces` lowers both for
+simulation.
+
+`$fatal`/`$error`/`$warning`/`$info` as a module or generate item (IEEE
+1800-2017 20.11) is an `ElaborationTask` (a `SystemTaskCall`), kept in
+`Module.generate_blocks` or a `GenerateBlock`'s items, and run by
+`elaborate_generates` when reached (`run_elaboration_task`).
 (`Module.interface_instances` is only filled by other tools, not the parser.)
 
 ### Package, ImportDecl (`model/package.py`)

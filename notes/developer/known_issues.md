@@ -242,14 +242,25 @@ simulation unless noted:
   deletes `import "DPI-C" function ...;` and `specparam T = 5;` from the
   file. Needs a model node (or verbatim source text, as `SpecifyBlock`
   keeps) and emission.
-- **Interface instances in parsed Verilog** (`bus_if b();`) are read as
-  module instances and fail with "Cannot resolve module 'bus_if'". Only a
-  hand-built `Module.interface_instances` is flattened.
-- **`.*` port connections** are a parse error.
-- **Interface ports with a modport** (`taxi_axis_if.snk s_axis` in an ANSI
-  port list) are a parse error: 5 of the 25 unique taxi sources fail on it
-  (`examples/taxi/wrappers/` works around it). Their `input wire logic clk`
-  ports parse since 2026-11-22.
+- **Interfaces: what `lower_interfaces` leaves out** (raises
+  NotImplementedError): multi-dimensional arrays of interfaces, an array of
+  an interface with header ports or its own logic, an array of interface
+  instances inside a generate block, an array port whose interface has an
+  array signal, and calling an interface's task or function through a port.
+  The taxi interface sources simulate (2026-12-10, Verilator-checked:
+  taxi_axis_register, taxi_axis_broadcast, taxi_axis_async_fifo; axil_ram
+  elaborates) except taxi_axis_arb_mux, whose `taxi_arbiter` is not vendored.
+- **`%m` in an elaboration task** (`$fatal(0, "... %m")` as a generate item)
+  gives the module's name (and generate scope), not the instance path:
+  elaboration of a module is shared by its instances.
+- **Module instance arrays are not expanded in simulation** (silent):
+  `inv u[1:0] (.a(a), .y(y));` flattens as one instance, so `y` is wrong
+  (`00` for `a = 01`; Icarus `10`). Parsing and emission keep the range
+  (`u[N]` too since 2026-12-10). Found 2026-12-10, not yet fixed.
+- **`%t` ignores the time precision** (silent): with `` `timescale 1ns/1ps ``,
+  `$display("%0t", $time)` at 40 ns prints `40`; Icarus and Verilator print
+  `40000` (the default `$timeformat` unit is the smallest precision). Found
+  2026-12-10 (taxi async FIFO check), not yet fixed.
 - **`defparam` paths** must go down from the module holding them (or start
   with its own name). Paths through an instance array (`u[0].W`), upward
   beyond the module, or from another module raise a `ValueError`; Icarus

@@ -118,8 +118,10 @@ modport_declaration: KW_MODPORT MODULE_IDENTIFIER "(" modport_port_declaration (
 // PRIORITY: HIGH
 // SYNTHESIZABLE: YES
 // EXAMPLE: output data
+// EXAMPLE: valid
 // SUPPORT: YES
-modport_port_declaration: (KW_INPUT | KW_OUTPUT | KW_INOUT) MODULE_IDENTIFIER
+// (Without a direction: the previous one's, `modport src(output d, v)`; did not parse.)
+modport_port_declaration: (KW_INPUT | KW_OUTPUT | KW_INOUT)? MODULE_IDENTIFIER
 
 
 // SV: package_declaration ::= package package_identifier ; { package_item } endpackage
@@ -278,12 +280,22 @@ module_or_generate_item: attribute_instance* module_or_generate_item_declaration
     | attribute_instance* loop_generate_construct
     | attribute_instance* conditional_generate_construct
     | attribute_instance* concurrent_assertion_item
+    | attribute_instance* elaboration_system_task
     | attribute_instance* deferred_immediate_assertion_item
     | attribute_instance* assertion_item_declaration
     | default_disable_iff
     | import_declaration
     | dpi_import_export
 
+
+// SV: elaboration_system_task ::= $fatal [ ( finish_number [ , list_of_arguments ] ) ] ; | $error ... | $warning ... | $info ...
+// PRIORITY: MEDIUM
+// SYNTHESIZABLE: YES
+// EXAMPLE: $fatal(0, "W mismatch (instance %m)");
+// EXAMPLE: $info;
+// SUPPORT: YES
+elaboration_system_task: ELABORATION_TASK ( "(" system_task_argument ( "," system_task_argument )* ")" )? ";"
+ELABORATION_TASK: /\$(fatal|error|warning|info)(?![a-zA-Z0-9_$])/
 
 // BNF: module_or_generate_item_declaration ::=
 //     net_declaration
@@ -1543,7 +1555,13 @@ module_instance: name_of_module_instance "(" list_of_port_connections? ")"
 // SYNTHESIZABLE: YES
 // EXAMPLE: u1[3:0]
 // SUPPORT: YES
-name_of_module_instance: MODULE_INSTANCE_IDENTIFIER range?
+name_of_module_instance: MODULE_INSTANCE_IDENTIFIER (range | instance_array_size)?
+// SV: an instance array's size, `u[N]` for `u[0:N-1]` (IEEE 1800-2017 23.3.2; did not parse)
+// PRIORITY: MEDIUM
+// SYNTHESIZABLE: YES
+// EXAMPLE: [N]
+// SUPPORT: YES
+instance_array_size: "[" constant_expression "]"
 // BNF: list_of_port_connections ::=
 //     ordered_port_connection { , ordered_port_connection }
 //     | named_port_connection { , named_port_connection }
@@ -3598,6 +3616,15 @@ constant_primary: number
     | string
     | assignment_pattern
     | sv_width_cast
+    | constant_hierarchical_identifier
+
+// SV: an interface port's parameter (IEEE 1800-2017 25.10: `s_axis.DATA_W`)
+// PRIORITY: MEDIUM
+// SYNTHESIZABLE: YES
+// EXAMPLE: s_axis.DATA_W
+// EXAMPLE: s_axis[0].KEEP_EN
+// SUPPORT: YES
+constant_hierarchical_identifier: (IDENTIFIER ( "[" constant_expression "]" )* ".")+ IDENTIFIER
 
 // BNF: module_path_primary ::=
 //     number
@@ -3909,10 +3936,13 @@ SV_FILL_LITERAL: "'" /[01xXzZ]/
 // PRIORITY: MEDIUM
 // SYNTHESIZABLE: YES
 // EXAMPLE: 5'(i)
+// EXAMPLE: (W+1)'(i)
 // SUPPORT: YES
 sv_width_cast: unsigned_number "'" "(" expression ")"
     | IDENTIFIER "'" "(" expression ")"
     | IDENTIFIER "::" IDENTIFIER "'" "(" expression ")"  // `pk::t'(e)` (did not parse)
+    | "(" cast_size ")" "'" "(" expression ")"  // `(W+1)'(e)` (did not parse)
+cast_size: constant_expression
 
 // BNF: real_number ::=
 //     unsigned_number . unsigned_number

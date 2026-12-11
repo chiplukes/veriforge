@@ -59,6 +59,7 @@ from ..model.statements import (
     BlockingAssign,
     BreakStatement,
     ContinueStatement,
+    ElaborationTask,
     EventTrigger,
     ForLoop,
     IfStatement,
@@ -4042,12 +4043,58 @@ def _elaborate_one(
     """Dispatch elaboration for a single generate construct."""
     if isinstance(gen, GenvarDecl):
         return  # declarations only — no items to produce
+    if isinstance(gen, ElaborationTask):
+        run_elaboration_task(gen, env, f"{module.name}.{parent_scope}" if parent_scope else module.name)
+        return
     if isinstance(gen, GenerateFor):
         _elaborate_generate_for(module, gen, env, unnamed_ct, parent_scope, ancestor_locals)
     elif isinstance(gen, GenerateIf):
         _elaborate_generate_if(module, gen, env, unnamed_ct, parent_scope, ancestor_locals)
     elif isinstance(gen, GenerateCase):
         _elaborate_generate_case(module, gen, env, unnamed_ct, parent_scope, ancestor_locals)
+
+
+_FORMAT_SPEC = re.compile(r"%(0?\d*)([dDhHxXbBoOsStTmM%])")
+
+
+# cm:9b3c5e
+def run_elaboration_task(task: ElaborationTask, env: dict[str, int], scope: str) -> None:
+    """Run ``$fatal``/``$error`` (raise ``ElaborationError``) or ``$warning``/
+    ``$info`` (log) as elaboration reaches it, with its message formatted
+    from constant arguments (``%m``: *scope*)."""
+    args = list(task.arguments)
+    if task.task_name == "$fatal" and args:
+        args = args[1:]  # (the finish number)
+    message = ""
+    if args and isinstance(args[0], StringLiteral):
+        fmt, rest = args[0].value, args[1:]
+
+        def spec(match: re.Match[str]) -> str:
+            kind = match.group(2).lower()
+            if kind == "%":
+                return "%"
+            if kind == "m":
+                return scope
+            if not rest:
+                return match.group(0)
+            try:
+                value = _eval_const_expr(rest.pop(0), env)
+            except (ValueError, TypeError):
+                return "?"
+            if isinstance(value, str) or kind == "s":
+                return str(value)
+            digits = {"h": "x", "x": "x", "b": "b", "o": "o"}.get(kind, "d")
+            return format(value, digits) if value >= 0 or digits == "d" else str(value)
+
+        message = _FORMAT_SPEC.sub(spec, fmt)
+    where = f" ({task.loc.file}:{task.loc.line})" if task.loc and task.loc.line else ""
+    if task.task_name in ("$fatal", "$error"):
+        raise ElaborationError(f"{task.task_name}{where}: {message or 'elaboration failed'}")
+    logging.getLogger(__name__).warning("%s%s: %s", task.task_name, where, message)
+
+
+class ElaborationError(ValueError):
+    """A ``$fatal`` or ``$error`` elaboration task was reached."""
 
 
 def _elaborate_generate_for(
@@ -4218,7 +4265,7 @@ def _promote_block_items(  # noqa: PLR0912, PLR0913
         _scope_block_subprograms(items, scope)
 
     for item in items:
-        if not isinstance(item, (GenerateFor, GenerateIf, GenerateCase, GenvarDecl)):
+        if not isinstance(item, (GenerateFor, GenerateIf, GenerateCase, GenvarDecl, ElaborationTask)):
             item = _resolve_hierarchy_indices(item, env)
         if isinstance(item, Net):
             if scope and item.name in local_signals:
@@ -4278,7 +4325,7 @@ def _promote_block_items(  # noqa: PLR0912, PLR0913
             if scope and hierarchy and hierarchy[0] in local_instances:
                 hierarchy[0] = f"{scope}.{hierarchy[0]}"
             module.defparams.append(item)
-        elif isinstance(item, (GenerateFor, GenerateIf, GenerateCase, GenvarDecl)):
+        elif isinstance(item, (GenerateFor, GenerateIf, GenerateCase, GenvarDecl, ElaborationTask)):
             # Build accumulated ancestor locals for nested generates
             nested_ancestors = dict(ancestor_locals) if ancestor_locals else {}
             if scope:
