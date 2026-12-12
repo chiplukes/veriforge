@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
@@ -246,12 +247,15 @@ def _build_design(
     modules: list[Module] = []
     interfaces: list[Interface] = []
     packages: list[Package] = []
+    built: dict[int, Module] = {}
 
     for node in _iter_design_declarations(tree):
         if node.data == "module_declaration":
             modules.append(_build_module(node, source_file, source_text, callbacks))
+            built[id(node)] = modules[-1]
         elif node.data == "interface_declaration":
             interfaces.append(_build_interface(node, source_file, source_text, callbacks))
+            built[id(node)] = interfaces[-1]
         elif node.data == "package_declaration":
             packages.append(_build_package(node, source_file, callbacks))
     unit = _build_unit_package(tree, source_file, callbacks)
@@ -259,13 +263,91 @@ def _build_design(
         packages.insert(0, unit)
 
     source_files = [source_file] if source_file else []
-    return Design(
+    design = Design(
         modules=modules,
         source_files=source_files,
         interfaces=interfaces,
         packages=packages,
         loc=_loc_from_tree(tree, source_file),
     )
+    design.timescale_end = _assign_timescales(tree, built)
+    return design
+
+
+_TIME_UNITS = {"s": 0, "ms": -3, "us": -6, "ns": -9, "ps": -12, "fs": -15}
+_TIME_VALUE = re.compile(r"(1|10|100)\s*(s|ms|us|ns|ps|fs)$")
+
+
+def parse_time_value(text: str) -> int:
+    """``"10ns"`` -> -8: a time unit or precision as a power of ten of a
+    second (IEEE 1800-2017 22.7: 1, 10 or 100 of s, ms, us, ns, ps, fs)."""
+    match = _TIME_VALUE.match(text.strip())
+    if match is None:
+        raise ValueError(f"not a time unit: {text.strip()!r} (1, 10 or 100 of s, ms, us, ns, ps or fs)")
+    return _TIME_UNITS[match.group(2)] + len(match.group(1)) - 1
+
+
+def _timeunits(text: str, unit: int | None, precision: int | None) -> tuple[int | None, int | None]:
+    """Apply ``timeunit 1ns / 1ps;`` or ``timeprecision 1ps;`` to *unit*, *precision*."""
+    keyword, _, rest = text.rstrip(";").strip().partition(" ")
+    values = [part.strip() for part in rest.split("/")]
+    if keyword == "timeprecision":
+        return unit, parse_time_value(values[0])
+    unit = parse_time_value(values[0])
+    if len(values) > 1:
+        precision = parse_time_value(values[1])
+    return unit, precision
+
+
+def _assign_timescales(tree: Tree, built: dict[int, Module]) -> tuple[int, int] | None:
+    """Give each module in *built* (by its tree's id) the `timescale in effect
+    before it in source order, then its own ``timeunit``/``timeprecision``;
+    returns the one in effect at the end (None if none was set)."""
+    current: tuple[int, int] | None = None
+    directive = False  # (a `timescale given: later compilation-unit timeunits are ignored, as in Icarus)
+    pending: list[Tree | Token] = [tree]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, Token):
+            if node.type == "TIMESCALE_DIRECTIVE":
+                unit, _, precision = str(node)[len("`timescale") :].partition("/")
+                current = (parse_time_value(unit), parse_time_value(precision))
+                directive = True
+                if current[1] > current[0]:
+                    raise ValueError(f"`timescale {unit.strip()}/{precision.strip()}: the precision is coarser")
+            elif node.type == "RESETALL_DIRECTIVE":
+                current = (0, 0)
+                directive = False
+            elif node.type == "TIMEUNITS" and not directive:  # (outside a module: for what follows)
+                base = current or (0, 0)
+                unit_v, precision_v = _timeunits(str(node), base[0], base[1])
+                current = (
+                    unit_v if unit_v is not None else base[0],
+                    precision_v if precision_v is not None else base[1],
+                )
+            continue
+        module = built.get(id(node))
+        if module is not None:
+            own = [str(c) for c in node.children if isinstance(c, Token) and c.type == "TIMEUNITS"]
+            if own:
+                base = current or (0, 0)
+                unit_o: int | None = base[0]
+                precision_o: int | None = base[1]
+                for text in own:
+                    unit_o, precision_o = _timeunits(text, unit_o, precision_o)
+                module.timescale = (
+                    unit_o if unit_o is not None else base[0],
+                    precision_o if precision_o is not None else base[1],
+                )
+            else:
+                module.timescale = current
+            # (A directive inside its body: for the modules after it.)
+            pending.extend(reversed([c for c in node.children if isinstance(c, Token) and c.type != "TIMEUNITS"]))
+            continue
+        if node.data in ("module_declaration", "interface_declaration", "package_declaration"):
+            continue
+        pending.extend(reversed(node.children))  # (in source order)
+    return current
 
 
 def _build_unit_package(tree: Tree, source_file: str | None, callbacks: _DesignBuilderCallbacks) -> Package | None:

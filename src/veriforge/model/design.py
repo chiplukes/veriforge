@@ -44,6 +44,7 @@ class Module(VerilogNode):  # cm:b2d4f1
         "ports",
         "specify_blocks",
         "tasks",
+        "timescale",
         "typedefs",
         "variables",
     )
@@ -88,6 +89,12 @@ class Module(VerilogNode):  # cm:b2d4f1
         # default lifetime of its tasks and functions; None when not written
         # (static).
         self.lifetime: str | None = None
+        # Its time unit and precision as powers of ten of a second, `(-9, -12)`
+        # for `timescale 1ns/1ps (IEEE 1800-2017 3.14, 22.7): from the last
+        # `timescale before it in its file (`resetall: the default, (0, 0)),
+        # then its own `timeunit`/`timeprecision`; None when its file set
+        # none before it (`Design.merge` gives it the previous file's).
+        self.timescale: tuple[int, int] | None = None
 
     def __repr__(self) -> str:
         parts = [f"Module({self.name!r}"]
@@ -273,7 +280,7 @@ class Interface(Module):
 class Design(VerilogNode):  # cm:5c8e7a
     """Root container for a parsed Verilog design."""
 
-    __slots__ = ("interfaces", "modules", "packages", "source_files")
+    __slots__ = ("interfaces", "modules", "packages", "source_files", "timescale_end")
 
     def __init__(
         self,
@@ -289,6 +296,9 @@ class Design(VerilogNode):  # cm:5c8e7a
         self.interfaces: list[Interface] = interfaces or []
         self.packages: list[Package] = packages or []
         self.source_files = source_files or []
+        # The `timescale in effect at the end of its last file (None: none
+        # was set), for the modules of the next file merged that set none.
+        self.timescale_end: tuple[int, int] | None = None
 
     def __repr__(self) -> str:
         return f"Design(modules={len(self.modules)}, files={len(self.source_files)})"
@@ -318,6 +328,13 @@ class Design(VerilogNode):  # cm:5c8e7a
         same name already exists.  Source files are always appended
         (deduplicated).
         """
+        # (`timescale carries over to the next file, IEEE 1800-2017 22.7.)
+        if self.timescale_end is not None:
+            for each in [*other.modules, *other.interfaces]:
+                if each.timescale is None:
+                    each.timescale = self.timescale_end
+        if other.timescale_end is not None:
+            self.timescale_end = other.timescale_end
         existing_modules = {m.name for m in self.modules}
         for m in other.modules:
             if m.name not in existing_modules:

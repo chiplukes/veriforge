@@ -207,7 +207,9 @@ def generate_testbench(  # noqa: PLR0912, PLR0913, PLR0915
         tb.display("Test complete at %0t", _time_expr())
         tb.finish()
 
-    return tb.build()
+    built = tb.build()
+    built.timescale = dut.timescale  # (its DUT's time unit, not the 1s default)
+    return built
 
 
 def generate_python_testbench(  # noqa: PLR0912, PLR0913, PLR0915

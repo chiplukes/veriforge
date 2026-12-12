@@ -13,7 +13,7 @@ from ..model.assertions import ImmediateAssertion
 from ..model.assignments import ContinuousAssign
 from ..model.base import SourceLocation
 from ..model.behavioral import AlwaysBlock, FinalBlock, InitialBlock, SensitivityType
-from ..model.expressions import AssignExpr, BinaryOp, EmptyArgument, Expression, Identifier, Literal
+from ..model.expressions import AssignExpr, BinaryOp, EmptyArgument, Expression, Identifier, Literal, TimeLiteral
 from ..model.statements import (
     ProceduralContinuousAssign,
     BlockingAssign,
@@ -286,6 +286,7 @@ def _collect_sensitivity_edges(
 
     edge_type = _LEVEL
     signal_tree: Tree | None = None
+    condition_tree: Tree | None = None
 
     for child in tree.children:
         if isinstance(child, Token):
@@ -297,16 +298,24 @@ def _collect_sensitivity_edges(
             elif token_str == _EDGE:
                 edge_type = _EDGE
         elif isinstance(child, Tree) and child.data == "expression":
-            signal_tree = child
+            if signal_tree is None:
+                signal_tree = child
+            else:
+                condition_tree = child  # (`posedge clk iff en`)
 
     if signal_tree is not None:
         signal = callbacks.build_expression(signal_tree, source_file)
+        condition = callbacks.build_expression(condition_tree, source_file) if condition_tree is not None else None
         loc = _loc_from_tree(tree, source_file)
         if edge_type == _EDGE:  # `@(edge e)` is `@(posedge e or negedge e)` (IEEE 1800 9.4.2)
-            edges.append(SensitivityEdge(edge=_POSEDGE, signal=signal, loc=loc))
-            edges.append(SensitivityEdge(edge=_NEGEDGE, signal=copy.deepcopy(signal), loc=loc))
+            edges.append(SensitivityEdge(edge=_POSEDGE, signal=signal, condition=condition, loc=loc))
+            edges.append(
+                SensitivityEdge(
+                    edge=_NEGEDGE, signal=copy.deepcopy(signal), condition=copy.deepcopy(condition), loc=loc
+                )
+            )
             return
-        edges.append(SensitivityEdge(edge=edge_type, signal=signal, loc=loc))
+        edges.append(SensitivityEdge(edge=edge_type, signal=signal, condition=condition, loc=loc))
 
 
 def _classify_sensitivity(edges: list[SensitivityEdge]) -> SensitivityType:
@@ -1211,6 +1220,8 @@ def _build_delay_value(
                 return _build_real_delay_literal(child, source_file)
             return callbacks.build_expression(child, source_file)
         if isinstance(child, Token):
+            if child.type == "TIME_LITERAL":
+                return TimeLiteral(str(child), loc=_loc_from_tree(tree, source_file))
             if child.type == "DELAY_NUMBER":
                 text = str(child)
                 loc = _loc_from_tree(tree, source_file)

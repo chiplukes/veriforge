@@ -100,12 +100,22 @@ All 3 engines share primitives from `event_queue.py`:
 - **Assertions** — no engine knows them: `lower_assertions` (sim/jumps.py) makes an immediate assertion a plain
   `if` (a bare `$error` as the default fail action, as Icarus reports it) and a concurrent assertion in procedural
   code an empty block; a module's concurrent assertions are left out (not checked; logged at info level)
+- **Conditional events and mixed lists** — no engine knows `iff`: `lower_event_conditions` (sim/event_conditions.py)
+  wraps a one-event always body in `if (c)`, makes a one-event wait `@(e); while (!c) @(e);`, and gives each
+  conditional event in a longer list a hidden pulse register set by `always @(e) if (c)` (the list stays edge-only).
+  An always block whose list mixes edges and levels runs as `always begin @(list) body end`
+  (`lower_mixed_sensitivity`): the engines run a block with an edge as clocked, on its edges alone
 - **`unique`/`priority`** — no engine knows them: `lower_unique_priority` (sim/jumps.py) gives a qualified case or
   if that has no `default`/final `else` one running `$warning` with Icarus' "value is unhandled for priority or unique
   case statement" (`unique0` none; overlapping items are not reported, as in Icarus)
 - **Severity messages** — `$info`/`$warning`/`$error`/`$fatal` print Icarus' two lines, `ERROR: file:line: message`
   and `       Time: t  Scope: top.blk` (`severity.DisplayLog`; the scope is recorded where `%m` is substituted).
-  The time is in delay units: `` `timescale `` is not modeled, so Icarus' time in precision units can differ
+  The time is in ticks of the design's finest precision, as Icarus prints it (`sim/timescale.py`)
+- **Time units** — no engine knows them: `lower_timescales` (sim/timescale.py) rewrites each module before
+  flattening so the engines count ticks of the design's finest precision: delays scaled by the module's unit and
+  rounded to its precision (`#1.0004` at 1ns/1ps is 1000 ticks), time literals (`#5ns`) in module units,
+  `$time`/`$stime` rounded to whole units, `$realtime` in units, and `%t` arguments in ticks. The Simulator converts
+  the Python API's times (top module's unit) with `TimeScale.api_scale`; `Simulator.time_ticks` is the engines' time
 - **Static locals** — no engine knows lifetimes: `materialize_process_locals` gives a static block local with an
   initializer a module variable's initializer (set once, at time 0), and moves a function's static locals
   (`static`, or initialized with no lifetime in a static function) to module variables `__vf_static_<f>__<name>`;

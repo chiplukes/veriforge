@@ -115,6 +115,42 @@ class Literal(Expression):
         return d
 
 
+_TIME_SUFFIXES = (("fs", -15), ("ps", -12), ("ns", -9), ("us", -6), ("ms", -3), ("s", 0))
+
+
+def time_value_text(exponent: int) -> str:
+    """-8 -> ``"10ns"``: a power of ten of a second as a time literal."""
+    for suffix, base in (("s", 0), ("ms", -3), ("us", -6), ("ns", -9), ("ps", -12), ("fs", -15)):
+        if base <= exponent <= base + 2:
+            return f"{10 ** (exponent - base)}{suffix}"
+    raise ValueError(f"no time unit for 1e{exponent} s")
+
+
+class TimeLiteral(Literal):  # cm:6b1f3e
+    """A time literal, ``5ns``, ``1.5us`` (IEEE 1800-2017 5.8): *value* in
+    units of 10***unit* seconds. Simulation scales it to its module's time
+    unit (``sim.timescale``); until then it is no plain number."""
+
+    __slots__ = ("unit",)
+
+    def __init__(self, text: str, *, loc: SourceLocation | None = None):
+        found = next(((s, u) for s, u in _TIME_SUFFIXES if text.endswith(s) and text[: -len(s)][-1:].isdigit()), None)
+        if found is None:
+            raise ValueError(f"not a time literal: {text!r}")
+        digits = text[: -len(found[0])].replace("_", "")
+        super().__init__(int(digits) if digits.isdigit() else float(digits), original_text=text, loc=loc)
+        self.unit = found[1]
+
+    def __repr__(self) -> str:
+        return f"TimeLiteral({self.original_text!r})"
+
+    def to_dict(self) -> dict:
+        d = super().to_dict()
+        d["type"] = "TimeLiteral"
+        d["unit"] = self.unit
+        return d
+
+
 _SIMPLE_ESCAPES = {"n": "\n", "t": "\t", "\\": "\\", '"': '"', "v": "\v", "f": "\f", "a": "\a", "\n": ""}
 _OCTAL_DIGITS = "01234567"
 _HEX_DIGITS = "0123456789abcdefABCDEF"

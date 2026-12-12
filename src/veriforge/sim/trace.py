@@ -551,7 +551,7 @@ def attach_vcd(  # cm:5b5a9e  # noqa: PLR0913
     sim: Simulator,
     output: str | Path | io.TextIOBase,
     *,
-    timescale: str = "1ns",
+    timescale: str | None = None,
     signal_names: Iterable[str] | None = None,
     scopes: Iterable[str] | None = None,
     depth: int = 0,
@@ -572,9 +572,14 @@ def attach_vcd(  # cm:5b5a9e  # noqa: PLR0913
     *memories* (see ``select_signals``). With no selection, everything is
     traced, memory elements included.
 
-    *start*/*stop* limit the dump to that time window; *limit* stops it at
-    that many characters. The session also has ``pause()``/``resume()``/
+    *start*/*stop* limit the dump to that time window (in the simulator's
+    time unit, ``Simulator.time``); *limit* stops it at that many
+    characters. The session also has ``pause()``/``resume()``/
     ``dump_all()``.
+
+    *timescale* labels the times (``$timescale``; default ``1ns``). A design
+    with a `` `timescale `` writes them in ticks of its finest precision,
+    labeled so, whatever *timescale* says (``sim/timescale.py``).
     """
     sched = sim._sched
     if signal_names is None:
@@ -582,16 +587,29 @@ def attach_vcd(  # cm:5b5a9e  # noqa: PLR0913
             sched.signal_names(), scopes=scopes, depth=depth, signals=signals, exclude=exclude, memories=memories
         )
     root_scope: str = getattr(sim._module, "name", "top")
+    scale = _api_scale(sim)
     return VcdTraceSession(
         sched,
         output,
         signal_names=signal_names,
-        timescale=timescale,
+        timescale=_vcd_timescale(sched, timescale),
         root_scope=root_scope,
-        start=start,
-        stop=stop,
+        start=start * scale if start is not None else None,
+        stop=stop * scale if stop is not None else None,
         limit=limit,
     )
+
+
+def _vcd_timescale(sched: object, requested: str | None) -> str:
+    """A VCD's ``$timescale``: the design's tick when it sets a `` `timescale ``
+    (``Simulator`` records it on the scheduler), else *requested* or 1ns."""
+    return getattr(sched, "vcd_timescale", None) or requested or "1ns"
+
+
+def _api_scale(sim: Simulator) -> int:
+    """Ticks per unit of the simulator's API time."""
+    timescale = getattr(sim, "timescale", None)
+    return timescale.api_scale if timescale is not None else 1
 
 
 _EDGE_FUNCS = {
@@ -977,7 +995,7 @@ def attach_capture(  # noqa: PLR0913
     max_captures: int = 1,
     on_failure: bool = True,
     on_error: bool = True,
-    timescale: str = "1ns",
+    timescale: str | None = None,
     signal_names: Iterable[str] | None = None,
     scopes: Iterable[str] | None = None,
     depth: int = 0,
@@ -986,7 +1004,7 @@ def attach_capture(  # noqa: PLR0913
     memories: bool | Iterable[str] | None = None,
 ) -> CaptureSession:
     """Capture VCD windows around triggers or failures (see
-    ``CaptureSession``). *pre*/*post* are time units before/after the
+    ``CaptureSession``). *pre*/*post* are time units (``Simulator.time``'s) before/after the
     trigger; signal selection is as for ``attach_vcd``."""
     sched = sim._sched
     if signal_names is None:
@@ -997,14 +1015,14 @@ def attach_capture(  # noqa: PLR0913
         sched,
         path,
         signal_names=signal_names,
-        pre=pre,
-        post=post,
+        pre=pre * _api_scale(sim),
+        post=post * _api_scale(sim),
         trigger=trigger,
         watch=watch,
         max_captures=max_captures,
         on_failure=on_failure,
         on_error=on_error,
-        timescale=timescale,
+        timescale=_vcd_timescale(sched, timescale),
         root_scope=getattr(sim._module, "name", "top"),
     )
 
@@ -1052,7 +1070,9 @@ def start_dump(sched, executor) -> None:
                     scope = scope.split(".", 1)[1] if "." in scope else ""
                 scopes.append(scope)
         names = select_signals(all_names, scopes=scopes, depth=request.level, memories=False)
-        executor._dump_session = VcdTraceSession(sched, request.filename, signal_names=names)
+        executor._dump_session = VcdTraceSession(
+            sched, request.filename, signal_names=names, timescale=_vcd_timescale(sched, None)
+        )
     ctl = getattr(executor, "_dump_ctl", None)
     if not ctl:
         return

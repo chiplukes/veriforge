@@ -11,6 +11,7 @@ from lark import Token, Tree
 
 from ..model.base import SourceLocation
 from ..model.expressions import (
+    TimeLiteral,
     AssignExpr,
     AssignmentPattern,
     BinaryOp,
@@ -746,6 +747,8 @@ def _build_constant_primary_child(
     result: Expression | None = None
     if child.data == "number":
         result = _build_number(child, source_file)
+    elif child.data == "time_literal":
+        result = TimeLiteral(str(child.children[0]), loc=_loc_from_tree(child, source_file))
     elif child.data == "scoped_identifier":
         result = _build_scoped_identifier(child, source_file)
     elif child.data == "constant_expression":
@@ -1138,6 +1141,8 @@ def _build_primary_special(
         result = _build_scoped_identifier(first, source_file)
     elif first.data == "number":
         result = _build_number(first, source_file)
+    elif first.data == "time_literal":
+        result = TimeLiteral(str(first.children[0]), loc=_loc_from_tree(first, source_file))
     elif first.data in ("concatenation", "constant_concatenation"):
         result = _build_concatenation(first, source_file, callbacks)
     elif first.data == "assignment_pattern":

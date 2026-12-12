@@ -50,7 +50,7 @@ from ..model.expressions import (
     WidthCast,
 )
 from ..model.generate import GenerateCase, GenerateFor, GenerateIf, GenvarDecl
-from ..model.instances import DefParam, Instance, expand_wildcard_connections
+from ..model.instances import WILDCARD_PORT, DefParam, Instance, PortConnection, expand_wildcard_connections
 from ..model.nets import Net, NetKind
 from .value import Value
 from ..model.parameters import Parameter
@@ -762,6 +762,12 @@ def _inline_instances(
                 f"'{inst.instance_name}'. Call link_instances() first or "
                 f"pass a Design to flatten_module()."
             )
+        if inst.instance_array is not None:
+            # (`m u[1:0] (...)` flattened as one instance `u`; IEEE 1364 12.1.2.)
+            elements = expand_instance_array(flat, inst, sub, own_defparams)
+            element_defparams = {e.instance_name: (own_defparams, deeper_defparams) for e in elements}
+            _inline_instances(flat, elements, parent_prefix, module_map, hierarchy_map, design, element_defparams)
+            continue
         expand_wildcard_connections(inst, sub)  # (`.*`; link_instances does it too, for a linked design)
 
         # Build hierarchical prefix (e.g. "u1" or "u1.u2")
@@ -840,6 +846,157 @@ def _inline_instances(
         # Recurse into sub's instances (already flattened above, so this is a no-op
         # for the normal path, but handles the case where _flatten_module returned
         # the same object because there were no instances)
+
+
+# cm:5c8e2f
+def expand_instance_array(
+    flat: Module, inst: Instance, sub: Module, defparams: dict[str, Expression] | None = None
+) -> list[Instance]:
+    """The instances ``u[i]`` of the instance array *inst* (``m u[L:R] (...)``,
+    IEEE 1364-2005 12.1.2), in *flat*: a connection as wide as its port goes
+    to every element; one N times as wide is split, its leftmost bits to the
+    leftmost index; an unpacked array of N elements goes element by element.
+    A real port or a real connection goes to every element (ivtest pr2976242)."""
+    from ..semantics import expr_width  # noqa: PLC0415
+    from .reals import _is_real_kind, _is_real_port, _width_of_decl  # noqa: PLC0415
+
+    env = _build_param_env(flat)
+    array = inst.instance_array
+    assert array is not None
+    left, right = _eval_const_expr(array.msb, env), _eval_const_expr(array.lsb, env)
+    if not isinstance(left, int) or not isinstance(right, int):
+        raise ValueError(f"instance array {inst.instance_name!r}: its range is not constant")
+    step = -1 if left > right else 1
+    indices = list(range(left, right + step, step))  # (leftmost first)
+    count = len(indices)
+
+    one = copy.copy(inst)
+    one.instance_array = None
+    child = _pre_apply_param_overrides(flat, one, sub, defparams)
+    child = child if child is not sub else copy.deepcopy(sub)
+    _resolve_typedef_widths(child)
+    _resolve_parameterized_widths(child)
+    child_env = _build_param_env(child)
+    port_widths = {p.name: _width_of_decl(p, child_env) for p in child.ports}  # type: ignore[arg-type]
+    real_ports = {p.name for p in child.ports if _is_real_port(p) or _is_real_kind(p)}
+
+    decls: dict[str, Any] = {}
+    for decl in [*flat.ports, *flat.nets, *flat.variables]:
+        decls.setdefault(decl.name, decl)
+    type_widths = _build_type_width_map(flat, env)
+
+    def width_of(name: str) -> int:
+        decl = decls.get(name)
+        if decl is None:
+            raise ValueError(f"instance array {inst.instance_name!r}: no declaration of {name!r}")
+        type_name = getattr(decl, "type_name", None)
+        if type_name and type_name in type_widths:
+            return type_widths[type_name]
+        if getattr(decl, "packed_dim_count", 0):
+            raise NotImplementedError(f"instance array {inst.instance_name!r}: {name!r} has several packed dimensions")
+        return _width_of_decl(decl, env)  # type: ignore[arg-type]
+
+    ports = list(sub.ports)
+    conns: list[tuple[str, Expression | None]] = []
+    for index, conn in enumerate(inst.port_connections):
+        if conn.port_name == WILDCARD_PORT:
+            raise NotImplementedError(f"instance array {inst.instance_name!r}: `.*` is not supported")
+        name = conn.port_name if conn.is_named else (ports[index].name if index < len(ports) else None)
+        if name is not None:
+            conns.append((name, conn.expression))
+
+    per_element: list[list[PortConnection]] = [[] for _ in indices]
+    for name, expr in conns:
+        if expr is None:
+            for element in per_element:
+                element.append(PortConnection(port_name=name, expression=None, loc=inst.loc))
+            continue
+        port_width = port_widths.get(name)
+        if port_width is None:
+            raise ValueError(f"instance array {inst.instance_name!r}: {inst.module_name!r} has no port {name!r}")
+        decl = decls.get(expr.name) if isinstance(expr, Identifier) and not expr.hierarchy else None
+        if (
+            name in real_ports
+            or (decl is not None and _is_real_kind(decl))
+            or (isinstance(expr, Literal) and isinstance(expr.value, float))
+        ):
+            for element in per_element:
+                element.append(PortConnection(port_name=name, expression=copy.deepcopy(expr), loc=inst.loc))
+            continue
+        unpacked = [d for d in getattr(decl, "dimensions", [])[getattr(decl, "packed_dim_count", 0) :]]
+        if unpacked and _dimension_indices(_try_resolve_range(unpacked[0], env)) is not None:
+            elements = _dimension_indices(_try_resolve_range(unpacked[0], env)) or []
+            if len(elements) != count:
+                raise ValueError(
+                    f"instance array {inst.instance_name!r}: {expr.name!r} has {len(elements)} elements, not {count}"
+                )
+            for k, element in enumerate(per_element):
+                select = BitSelect(copy.deepcopy(expr), Literal(elements[k]), loc=expr.loc)
+                element.append(PortConnection(port_name=name, expression=select, loc=inst.loc))
+            continue
+        width = expr_width(expr, width_of, env)  # type: ignore[arg-type]
+        if width != port_width * count or count == 1:
+            if width != port_width and not (isinstance(expr, Literal) and expr.width is None):
+                raise ValueError(
+                    f"instance array {inst.instance_name!r}: port {name!r} is {port_width} bits and its"
+                    f" connection {width}, neither the port's width nor {count} times it"
+                )
+            for element in per_element:
+                element.append(PortConnection(port_name=name, expression=copy.deepcopy(expr), loc=inst.loc))
+            continue
+        for k, element in enumerate(per_element):
+            lo = (count - 1 - k) * port_width
+            part = _slice_bits(expr, lo + port_width - 1, lo, width_of, decls, env)
+            element.append(PortConnection(port_name=name, expression=part, loc=inst.loc))
+
+    out = []
+    for index, connections in zip(indices, per_element, strict=True):
+        element = copy.copy(inst)
+        element.instance_name = f"{inst.instance_name}[{index}]"
+        element.instance_array = None
+        element.port_connections = connections
+        element.parameter_bindings = copy.deepcopy(inst.parameter_bindings)
+        out.append(element)
+    return out
+
+
+def _slice_bits(
+    expr: Expression, hi: int, lo: int, width_of: Any, decls: dict[str, Any], env: dict[str, int | str]
+) -> Expression:
+    """Bits *hi*..*lo* (0: the LSB) of *expr*: a select of a signal, a
+    concatenation of its parts' slices, or ``W'(expr >> lo)`` of a value."""
+    from ..semantics import expr_width  # noqa: PLC0415
+
+    if isinstance(expr, Concatenation):
+        parts: list[Expression] = []
+        top = sum(expr_width(p, width_of, env) for p in expr.parts)  # type: ignore[arg-type]
+        for part in expr.parts:
+            width = expr_width(part, width_of, env)  # type: ignore[arg-type]
+            part_lo = top - width
+            top = part_lo
+            a, b = min(hi, part_lo + width - 1), max(lo, part_lo)
+            if a >= b:
+                parts.append(_slice_bits(part, a - part_lo, b - part_lo, width_of, decls, env))
+        return parts[0] if len(parts) == 1 else Concatenation(parts, loc=expr.loc)
+    if isinstance(expr, Identifier) and expr.hierarchy is None:
+        width = width_of(expr.name)
+        if lo == 0 and hi == width - 1:
+            return copy.deepcopy(expr)
+        decl_range = getattr(decls.get(expr.name), "width", None)
+        msb, lsb = (width - 1, 0)
+        if decl_range is not None:
+            msb_v, lsb_v = _eval_const_expr(decl_range.msb, env), _eval_const_expr(decl_range.lsb, env)
+            if isinstance(msb_v, int) and isinstance(lsb_v, int):
+                msb, lsb = msb_v, lsb_v
+
+        def at(offset: int) -> int:
+            return lsb + offset if msb >= lsb else lsb - offset
+
+        if hi == lo:
+            return BitSelect(copy.deepcopy(expr), Literal(at(lo)), loc=expr.loc)
+        return RangeSelect(copy.deepcopy(expr), Literal(at(hi)), Literal(at(lo)), loc=expr.loc)
+    shifted = BinaryOp(">>", copy.deepcopy(expr), Literal(lo), loc=expr.loc) if lo else copy.deepcopy(expr)
+    return WidthCast(Literal(hi - lo + 1), shifted, loc=expr.loc)
 
 
 def _try_resolve_range(r: Range, env: dict[str, int | str]) -> Range:

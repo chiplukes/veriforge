@@ -43,10 +43,16 @@ include_statement: KW_INCLUDE FILE_PATH_SPEC ";"
 // PRIORITY: HIGH
 // EXAMPLE: module foo(); endmodule module bar(); endmodule
 // (A stray `;`, as in `endmodule;` or `end;` among module items, is accepted and dropped, as other tools do.)
-source_text: (description | _TIMEUNITS | ";")*
-// `timeunit 1ns / 1ps;`, `timeprecision 1ps;` (IEEE 1800 3.14.2): time units are
-// not modeled (`timescale is stripped too), so they are filtered out of the tree.
-_TIMEUNITS: /(timeunit|timeprecision)(?![a-zA-Z0-9_$])[^;]*;/
+source_text: (description | TIMEUNITS | TIMESCALE_DIRECTIVE | RESETALL_DIRECTIVE | ";")*
+// `timeunit 1ns / 1ps;`, `timeprecision 1ps;` (IEEE 1800 3.14.2), and the
+// `timescale and `resetall directives the preprocessor leaves in place
+// (IEEE 1800-2017 22.7, 22.3): the design builder gives each module the time
+// unit and precision in effect (`Module.timescale`). Inside a module body a
+// directive is accepted and ignored (`_in_module_directive`).
+TIMEUNITS: /(timeunit|timeprecision)(?![a-zA-Z0-9_$])[^;]*;/
+TIMESCALE_DIRECTIVE: /`timescale[ \t]+[0-9]+[ \t]*[a-z]+[ \t]*\/[ \t]*[0-9]+[ \t]*[a-z]+/
+RESETALL_DIRECTIVE: /`resetall(?![a-zA-Z0-9_$])/
+_in_module_directive: TIMESCALE_DIRECTIVE | RESETALL_DIRECTIVE
 // BNF: description ::=
 //     module_declaration
 //     | udp_declaration
@@ -71,8 +77,8 @@ description: module_declaration
 // PRIORITY: HIGH
 // SYNTHESIZABLE: YES
 // EXAMPLE: module adder #(parameter W=8) (input [W-1:0] a, b, output [W-1:0] sum); assign sum = a + b; endmodule
-module_declaration: attribute_instance* KW_MODULE _lifetime? MODULE_IDENTIFIER package_import_declaration* module_parameter_port_list? list_of_ports ";" _TIMEUNITS* (module_item | ";")* KW_ENDMODULE _END_LABEL?
-    | attribute_instance* KW_MODULE _lifetime? MODULE_IDENTIFIER package_import_declaration* module_parameter_port_list? list_of_port_declarations? ";" _TIMEUNITS* (non_port_module_item | ";")* KW_ENDMODULE _END_LABEL?
+module_declaration: attribute_instance* KW_MODULE _lifetime? MODULE_IDENTIFIER package_import_declaration* module_parameter_port_list? list_of_ports ";" TIMEUNITS* (module_item | ";" | _in_module_directive)* KW_ENDMODULE _END_LABEL?
+    | attribute_instance* KW_MODULE _lifetime? MODULE_IDENTIFIER package_import_declaration* module_parameter_port_list? list_of_port_declarations? ";" TIMEUNITS* (non_port_module_item | ";" | _in_module_directive)* KW_ENDMODULE _END_LABEL?
 
 // SV: package_import_declaration ::= import package_import_item { , package_import_item } ;
 // SV: package_import_item ::= package_identifier :: identifier | package_identifier :: *
@@ -97,7 +103,7 @@ package_import_item: IDENTIFIER "::" "*"
 // SYNTHESIZABLE: YES
 // EXAMPLE: interface my_bus; logic [7:0] data; modport master(output data); endinterface
 // SUPPORT: YES
-interface_declaration: attribute_instance* KW_INTERFACE _lifetime? MODULE_IDENTIFIER module_parameter_port_list? list_of_port_declarations? ";" _TIMEUNITS* interface_item* KW_ENDINTERFACE _END_LABEL?
+interface_declaration: attribute_instance* KW_INTERFACE _lifetime? MODULE_IDENTIFIER module_parameter_port_list? list_of_port_declarations? ";" TIMEUNITS* interface_item* KW_ENDINTERFACE _END_LABEL?
 
 // SV: interface_item ::= module_or_generate_item | modport_declaration
 // PRIORITY: HIGH
@@ -129,7 +135,7 @@ modport_port_declaration: (KW_INPUT | KW_OUTPUT | KW_INOUT)? MODULE_IDENTIFIER
 // SYNTHESIZABLE: YES
 // EXAMPLE: package my_pkg; localparam WIDTH = 8; endpackage
 // SUPPORT: YES
-package_declaration: KW_PACKAGE MODULE_IDENTIFIER ";" _TIMEUNITS* package_item* KW_ENDPACKAGE _END_LABEL?
+package_declaration: KW_PACKAGE MODULE_IDENTIFIER ";" TIMEUNITS* package_item* KW_ENDPACKAGE _END_LABEL?
 
 // SV: package_item ::= parameter_declaration | localparam | typedef | function | task | import
 // PRIORITY: HIGH
@@ -896,8 +902,17 @@ delay2: "#" delay_value
 // (One token: built from `unsigned_number`'s digit tokens, whitespace between
 // them is ignored, so `q <= #10 1'b0` read delay 101 and value 'b0.)
 delay_value: DELAY_NUMBER
+    | TIME_LITERAL  // (`#5ns`, IEEE 1800-2017 5.8; did not parse)
     | IDENTIFIER
 DELAY_NUMBER: /[0-9][0-9_]*(\.[0-9][0-9_]*)?([eE][+-]?[0-9][0-9_]*)?(?![0-9a-zA-Z_'.])/
+// SV: time_literal ::= unsigned_number time_unit | fixed_point_number time_unit (IEEE 1800-2017 A.8.4)
+// PRIORITY: MEDIUM
+// SYNTHESIZABLE: NO
+// EXAMPLE: 5ns
+// EXAMPLE: 1.5us
+// SUPPORT: YES
+time_literal: TIME_LITERAL
+TIME_LITERAL: /[0-9][0-9_]*(\.[0-9][0-9_]*)?(fs|ps|ns|us|ms|s)(?![a-zA-Z0-9_$])/
 
 // SECTION: A.2.3 Declaration lists
 // BNF: list_of_defparam_assignments ::= defparam_assignment { , defparam_assignment }
@@ -2241,11 +2256,13 @@ event_trigger: "->" hierarchical_event_identifier ( "[" expression "]" )* ";"
 // PRIORITY: HIGH
 // SYNTHESIZABLE: YES
 // EXAMPLE: posedge clk or negedge rst
+// EXAMPLE: posedge clk iff en or negedge rst
 // SUPPORT: YES
-event_expression: expression
-    | KW_POSEDGE expression
-    | KW_NEGEDGE expression
-    | KW_EDGE expression  // (either edge: extracted as `posedge e or negedge e`)
+// (`iff expression`: IEEE 1800-2017 9.4.2.3; did not parse.)
+event_expression: expression (KW_IFF expression)?
+    | KW_POSEDGE expression (KW_IFF expression)?
+    | KW_NEGEDGE expression (KW_IFF expression)?
+    | KW_EDGE expression (KW_IFF expression)?  // (either edge: extracted as `posedge e or negedge e`)
     | event_expression KW_OR event_expression
     | event_expression "," event_expression
 
@@ -3605,6 +3622,7 @@ width_constant_expression: constant_expression
 // EXAMPLE: {4'b0, 4'b1}
 // SUPPORT: YES
 constant_primary: number
+    | time_literal
     | scoped_identifier ( "[" constant_range_expression "]" )*  // `pkg::A[1]`, `pkg::A[1][3:0]`
     | PARAMETER_IDENTIFIER ( "[" constant_range_expression "]" )?
     | SPECPARAM_IDENTIFIER ( "[" constant_range_expression "]" )?
@@ -3663,6 +3681,7 @@ module_path_primary: number
 // EXAMPLE: add(x, y)
 // SUPPORT: YES
 primary: number
+    | time_literal
     | scoped_identifier ( "[" expression "]" )* ( "[" range_expression "]" )?  // `pkg::A[i]`, `pkg::A[i][3:0]`
     | hierarchical_identifier ( "[" expression "]" )* ( "[" range_expression "]" )?
     | concatenation

@@ -75,10 +75,19 @@ _HANDLED_DIRECTIVES = frozenset(
 
 # Directives that do not contribute syntax the grammar needs to see and can be
 # blanked safely before parsing even when full preprocessing is not enabled.
+# (`timescale and `resetall stay: the grammar reads them, for each module's
+# time unit, `Module.timescale`. A `timescale it can't read, `timescale `U/1ps
+# before macro expansion, is blanked as before.)
+_KEPT_DIRECTIVES = frozenset({"timescale", "resetall"})
+_TIMESCALE_LINE = re.compile(r"\s*`timescale[ \t]+[0-9]+[ \t]*[a-z]+[ \t]*/[ \t]*[0-9]+[ \t]*[a-z]+")
+
+
+def _kept_directive(line: str, name: str) -> bool:
+    return name == "resetall" or (name == "timescale" and _TIMESCALE_LINE.match(line) is not None)
+
+
 _PARSER_BLOCKING_DIRECTIVES = frozenset(
     {
-        "timescale",
-        "resetall",
         "default_nettype",
         "pragma",
         "line",
@@ -258,7 +267,10 @@ def strip_parser_blocking_directives(source: str) -> str:
     output_lines: list[str] = []
     for line in source.split("\n"):
         directive, directive_name, _directive_args = _parse_directive(line)
-        if directive and directive_name in _PARSER_BLOCKING_DIRECTIVES:
+        if directive and (
+            directive_name in _PARSER_BLOCKING_DIRECTIVES
+            or (directive_name in _KEPT_DIRECTIVES and not _kept_directive(line, directive_name))
+        ):
             output_lines.append("")
         else:
             output_lines.append(line)
@@ -418,9 +430,15 @@ def _process_source(source: str, ctx: _PreprocessContext) -> str:  # noqa: PLR09
                 i += 1
                 continue
 
+            if directive_name in _KEPT_DIRECTIVES:
+                if _kept_directive(full_line, directive_name):
+                    emit(full_line, start, spread=True)
+                else:
+                    blank()
+                i += 1
+                continue
+
             if directive_name in (
-                "timescale",
-                "resetall",
                 "default_nettype",
                 "pragma",
                 "line",

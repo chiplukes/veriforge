@@ -46,6 +46,9 @@ from .display_format import lower_display_args, lower_empty_arguments
 from .reals import from_bits, lower_reals, to_bits
 from .enum_methods import lower_enum_methods
 from .struct_members import lower_struct_member_types
+from ..model.expressions import time_value_text
+from .timescale import TimeScale, design_timescale, lower_timescales
+from .event_conditions import lower_event_conditions, lower_mixed_sensitivity
 from .jumps import lower_assertions, lower_jumps, lower_unique_priority
 from .timed_tasks import inline_timed_tasks
 from .expr_assign import lower_expression_assignments
@@ -248,6 +251,7 @@ class Simulator:  # cm:a5c8f4
         "_run_cycles_clock_ready",
         "_sched",
         "_signal_cache",
+        "_timescale",
         "_two_state_inputs",
         "driver_conflicts",
     )
@@ -297,14 +301,19 @@ class Simulator:  # cm:a5c8f4
         for pkg in design.packages if design is not None else []:
             lower_logical_implications(pkg)
             resolve_parameter_signedness(pkg)  # type: ignore[arg-type]  # (their parameters are imported as they are)
+        # Ticks of the finest time precision, and the API's unit in them.
+        self._timescale = design_timescale(design.modules if design is not None else [module], module)
         for each in design.modules if design is not None else [module]:
             lower_logical_implications(each)  # (`->`, `<->`: `||`, `==` for every later pass)
             lower_assertions(each)  # (immediate ones as plain ifs, before any pass rebuilds an if)
             lower_unique_priority(each)  # (a violation's $warning, before scope names are substituted)
+            lower_event_conditions(each)  # (`@(posedge clk iff en)`; before lower_loops sees its while loop)
+            lower_mixed_sensitivity(each)  # (`always @(posedge clk or d)`: its levels were ignored)
             resolve_builtin_type_parameters(each)  # (`parameter type T = logic [3:0]`: a typedef T)
             expand_pattern_replications(each, final=False)  # (`'{3{x}}`; a parameter count after flattening)
             resolve_subprogram_lifetimes(each)  # (`module automatic`: before any pass copies a subprogram)
             resolve_sv_imports(each, design)  # (first: imported enum typedefs, for lower_enum_methods)
+            lower_timescales(each, self._timescale)  # (after imports: a package task's delays are its own)
             expand_typedef_aliases(each)  # (after resolve_sv_imports: `typedef pkg::w_t [1:0] d_t;`)
             resolve_parameter_signedness(each)  # (after resolve_sv_imports: a value may name a package's)
             lower_enum_methods(each)  # (before lower_strings: `v.name()` is a string)
@@ -415,6 +424,8 @@ class Simulator:  # cm:a5c8f4
             raise ValueError(f"Unknown engine: {engine!r}. Use 'reference', 'vm', 'vm-fast', or 'compiled'.")
 
         self._sched.real_signals = frozenset(self._reals)  # (VCD: `$var real`)
+        if self._timescale.modeled:  # (a VCD's times are ticks)
+            self._sched.vcd_timescale = time_value_text(self._timescale.precision)
         # Traces label memory elements by declared address (see _slot_name).
         if self._memory_lows or self._memory_shapes:
             self._sched.memory_label = self._address_name
@@ -426,9 +437,23 @@ class Simulator:  # cm:a5c8f4
             self._sched.elaborate(module)
 
     @property
-    def time(self) -> int:
-        """Current simulation time."""
+    def time(self) -> int | float:
+        """Current simulation time, in the top module's time unit (a float
+        between two of its units; see `sim/timescale.py`)."""
+        ticks = self._sched.time
+        scale = self._timescale.api_scale
+        return ticks // scale if ticks % scale == 0 else ticks / scale
+
+    @property
+    def time_ticks(self) -> int:
+        """Current simulation time in ticks of the design's finest time
+        precision (the engines' time; ``time`` when there is no timescale)."""
         return self._sched.time
+
+    @property
+    def timescale(self) -> TimeScale:
+        """The design's tick (its finest precision) and the API's unit."""
+        return self._timescale
 
     @property
     def display_output(self) -> list[str]:
@@ -637,7 +662,7 @@ class Simulator:  # cm:a5c8f4
         """Start a clock generator as a background process."""
         self._clocks.append(clock)
 
-    def schedule_clock(self, clock: Clock, max_time: int) -> None:
+    def schedule_clock(self, clock: Clock, max_time: float) -> None:
         """Queue clock edges through *max_time* for a ``run_step()`` testbench.
 
         The first rising edge occurs at time zero. Call this once before
@@ -650,7 +675,7 @@ class Simulator:  # cm:a5c8f4
         self,
         test_fn: Callable[[Simulator], None] | None = None,
         *,
-        max_time: int = 1_000_000,
+        max_time: float = 1_000_000,
     ) -> None:
         """Run the simulation up to *max_time*.
 
@@ -667,7 +692,7 @@ class Simulator:  # cm:a5c8f4
             test_fn(self)
 
         # Run the event loop
-        self._sched.run(max_time=max_time)
+        self._sched.run(max_time=round(max_time * self._timescale.api_scale))
         self._run_final_blocks()
 
     @_reports_failures
@@ -879,6 +904,7 @@ class Simulator:  # cm:a5c8f4
         initial blocks on first use; zero cycles is a no-op. A partial cycle
         interrupted by ``$finish`` is not counted, and time stays at that phase.
         """
+        clock_period *= self._timescale.api_scale  # (ticks)
         if self._engine == "vm-fast":
             if len(self._clocks) > 1:
                 raise ValueError("VM batch execution supports at most one forked clock")
@@ -982,9 +1008,9 @@ class Simulator:  # cm:a5c8f4
 
         if sched.ensure_bootstrapped():
             return 0
-        return sched.batch_run(cycles, clock_name, clock_period, events=events)
+        return sched.batch_run(cycles, clock_name, clock_period * self._timescale.api_scale, events=events)
 
-    def _schedule_clock_events(self, clock: Clock, max_time: int) -> None:
+    def _schedule_clock_events(self, clock: Clock, max_time: float) -> None:
         """Schedule clock toggle events up to *max_time*, continuing from
         where the previous call for this clock stopped.
 
@@ -993,12 +1019,15 @@ class Simulator:  # cm:a5c8f4
         low: a second ``run()`` replayed the already-simulated edges with
         time going backwards, so the design saw extra clock edges.)
         """
-        t = self._clock_next_edge.get(clock.signal.name)
+        t = self._clock_next_edge.get(clock.signal.name)  # (ticks)
         first = t is None
         if t is None:
             t = 0
         sig_name = clock.signal.name
         w = clock.signal.width
+        scale = self._timescale.api_scale  # (*max_time* and the clock's times are in the API's unit)
+        max_time = round(max_time * scale)
+        high_time, low_time = round(clock.high_time * scale), round(clock.low_time * scale)
 
         if self._engine in ("vm", "vm-fast", "compiled"):
             sched = self._sched
@@ -1006,9 +1035,9 @@ class Simulator:  # cm:a5c8f4
                 sched.drive_signal(sig_name, Value(0, width=w))
             while t <= max_time:
                 sched.schedule_at(t, ("clock_toggle", sig_name, Value(1, width=w)))
-                t += clock.high_time
+                t += high_time
                 sched.schedule_at(t, ("clock_toggle", sig_name, Value(0, width=w)))
-                t += clock.low_time
+                t += low_time
         else:
             # Reference engine: schedule via event_queue
             if first:
@@ -1016,9 +1045,9 @@ class Simulator:  # cm:a5c8f4
                 self._sched.ctx.write_signal(sig_name, Value(0, width=w))
             while t <= max_time:
                 self._sched.event_queue.schedule(t, _ClockToggle(sig_name, Value(1, width=w)))
-                t += clock.high_time
+                t += high_time
                 self._sched.event_queue.schedule(t, _ClockToggle(sig_name, Value(0, width=w)))
-                t += clock.low_time
+                t += low_time
             if first:
                 # Reset initial drive
                 self._sched.ctx.write_signal(sig_name, Value(0, width=w))

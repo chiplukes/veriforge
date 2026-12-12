@@ -122,8 +122,10 @@ that vm/vm-fast have no opcode for runs on the reference executor
 (`vm.compiler.NeedsReference`; compiled: `_has_reference_tasks`), so the
 engines agree, but these are still wrong on reference itself:
 
-- `timescale` and fractional delays aren't modelled (`#12.5` rounds to
-  13), so `%t` prints raw units.
+- `$timeformat` and `$printtimescale` are not supported (below), so `%t`
+  always prints in the design's finest precision, Icarus' default. (Time
+  units, fractional delays and time literals are modeled since 2026-12-11:
+  `sim/timescale.py`.)
 - A system task or function not in `system_calls.SUPPORTED` raises
   `NotImplementedError` when the Simulator is built (since 2026-11-26; it
   read x or did nothing before): `$timeformat`, `$printtimescale`, `$cast`,
@@ -253,14 +255,20 @@ simulation unless noted:
 - **`%m` in an elaboration task** (`$fatal(0, "... %m")` as a generate item)
   gives the module's name (and generate scope), not the instance path:
   elaboration of a module is shared by its instances.
-- **Module instance arrays are not expanded in simulation** (silent):
-  `inv u[1:0] (.a(a), .y(y));` flattens as one instance, so `y` is wrong
-  (`00` for `a = 01`; Icarus `10`). Parsing and emission keep the range
-  (`u[N]` too since 2026-12-10). Found 2026-12-10, not yet fixed.
-- **`%t` ignores the time precision** (silent): with `` `timescale 1ns/1ps ``,
-  `$display("%0t", $time)` at 40 ns prints `40`; Icarus and Verilator print
-  `40000` (the default `$timeformat` unit is the smallest precision). Found
-  2026-12-10 (taxi async FIFO check), not yet fixed.
+- **Module instance arrays** (expanded since 2026-12-11) leave out `.*`
+  connections, a connection with several packed dimensions that must be
+  split, and `defparam u[0].W` (all raise).
+- **Time units** (modeled since 2026-12-11, `sim/timescale.py`): the
+  engines count ticks of the design's finest precision, and the Python API
+  (`run(max_time=...)`, `Clock` periods, `batch_run` periods,
+  `Simulator.time`, VCD and capture windows) stays in the top module's unit.
+  A design with no `` `timescale `` runs as before, in raw delay units. A
+  module without one among modules that have one gets 1s / 1s (Icarus'
+  default) with a warning, so a testbench file with no `` `timescale ``
+  compiled before its DUT runs in seconds, as in Icarus. A VCD's
+  `$timescale` is the tick. Not modeled: `$timeformat`, `$printtimescale`,
+  `$scale`, and a time unit from a package or `timeunit` in a compilation
+  unit scope apart from the module that follows.
 - **`defparam` paths** must go down from the module holding them (or start
   with its own name). Paths through an instance array (`u[0].W`), upward
   beyond the module, or from another module raise a `ValueError`; Icarus
@@ -344,10 +352,11 @@ found these; each needs its own fix:
     signed `/`/`%` in an unsigned context and over 64 bits (br919), local
     arrays in a constant function (constfunc15's first case), keyword casts
     (sv_cast_integer), delayed nonblocking assignments to reals and real
-    array words (nb_delay; real_array_nb and array_lval_select6 still fail
-    on their fractional delays, below);
-  - specparams, timescales and fractional delays (specparam1/2,
-    sv_timeunit_prec1/2, timescale1, real_array_nb, array_lval_select6);
+    array words (nb_delay);
+  - fixed 2026-12-11 (time units, `sim/timescale.py`): timescale1,
+    sv_timeunit_prec1/2, real_array_nb, array_lval_select6, test_tliteral;
+  - specparams (specparam1/2); `$printtimescale` (sv_timeunit_prec3*/4*,
+    br1003*);
   - not yet looked at: always3.1.6C, br_gh*, pr17xx-pr35xx and the rest of
     the list (rerun `--corpus=ivtest` and filter the baseline's `gold`).
 

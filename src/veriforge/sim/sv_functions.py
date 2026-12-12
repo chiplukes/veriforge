@@ -935,27 +935,39 @@ def _mentions(module: Module) -> bool:
     )
 
 
-def iter_nodes(obj: object, seen: set[int]) -> Iterator[object]:
+def iter_nodes(obj: object, seen: set[int], skip: frozenset[str] | set[str] = _SKIP_SLOTS) -> Iterator[object]:
     """Every node below *obj* (``__slots__`` walk, like ``_rewrite``).
     Unlike ``VerilogNode.find`` it skips non-node list items (a hand-built
-    model may hold plain strings there)."""
+    model may hold plain strings there). It follows a linked instance to its
+    module (``resolved_module``): `iter_local_nodes` does not."""
     if id(obj) in seen:
         return
     seen.add(id(obj))
     yield obj
     for klass in type(obj).__mro__:
         for slot in getattr(klass, "__slots__", ()):
-            if slot in _SKIP_SLOTS:
+            if slot in skip:
                 continue
             value = getattr(obj, slot, None)
             items = value if isinstance(value, list) else [value]
             for item in items:
                 if isinstance(item, (VerilogNode, Range)):
-                    yield from iter_nodes(item, seen)
+                    yield from iter_nodes(item, seen, skip)
                 elif isinstance(item, tuple):  # (an assignment pattern's `(field, value)` pairs)
                     for part in item:
                         if isinstance(part, (VerilogNode, Range)):
-                            yield from iter_nodes(part, seen)
+                            yield from iter_nodes(part, seen, skip)
+
+
+_LOCAL_SKIP = frozenset({*_SKIP_SLOTS, "resolved_module", "resolved"})
+
+
+def iter_local_nodes(module: object) -> Iterator[object]:
+    """`iter_nodes` within *module* alone: not into the modules its
+    instances link to, nor declarations a name resolves to elsewhere (a
+    pass rewriting a module by its own time unit or adding to it must not
+    reach a child's code)."""
+    return iter_nodes(module, set(), _LOCAL_SKIP)
 
 
 def _rewrite(obj: object, fn, seen: set[int]) -> None:

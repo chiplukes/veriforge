@@ -883,10 +883,10 @@
     "tb": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/array_packed": {
@@ -1804,16 +1804,40 @@
    "modules": {}
   },
   "ivltests/br1003b": {
-   "parse": "VerilogSyntaxError: line 7 col 6: unexpected '5ns', expected '(', a number or an identifier",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "error"
+   },
+   "gold": {
+    "reference": false,
+    "vm": false,
+    "vm-fast": false,
+    "compiled": false
+   }
   },
   "ivltests/br1003c": {
-   "parse": "VerilogSyntaxError: line 7 col 14: unexpected 'ns'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "error"
+   },
+   "gold": {
+    "reference": false,
+    "vm": false,
+    "vm-fast": false,
+    "compiled": false
+   }
   },
   "ivltests/br1003d": {
-   "parse": "VerilogSyntaxError: line 8 col 8: unexpected '5ns', expected '(', a number or an identifier",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "error"
+   },
+   "gold": {
+    "reference": false,
+    "vm": false,
+    "vm-fast": false,
+    "compiled": false
+   }
   },
   "ivltests/br1004": {
    "parse": "VerilogSyntaxError: line 3 col 1: classes are not supported (IEEE 1800-2017 8)",
@@ -4509,10 +4533,10 @@
     "top": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/case1": {
@@ -5943,10 +5967,10 @@
     "assign_test": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/delay2": {
@@ -7542,10 +7566,10 @@
     "main": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/ga_nand": {
@@ -10401,10 +10425,10 @@
     "prim": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/pr1353345b": {
@@ -10415,10 +10439,10 @@
     "prim": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/pr136": {
@@ -10699,10 +10723,10 @@
     "cnr_tb": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/pr1494799": {
@@ -12830,10 +12854,10 @@
     "top": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/pr1901125": {
@@ -14209,10 +14233,10 @@
     "top": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/pr2219441b": {
@@ -14223,10 +14247,10 @@
     "top": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/pr2224845": {
@@ -15992,10 +16016,10 @@
     "vec_to_real": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/pr298": {
@@ -18857,10 +18881,10 @@
     "top": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/real_assign_deassign": {
@@ -20103,8 +20127,16 @@
    }
   },
   "ivltests/sformatf": {
-   "parse": "VerilogSyntaxError: line 60 col 54: unexpected 's'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "ivl_sformatf_test": "agree"
+   },
+   "gold": {
+    "reference": false,
+    "vm": false,
+    "vm-fast": false,
+    "compiled": false
+   }
   },
   "ivltests/shellho1": {
    "parse": null,
@@ -21429,10 +21461,10 @@
     "main": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/sv_for_variable": {
@@ -21804,10 +21836,10 @@
     "slow": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/sv_timeunit_prec2": {
@@ -21820,10 +21852,10 @@
     "slow": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/sv_timeunit_prec3a": {
@@ -22806,8 +22838,16 @@
    }
   },
   "ivltests/test_tliteral": {
-   "parse": "VerilogSyntaxError: line 17 col 3: unexpected '33.1ns', expected '(', a number or an identifier",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": false,
+    "vm": false,
+    "vm-fast": false,
+    "compiled": false
+   }
   },
   "ivltests/test_va_math": {
    "parse": "PreprocessorError: /home/chipl/corpora/ivtest/ivltests/test_va_math.v:33: cannot find include file: 'constants.vams' (searched ['/home/chipl/corpora/ivtest/ivltests'])",
@@ -22974,8 +23014,12 @@
    }
   },
   "ivltests/timeliteral": {
-   "parse": "VerilogSyntaxError: line 24 col 15: unexpected 'ns'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "max": "agree",
+    "same": "agree",
+    "top": "error"
+   }
   },
   "ivltests/timescale1": {
    "parse": null,
@@ -22985,10 +23029,10 @@
     "slow": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/timescale2": {

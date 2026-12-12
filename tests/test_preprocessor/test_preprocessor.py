@@ -411,10 +411,11 @@ class TestInclude:
 
 
 class TestStrippedDirectives:
-    def test_timescale_stripped(self):
+    def test_timescale_kept(self):
+        # (The parser models it: sim/timescale.py.)
         src = "`timescale 1ns / 1ps\nmodule top;\nendmodule\n"
         out = preprocess(src)
-        assert "`timescale" not in out
+        assert "`timescale 1ns / 1ps" in out
         assert "module top;" in out
 
     def test_default_nettype_stripped(self):
@@ -423,10 +424,10 @@ class TestStrippedDirectives:
         assert "`default_nettype" not in out
         assert "module top;" in out
 
-    def test_resetall_stripped(self):
+    def test_resetall_kept(self):
         src = "`resetall\nmodule top;\nendmodule\n"
         out = preprocess(src)
-        assert "`resetall" not in out
+        assert "`resetall" in out
 
     def test_celldefine_stripped(self):
         src = "`celldefine\nmodule top;\nendmodule\n`endcelldefine\n"
@@ -703,7 +704,7 @@ class TestDarkRISCVPatterns:
         # Check line-by-line that default block was active
         assert "BOARD_ID" not in [line.strip() for line in out.split("\n") if "AVNET" in line or "QMTECH" in line]
 
-    def test_timescale_and_include_stripped(self, tmp_path):
+    def test_timescale_kept_and_include_expanded(self, tmp_path):
         """DarkRISCV sim file pattern: timescale then include config."""
         config = tmp_path / "config.vh"
         config.write_text("`define BOARD_CK 100000000\n", encoding="utf-8")
@@ -717,7 +718,7 @@ class TestDarkRISCVPatterns:
             endmodule
         """)
         out = preprocess(src, include_paths=[tmp_path])
-        assert "`timescale" not in out
+        assert "`timescale 1ns / 1ps" in out
         assert "500000000/100000000" in out
         assert "module darksimv;" in out
 
@@ -766,7 +767,7 @@ class TestDarkRISCVPatterns:
         )
 
         out = preprocess_file(str(rtl), defines={"__ICARUS__": ""})
-        assert "`timescale" not in out
+        assert "`timescale" in out  # (kept: sim/timescale.py)
         assert "reg [31:0] NXPC2;" in out  # 3-stage selected
         assert "wire [31:0] NXPC2;" not in out
         assert "reg [31:0] REGS [0:32-1];" in out  # RV32I (32 regs)

@@ -3145,6 +3145,7 @@ def compile_native(  # noqa: PLR0912, PLR0915  # cm:b7b6d5
         w.instance(dut.name, "u_dut", ports=clean_port_map)
 
     wrapper_module = w.build()
+    wrapper_module.timescale = dut.timescale  # (its DUT's time unit, not the 1s default)
     # Preserve the DUT's own full hierarchy when `bench` was built with a
     # multi-module Design (e.g. a structural top instantiating real
     # sub-modules) -- `bench.module` is only the top-level boundary module,

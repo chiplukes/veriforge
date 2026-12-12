@@ -112,6 +112,8 @@ src/veriforge/
 │   ├── implication.py    # a -> b / a <-> b as !a || b / !a == !b (lower_logical_implications)
 │   ├── interfaces.py     # interfaces as modules, interface ports as a port per signal (lower_interfaces)
 │   ├── loops.py          # foreach / do-while as for / while loops (lower_loops)
+│   ├── event_conditions.py # `@(e iff c)` and always lists mixing edges and levels, lowered for every engine
+│   ├── timescale.py       # `timescale/timeunit: the design's tick, and module delays/$time/%t rewritten in ticks
 │   ├── jumps.py          # return / break / continue as flags and guards (lower_jumps)
 │   ├── timed_tasks.py    # calls of tasks that wait, inlined into their processes (inline_timed_tasks)
 │   ├── struct_members.py # signed struct members and members with several packed ranges (lower_struct_member_types)

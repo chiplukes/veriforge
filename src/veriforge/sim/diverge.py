@@ -283,15 +283,15 @@ def record_testbench_trace(
             trace.record(n, 0, value_bits(sim.read(n)))
         for _ in range(max_steps):
             more = sim.run_step(max_time=max_time)
-            now = sim.time
+            now = sim.time_ticks  # (ticks: the engines' own time, `sim/timescale.py`)
             for n in names:
                 trace.record(n, now, value_bits(sim.read(n)))
-            if not more or now >= max_time:
+            if not more or now >= max_time * sim.timescale.api_scale:
                 break
     except Exception as exc:  # noqa: BLE001 -- the failure is part of the result
         trace.error = f"{type(exc).__name__}: {exc}"
     trace.display = list(sim.display_output)
-    trace.end_time = sim.time
+    trace.end_time = sim.time_ticks
     trace.run_seconds = time.perf_counter() - t_run
     return trace
 

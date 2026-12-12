@@ -8,7 +8,16 @@ from dataclasses import dataclass
 from lark import Token, Tree
 
 from ..model.assignments import ContinuousAssign
-from ..model.expressions import BitSelect, Concatenation, Expression, Identifier, Literal, Range, RangeSelect
+from ..model.expressions import (
+    BitSelect,
+    Concatenation,
+    Expression,
+    Identifier,
+    Literal,
+    Range,
+    RangeSelect,
+    TimeLiteral,
+)
 from ._tree_utils import _loc_from_tree
 
 BuildConstantExpressionFn = Callable[[Tree, str | None], Expression]
@@ -66,7 +75,9 @@ def _extract_delay3(tree: Tree, source_file: str | None, build_expression: Build
             text = str(token)
             loc = _loc_from_tree(child, source_file)
             digits = text.replace("_", "")
-            if token.type == "DELAY_NUMBER":
+            if token.type == "TIME_LITERAL":
+                out.append(TimeLiteral(text, loc=loc))
+            elif token.type == "DELAY_NUMBER":
                 value: int | float = int(digits) if digits.isdigit() else float(digits)
                 out.append(Literal(value=value, original_text=text, loc=loc))
             else:

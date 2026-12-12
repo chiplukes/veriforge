@@ -1512,6 +1512,168 @@ def test_expression_sized_cast(engine):
     assert _run(text, engine) == expected
 
 
+# Module instance arrays (IEEE 1364-2005 12.1.2) flattened as one instance,
+# so `inv u[3:0] (.a(a), .y(y))` printed the wrong `y` on every engine. A
+# connection as wide as its port goes to every element, one N times as wide
+# is split (leftmost bits to the leftmost index), an unpacked array of N
+# goes element by element. Values from Verilator 5.050 (Icarus 14 agrees
+# but leaves the unpacked-array connections undriven).
+_INSTANCE_ARRAYS = """\
+module inv #(parameter W = 1) (input [W-1:0] a, input [69:0] k, output [W-1:0] y, output [69:0] z);
+  assign y = ~a;
+  assign z = k ^ {35{a[0], 1'b1}};
+endmodule
+module top;
+  reg [3:0] a = 4'b0110;
+  reg [69:0] k = {6'h2a, 64'h0123_4567_89ab_cdef};
+  wire [3:0] y; wire [5:0] w; wire hi, lo;
+  wire [69:0] z [0:3];
+  wire [69:0] zz [2];
+  inv u [3:0] (.a(a), .k(k), .y(y), .z(z));
+  inv #(.W(3)) v [0:1] (.a(6'b101_001), .k(k), .y(w), .z(zz));
+  inv p [1:0] (a[3:2], 70'h0, {hi, lo}, );
+  initial #1 begin
+    $display("%b %b %b%b", y, w, hi, lo);
+    $display("%h %h %h", z[0], z[3], zz[1]);
+    $display("%b %h", u[2].y, v[0].z);
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_module_instance_arrays(engine):
+    expected = ["1001 010110 10", "3f54761032dcfe98ba 3f54761032dcfe98ba 15fedcba9876543210", "0 15fedcba9876543210"]
+    assert _run(_INSTANCE_ARRAYS, engine) == expected
+    assert _run(emit_design(parse_text(_INSTANCE_ARRAYS)), engine) == expected
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_instance_array_real_connections(engine):
+    # (A real connection, or a real port, goes to every element: ivtest
+    # pr2976242 raised. Icarus 14.)
+    src = """\
+module rr(input wire real in, output wire [69:0] y); assign y = {6'h3f, 64'd0} + $rtoi(in * 2); endmodule
+module rv(input wire [3:0] in, output wire [3:0] y); assign y = in + 1; endmodule
+module top;
+  real r = 2.75;
+  wire [139:0] y; wire [7:0] v;
+  rr a[1:0] (.in(r), .y(y));
+  rv b[1:0] (.in(r), .y(v));
+  initial #1 $display("%h %h", y, v);
+endmodule
+"""
+    design = parse_text(src)
+    sim = Simulator(design.get_module("top"), engine=engine, design=design)
+    sim.run(max_time=10)
+    assert sim.display_output == ["fc0000000000000017f0000000000000005 44"]
+
+
+def test_instance_array_connection_of_wrong_width():
+    src = _INSTANCE_ARRAYS.replace(".a(a), .k(k)", ".a(a[2:0]), .k(k)")
+    with pytest.raises(ValueError, match="port 'a' is 1 bits and its connection 3"):
+        _run(src, "reference")
+
+
+# Conditional events, `@(posedge clk iff en)` (IEEE 1800-2017 9.4.2.3),
+# did not parse. One event: the block's body or the wait runs only while the
+# condition holds; several: a hidden pulse keeps the list edge-only. Values
+# from Verilator 5.050 (Icarus 14 rejects `iff` here), but `c`'s count:
+# Verilator ignores `iff` on a level event and counts the time-0
+# initializer, so it is one more on each line.
+_EVENT_CONDITIONS = """\
+module top;
+  reg clk = 0, en = 0, rst = 1;
+  reg [69:0] a = 0, b = 0, c = 0, d = 0;
+  integer n = 0;
+  always @(posedge clk iff en) a <= a + {6'h1, 64'h1};
+  always_ff @(posedge clk iff (en && n[0]) or negedge rst)
+    if (!rst) b <= {6'h3f, 64'h0};
+    else b <= b + 1;
+  always @(clk iff (!en && $time > 0)) c = c + 1;
+  integer w = 0;
+  initial begin
+    repeat (4) begin
+      @(posedge clk iff (en && !n[0]) or negedge rst);
+      w = w + 1;
+      $display("%0t w %0d %b", $time, w, rst);
+    end
+  end
+  initial begin
+    repeat (3) begin
+      @(negedge clk iff en);
+      d = d + {6'h2, 64'h5};
+      $display("%0t d %h", $time, d);
+    end
+  end
+  initial begin
+    for (n = 0; n < 12; n = n + 1) begin
+      #5 clk = 1;
+      #5 clk = 0;
+      #2 en = (n % 3) != 0;
+      if (n == 6) rst = 0;
+      if (n == 7) rst = 1;
+      #1 $display("%0t %h %h %0d", $time, a, b, c);
+    end
+    $finish;
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_event_conditions(engine):
+    expected = [
+        "13 000000000000000000 000000000000000000 2",
+        "26 000000000000000000 000000000000000000 4",
+        "31 w 1 1",
+        "36 d 020000000000000005",
+        "39 010000000000000001 000000000000000000 4",
+        "49 d 04000000000000000a",
+        "52 020000000000000002 000000000000000001 4",
+        "65 020000000000000002 000000000000000001 6",
+        "75 d 06000000000000000f",
+        "78 030000000000000003 000000000000000002 6",
+        "83 w 2 1",
+        "90 w 3 0",
+        "91 040000000000000004 3f0000000000000000 6",
+        "104 040000000000000004 3f0000000000000000 8",
+        "109 w 4 1",
+        "117 050000000000000005 3f0000000000000000 8",
+        "130 060000000000000006 3f0000000000000001 8",
+        "143 060000000000000006 3f0000000000000001 10",
+        "156 070000000000000007 3f0000000000000002 10",
+    ]
+    assert _run(_EVENT_CONDITIONS, engine) == expected
+    text = emit_design(parse_text(_EVENT_CONDITIONS))
+    assert "always_ff @(posedge clk iff (en && n[0]) or negedge rst)" in text
+    assert "@(negedge clk iff en);" in text
+    assert _run(text, engine) == expected
+
+
+# An always block whose list mixes an edge and a level or named event
+# (`@(posedge clk or d)`, `@(e or negedge rst)`) ignored the levels on every
+# engine: it ran as a clocked block. Icarus-checked.
+_MIXED_SENSITIVITY = """\
+module top;
+  reg clk = 0, d = 0, rst = 1; event e;
+  reg [69:0] b = {6'h3f, 64'hffff_ffff_ffff_fffe}; integer k = 0, m = 0;
+  always @(posedge clk or d) b = b + 1;
+  always @(posedge clk) if (k == 2) -> e;
+  always @(e or negedge rst) m = m + 1;
+  initial begin
+    for (k = 0; k < 4; k = k + 1) begin #5 clk = 1; #5 clk = 0; #2 d = ~d; end
+    #1 $display("%h %0d", b, m);
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_mixed_edge_and_level_sensitivity(engine):
+    assert _run(_MIXED_SENSITIVITY, engine) == ["000000000000000006 1"]
+
+
 _HIER_PORT_ACTUALS = """\
 module box(input clk); reg [69:0] r; logic req; initial r = 70'h3fffffffffffffffff; endmodule
 module drv(output logic o, input [69:0] v); assign o = v[69]; endmodule

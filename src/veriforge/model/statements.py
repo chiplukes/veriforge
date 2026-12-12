@@ -857,31 +857,39 @@ class EventControl(Statement):
 
 
 class SensitivityEdge(VerilogNode):
-    """An edge in a sensitivity list: posedge clk, negedge rst, or level signal."""
+    """An edge in a sensitivity list: posedge clk, negedge rst, or level
+    signal; *condition*: ``posedge clk iff en`` (IEEE 1800-2017 9.4.2.3),
+    the event counting only while it is true (``lower_event_conditions``
+    removes it before simulation)."""
 
-    __slots__ = ("edge", "signal")
+    __slots__ = ("condition", "edge", "signal")
 
     def __init__(
         self,
         edge: str,
         signal: Expression,
         *,
+        condition: Expression | None = None,
         loc: SourceLocation | None = None,
     ):
         super().__init__(loc=loc)
         self.edge = edge  # "posedge", "negedge", or "level"
         self.signal = signal
+        self.condition = condition
 
     def __repr__(self) -> str:
+        iff = f" iff {self.condition!r}" if self.condition is not None else ""
         if self.edge == "level":
-            return f"SensitivityEdge({self.signal!r})"
-        return f"SensitivityEdge({self.edge} {self.signal!r})"
+            return f"SensitivityEdge({self.signal!r}{iff})"
+        return f"SensitivityEdge({self.edge} {self.signal!r}{iff})"
 
     def _child_nodes(self) -> list[VerilogNode]:
-        return [self.signal]
+        return [self.signal] if self.condition is None else [self.signal, self.condition]
 
     def to_dict(self) -> dict:
         d = super().to_dict()
         d["edge"] = self.edge
         d["signal"] = self.signal.to_dict()
+        if self.condition is not None:
+            d["condition"] = self.condition.to_dict()
         return d

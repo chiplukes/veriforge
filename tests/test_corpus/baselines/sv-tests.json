@@ -2161,8 +2161,10 @@
    }
   },
   "chapter-5/5.8-time-literals": {
-   "parse": "VerilogSyntaxError: line 23 col 10: unexpected 'fs'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-5/5.9-string-assignment": {
    "parse": null,
@@ -3470,8 +3472,10 @@
    }
   },
   "chapter-9/9.4.2.3--event_conditional": {
-   "parse": "VerilogSyntaxError: line 20 col 23: unexpected 'iff'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "block_tb": "agree"
+   }
   },
   "chapter-9/9.4.2.4--event_sequence": {
    "parse": null,

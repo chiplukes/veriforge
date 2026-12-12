@@ -26,6 +26,7 @@ from ..model.base import Comment, VerilogNode
 from ..model.behavioral import AlwaysBlock, FinalBlock, InitialBlock, SensitivityType
 from ..model.design import Design, Module
 from ..model.expressions import (
+    time_value_text,
     AssignExpr,
     AssignmentPattern,
     BinaryOp,
@@ -212,14 +213,18 @@ def emit_design(design: Design, *, indent: str = "    ", emit_comments: bool = T
     # Packages first, each after the packages it uses: a package must be
     # declared before a module, interface or package refers to it (Icarus
     # rejected emitted ibex, whose package came after the modules).
-    texts = [
-        *_packages_in_dependency_order([(pkg.name, emit_package(pkg, indent=indent)) for pkg in design.packages]),
-        *(
-            emit_module(module, indent=indent, emit_comments=emit_comments, dialect=dialect)
-            for module in design.modules
-        ),
-        *(emit_interface(iface, indent=indent) for iface in design.interfaces),
-    ]
+    texts = _packages_in_dependency_order([(pkg.name, emit_package(pkg, indent=indent)) for pkg in design.packages])
+    last: tuple[int, int] | None = None
+    for each in [*design.modules, *design.interfaces]:
+        if isinstance(each, Interface):
+            text = emit_interface(each, indent=indent)
+        else:
+            text = emit_module(each, indent=indent, emit_comments=emit_comments, dialect=dialect)
+        if each.timescale is not None and each.timescale != last:
+            # (Each module's time unit; `timescale used to be dropped.)
+            text = f"`timescale {time_value_text(each.timescale[0])} / {time_value_text(each.timescale[1])}\n{text}"
+            last = each.timescale
+        texts.append(text)
     return "\n\n".join(texts) + "\n"
 
 
@@ -1550,10 +1555,11 @@ def _emit_sensitivity_list(edges: list[SensitivityEdge]) -> str:
     """Emit a sensitivity list: posedge clk or negedge rst or a or b"""
     parts: list[str] = []
     for edge in edges:
-        if edge.edge == "level":
-            parts.append(emit_expression(edge.signal))
-        else:
-            parts.append(f"{edge.edge} {emit_expression(edge.signal)}")
+        part = emit_expression(edge.signal) if edge.edge == "level" else f"{edge.edge} {emit_expression(edge.signal)}"
+        if edge.condition is not None:
+            condition = emit_expression(edge.condition)
+            part += f" iff {condition}" if isinstance(edge.condition, Identifier) else f" iff ({condition})"
+        parts.append(part)
     return (", " if _style().sensitivity_comma else " or ").join(parts)
 
 

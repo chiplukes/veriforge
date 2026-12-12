@@ -1,0 +1,185 @@
+"""`timescale, timeunit/timeprecision and time literals (sim/timescale.py).
+
+Time units were not modeled: the preprocessor dropped `timescale, every
+engine ran in raw delay units, `#5ns` did not parse, and `%t` printed the
+raw value (Icarus prints it in the finest precision). The expected values
+are Icarus 14's.
+"""
+
+from __future__ import annotations
+
+import io
+
+import pytest
+
+from veriforge.codegen.verilog_emitter import emit_design
+from veriforge.project import parse_files
+from veriforge.reduce import parse_text
+from veriforge.sim.testbench import Clock, Simulator
+from veriforge.sim.trace import attach_vcd
+
+from .engines import ENGINES
+
+
+def _run(src: str, top: str, engine: str, max_time: int = 10**16) -> list[str]:
+    design = parse_text(src)
+    sim = Simulator(design.get_module(top), engine=engine, design=design)
+    sim.run(max_time=max_time)
+    return list(sim.display_output)
+
+
+# Three timescales in one design: delays (constant, real, parameter, a real
+# variable's), time literals, intra-assignment and continuous-assignment
+# delays, $time/$stime/$realtime, %t, and rounding to each precision.
+_THREE_TIMESCALES = """\
+`timescale 10ns / 1ns
+module slow #(parameter real D = 1.26, parameter integer N = 3) (input [69:0] a, output [69:0] y);
+  assign #(N) y = a + 1;
+  reg [69:0] q;
+  initial begin
+    #D $display("slow %0t %0d %0.3f", $time, $time, $realtime);
+    #2.25 $display("slow %0t %0d %t", $time, $stime, $realtime);
+    q = #1.5ns {6'h3f, 64'h1};
+    $display("slow q %0t %h", $realtime, q);
+    #15ns $display("slow lit %0t %0d", $time, $time);
+  end
+endmodule
+`timescale 100ps / 10fs
+module fine (output reg [69:0] z);
+  realtime r;
+  initial begin
+    z = 0;
+    #0.123 z = {6'h2a, 64'hdead_beef_0000_0001};
+    r = $realtime;
+    $display("fine %0t %0d %f %0t", $time, $time, r, 1.5ns);
+    #(r * 10) $display("fine2 %0t %0d", $time, $time);
+  end
+endmodule
+`timescale 1ns / 1ps
+module top;
+  reg [69:0] a = {6'h11, 64'h0123_4567_89ab_cdef};
+  wire [69:0] y, z;
+  slow s(.a(a), .y(y));
+  fine f(.z(z));
+  initial begin
+    #30.9996 $display("top %0t %h %h", $time, y, z);
+    a = 0;
+    #(2.5ns) $display("top %0t %h %0d", $time, y, $time);
+    #30 $display("top %0t %h", $realtime, y);
+    $finish;
+  end
+endmodule
+"""
+
+_THREE_TIMESCALES_EXPECTED = [
+    "fine 0 0 0.123000 150000",
+    "fine2 10000 1",
+    "slow 1000000 1 1.300",
+    "top 3100000 110123456789abcdf0 2adeadbeef00000001",
+    "top 3400000 110123456789abcdf0 34",
+    "slow 4000000 4              3600000",
+    "slow q 3800000 3f0000000000000001",
+    "slow lit 5000000 5",
+    "top 6350000 000000000000000001",
+]
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_three_timescales(engine):
+    assert _run(_THREE_TIMESCALES, "top", engine) == _THREE_TIMESCALES_EXPECTED
+    text = emit_design(parse_text(_THREE_TIMESCALES))
+    assert "`timescale 10ns / 1ns\nmodule slow" in text and "`timescale 100ps / 10fs\nmodule fine" in text
+    assert _run(text, "top", engine) == _THREE_TIMESCALES_EXPECTED
+
+
+_TB = 'module tb; reg r = 0; dut d(); initial begin #2 r = 1; $display("tb %0t %0d", $time, $time); end endmodule\n'
+_DUT = """\
+`timescale 1ns/1ps
+module dut;
+  initial begin
+    #3 $display("dut %0t %0d %t", $time, $time, $realtime);
+    #1.0004 $display("dut %0t %0d %f", $time, $time, $realtime);
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize(
+    ("order", "tb_line"),
+    [(("tb", "dut"), "tb 2000000000000 2"), (("dut", "tb"), "tb 2000 2")],
+)
+def test_timescale_carries_to_later_files(engine, order, tb_line, tmp_path):
+    # (A file with no `timescale takes the one in effect from the files
+    # before it; before any, Icarus's default 1s / 1s.)
+    files = {"tb": _TB, "dut": _DUT}
+    paths = []
+    for name in order:
+        path = tmp_path / f"{name}.v"
+        path.write_text(files[name])
+        paths.append(path)
+    design = parse_files(paths)
+    sim = Simulator(design.get_module("tb"), engine=engine, design=design)
+    sim.run(max_time=10**13)
+    assert sorted(sim.display_output) == sorted([tb_line, "dut 3000 3                 3000", "dut 4000 4 4.000000"])
+
+
+def test_timescale_directives_and_declarations(tmp_path):
+    (tmp_path / "f1.v").write_text(
+        "`timescale 1ns / 1ps\nmodule a; endmodule\n"
+        "module b; timeunit 10us; timeprecision 100ns; endmodule\n"
+        "`resetall\nmodule c; endmodule\n`timescale 100 ps/10fs module d; endmodule\n"
+    )
+    (tmp_path / "f2.v").write_text("module e; endmodule\n")
+    # (A compilation-unit timeunit after a `timescale is ignored, as in
+    # Icarus (ivtest sv_timeunit_prec1); after `resetall it applies.)
+    (tmp_path / "f3.v").write_text(
+        "module f; `timescale 1ns/1ns\n endmodule\ntimeunit 1ms/1us;\nmodule g; endmodule\n"
+        "`resetall\ntimeunit 1ms/1us;\nmodule h; endmodule\n"
+    )
+    for preprocess in (False, True):
+        design = parse_files([tmp_path / "f1.v", tmp_path / "f2.v", tmp_path / "f3.v"], preprocess=preprocess)
+        assert [(m.name, m.timescale) for m in design.modules] == [
+            ("a", (-9, -12)),
+            ("b", (-5, -7)),
+            ("c", (0, 0)),
+            ("d", (-10, -14)),
+            ("e", (-10, -14)),
+            ("f", (-10, -14)),
+            ("g", (-9, -9)),
+            ("h", (-3, -6)),
+        ]
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_time_literal_without_timescale(engine):
+    # (The default unit, 1s: 5ns rounds to 0.)
+    src = (
+        'module t; initial begin #5ns $display("a %0t", $time); #2s $display("b %0t %0d", $time, $time); end endmodule'
+    )
+    assert _run(src, "t", engine) == ["a 0", "b 2 2"]
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_python_api_times_are_in_the_top_unit(engine):
+    # (run(max_time=...), Clock periods and Simulator.time are in the top
+    # module's unit; the engines count ticks of the finest precision.)
+    src = """\
+`timescale 1ns / 1ps
+module top(input clk);
+  reg [69:0] n = {6'h3f, 64'hffff_ffff_ffff_fffe};
+  always @(posedge clk) n <= n + 1;
+  initial #25.5 $display("%0t %0t %0d", $time, $realtime, $realtime > 25.4);
+endmodule
+"""
+    design = parse_text(src)
+    sim = Simulator(design.get_module("top"), engine=engine, design=design)
+    vcd = io.StringIO()
+    attach_vcd(sim, vcd)
+    sim.fork(Clock(sim.signal("clk"), period=10))
+    sim.run(max_time=100)
+    assert sim.time == 100 and sim.time_ticks == 100_000
+    assert sim.timescale.api_scale == 1000
+    assert sim.read("n").val == 9  # (as with no timescale: the same edges, from ...fffe)
+    assert sim.display_output == ["26000 25500 1"]  # (`$time` is whole units, rounded: Icarus too)
+    assert "$timescale 1ps $end" in vcd.getvalue()
