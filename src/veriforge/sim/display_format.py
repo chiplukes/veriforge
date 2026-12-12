@@ -187,6 +187,7 @@ def _c_special(text: str, x: float) -> str:
 
 
 _SCOPE_ATTR = "__vf_scope"
+MODULE_SCOPE_ATTR = "__vf_module_scope"  # (`%m` without enclosing blocks: `$printtimescale`, sim/timescale.py)
 _LOCAL_SUBPROGRAM_NAME_ATTR = "__vf_local_subprogram_name"
 
 
@@ -235,7 +236,7 @@ def _substitute_scope(node: object, named: str, top: str, seen: set[int]) -> Non
     if isinstance(node, SystemTaskCall):
         if _base_task_name(node.task_name) in _SCOPE_TASKS:
             inst = node.attributes.get(_SCOPE_ATTR)
-            scope = f"{top}{'.' + inst if inst else ''}{named}"
+            scope = f"{top}{'.' + inst if inst else ''}{'' if MODULE_SCOPE_ATTR in node.attributes else named}"
             node.attributes[SEVERITY_SCOPE_ATTR] = scope  # (severity.severity_display's "Scope:")
             scope = scope.replace("%", "%%")
             for arg in node.arguments:

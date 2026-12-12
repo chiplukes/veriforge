@@ -713,6 +713,13 @@ class _ProcessCompilerMixin:
                 )
                 self._processes.append((sensitivity, lines))
                 return True
+        if field_width > _WORD_BITS:
+            # A field wider than 64 bits from an expression: the one-part concat target `{field} = rhs` evaluates
+            # the RHS in wide scratch (the scalar lines below kept one word and left the field x).
+            self._compile_concat_cont_assign(
+                ContinuousAssign(Concatenation([lhs]), assign.rhs, loc=assign.loc), sensitivity
+            )
+            return True
         if base_width > _WORD_BITS and field_width <= _WORD_BITS:
             setup, rhs_val, rhs_mask = self._emit_scoped_value_mask(assign.rhs, field_width, "    ")
             lines = [
@@ -766,7 +773,9 @@ class _ProcessCompilerMixin:
                 if all(self._concat_part_max_width(p) <= _WORD_BITS for p in parts):
                     wide_rhs_source = (sid, base_lsb)
 
-        if wide_signal_rhs_source is None:
+        if wide_signal_rhs_source is None or any(self._concat_part_max_width(p) > _WORD_BITS for p in parts):
+            # A part wider than 64 bits goes here even from a wide signal: the per-part paths below write one
+            # 64-bit word per part (`{d[767:0]} = src` gave 0, and its 768-bit mask literal broke MSVC).
             # Above 64 bits (of the RHS or of the target): evaluate the RHS
             # once into wide scratch at the target's total width, as the
             # procedural `_emit_concat_lhs` does. The per-part path below

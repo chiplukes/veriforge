@@ -1144,12 +1144,16 @@ class StatementExecutor:  # cm:c2f9a1
             return
 
         if ltype is Concatenation:
-            bit_pos = sum(self._lhs_width(p, ctx) for p in lhs.parts)
+            # Parts are written from the rightmost (lowest bits) on, as Icarus and the other engines do: where two
+            # parts overlap (`{d[k+:16], d[23:0]}` with a small k) the left one wins.
+            slices: list[tuple[Expression, Value]] = []
+            bit_pos = 0
+            for part in reversed(lhs.parts):
+                w = self._lhs_width(part, ctx)
+                slices.append((part, value[bit_pos + w - 1 : bit_pos]))
+                bit_pos += w
             if immediate:
-                for part in lhs.parts:
-                    w = self._lhs_width(part, ctx)
-                    bit_pos -= w
-                    part_val = value[bit_pos + w - 1 : bit_pos]
+                for part, part_val in slices:
                     self._write_target(part, part_val, ctx, immediate=True)
             else:
                 # NBA concat: apply all parts sequentially to build final values,
@@ -1157,10 +1161,7 @@ class StatementExecutor:  # cm:c2f9a1
                 # don't clobber earlier parts that target the same signal.
                 # Accumulate changes per signal name.
                 pending: dict[str, Value] = {}
-                for part in lhs.parts:
-                    w = self._lhs_width(part, ctx)
-                    bit_pos -= w
-                    part_val = value[bit_pos + w - 1 : bit_pos]
+                for part, part_val in slices:
                     self._concat_nba_accumulate(part, part_val, ctx, pending)
                 for sig_name, sig_val in pending.items():
                     self.nba_queue.append(NbaEntry(sig_name, sig_val))
@@ -1272,6 +1273,27 @@ class StatementExecutor:  # cm:c2f9a1
                     current = ctx.read_signal(name)
                 pending[name] = current.set_range(int(msb_val), int(lsb_val), part_val)
             return
+        if ptype is PartSelect and type(part.target) is Identifier:
+            # `x[b +: w]` joins `pending` too: as its own NBA (the fallback below) it was clobbered by the whole
+            # value another part of the same signal queued, so `{d[k+:704], d[63:0]} <= v` kept only `d[63:0]`.
+            name = self._identifier_name(part.target)
+            if (
+                _resolve_struct_write_target(name, ctx) is None
+                and name not in ctx._memory_names
+                and name in ctx._signals
+            ):
+                base_val = self.evaluator.eval(part.base, ctx)
+                width_val = self.evaluator.eval(part.width, ctx)
+                if base_val.is_defined and width_val.is_defined:  # (as `_write_target`'s PartSelect case)
+                    base_i = self._select_base_value(part.base, base_val, ctx) - ctx._signal_bases.get(name, 0)
+                    width_i = int(width_val)
+                    lsb_i = base_i if part.direction == "+:" else base_i - width_i + 1
+                    current = pending.get(name)
+                    if current is None:
+                        current = ctx.read_signal(name)
+                    wval = part_val.resize(width_i) if part_val.width != width_i else part_val
+                    pending[name] = current.set_range(lsb_i + width_i - 1, lsb_i, wval)
+                return
         # Fallback: delegate to _write_target as NBA
         self._write_target(part, part_val, ctx, immediate=False)
 

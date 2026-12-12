@@ -123,7 +123,7 @@ def test_urandom_sequence(engine):
 @pytest.mark.parametrize("engine", ENGINES)
 @pytest.mark.parametrize(
     ("call", "name"),
-    [("x = $abs(-1);", "$abs"), ('$timeformat(-9, 2, " ns", 10);', "$timeformat"), ("$nosuchtask;", "$nosuchtask")],
+    [("x = $abs(-1);", "$abs"), ("$nosuchtask;", "$nosuchtask")],
 )
 def test_unknown_system_call_is_rejected(engine, call, name):
     src = f"module top; integer x; initial begin {call} end endmodule"
@@ -2168,3 +2168,40 @@ endmodule
 @pytest.mark.parametrize("engine", ENGINES)
 def test_constant_functions_fold_real_arithmetic(engine):
     assert _run(_CONST_REAL_FUNCTIONS, engine) == ["7 -8 0000d000000000000000"] * 2 + ["0 0"]
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_sformatf_real_arguments(engine):
+    # (`$sformatf`, and `$sformat`/`$swrite` made from it, read a real
+    # argument as an integer: `%e` of 123.45 gave 1.230000e+02. ivtest
+    # sformatf; Icarus 14.)
+    src = """\
+module t; string f; real r = -2.5e-3; reg [69:0] w = {6'h3f, 64'h8000_0000_0000_0001};
+initial begin
+  $sformat(f, "%f %e %h", r, r * 2, w); $display("1 %s", f);
+  $swrite(f, "%g|", r, 7.25); $display("2 %s", f);
+  f = $sformatf("%e %f %g", 123.45, 100e12, 100e12); $display("3 %s", f);
+  f = $sformatf("%0d %f", $rtoi(r * -4000), $itor(w[3:0])); $display("4 %s", f);
+  f = $sformatf("%s=%0.2f", "x", r + 1); $display("5 %s", f);
+end endmodule
+"""
+    design = parse_text(src)
+    sim = Simulator(design.get_module("t"), engine=engine, design=design)
+    sim.run(max_time=10)
+    assert sim.display_output == [
+        "1 -0.002500 -5.000000e-03 3f8000000000000001",
+        "2 -0.0025|7.25000",
+        "3 1.234500e+02 100000000000000.000000 1e+14",
+        "4 10 1.000000",
+        "5 x=1.00",
+    ]
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_empty_write_prints_nothing(engine):
+    # (vm/vm-fast recorded `$write("")` as an empty line: ivtest pr1701855b.)
+    src = 'module t; initial begin $write(""); $write("a"); $write(""); $display("b"); $write(""); #1 $write("c"); end endmodule'
+    design = parse_text(src)
+    sim = Simulator(design.get_module("t"), engine=engine, design=design)
+    sim.run(max_time=10)
+    assert list(sim.display_output) == ["ab", "c"]

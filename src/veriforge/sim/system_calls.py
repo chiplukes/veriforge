@@ -4,7 +4,8 @@
 An unknown system function read x, and an unknown system task was skipped,
 on every engine, with no error: ``$urandom`` was x, ``$abs(-1.5)`` 0.0,
 ``$timeformat`` and ``$printtimescale`` did nothing (ivtest's gold files
-found them). Now the simulator refuses the design instead.
+found them; both are lowered now, sim/timescale.py). Now the simulator
+refuses the design instead.
 
 The check runs on the module the engines get, after the lowering passes:
 display variants (``$displayh``) are ``$display`` by then, ``$random`` is

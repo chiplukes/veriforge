@@ -1287,7 +1287,7 @@
   "chapter-20/20.4--printtimescale": {
    "parse": null,
    "modules": {
-    "top": "error"
+    "top": "agree"
    }
   },
   "chapter-20/20.4--printtimescale-hier": {
@@ -1295,13 +1295,13 @@
    "modules": {
     "mod0": "agree",
     "mod1": "skipped",
-    "top": "error"
+    "top": "agree"
    }
   },
   "chapter-20/20.4--timeformat": {
    "parse": null,
    "modules": {
-    "top": "error"
+    "top": "agree"
    }
   },
   "chapter-20/20.5--itor": {

@@ -76,6 +76,8 @@ class DisplayLog(list):
         partial = text.endswith(WRITE_MARK)
         if partial:
             text = text[:-1]
+            if not text and not self._line_open:
+                return  # (`$write("")` opens no line: nothing printed, as on the reference engine)
         if self._line_open:
             text = self[-1] + text
             super().pop()

@@ -122,13 +122,9 @@ that vm/vm-fast have no opcode for runs on the reference executor
 (`vm.compiler.NeedsReference`; compiled: `_has_reference_tasks`), so the
 engines agree, but these are still wrong on reference itself:
 
-- `$timeformat` and `$printtimescale` are not supported (below), so `%t`
-  always prints in the design's finest precision, Icarus' default. (Time
-  units, fractional delays and time literals are modeled since 2026-12-11:
-  `sim/timescale.py`.)
 - A system task or function not in `system_calls.SUPPORTED` raises
   `NotImplementedError` when the Simulator is built (since 2026-11-26; it
-  read x or did nothing before): `$timeformat`, `$printtimescale`, `$cast`,
+  read x or did nothing before): `$cast`,
   `$typename`, `$bitstoshortreal`/`$shortrealtobits`, `$fread`, `$fmonitor`,
   `$dumpports`, and Icarus' own `$abs`, `$min`, `$max`, `$simtime` (sv-tests
   6.24, 20.5, 20.6, 21.7; ivtest). `$ferror` always reports no
@@ -266,9 +262,14 @@ simulation unless noted:
   module without one among modules that have one gets 1s / 1s (Icarus'
   default) with a warning, so a testbench file with no `` `timescale ``
   compiled before its DUT runs in seconds, as in Icarus. A VCD's
-  `$timescale` is the tick. Not modeled: `$timeformat`, `$printtimescale`,
-  `$scale`, and a time unit from a package or `timeunit` in a compilation
-  unit scope apart from the module that follows.
+  `$timescale` is the tick. `$timeformat` (constant arguments only; the
+  format may change while running) and `$printtimescale` are lowered
+  (`lower_time_formats`). Not modeled: `$scale`, and a time unit from a
+  package or from `timeunit` in the compilation-unit scope for the tasks
+  declared there (they take the unit of the module using them: ivtest
+  br1003b/c/d). A corpus testbench stops after 100 000 of its top module's
+  units, so ivtest test_tliteral (a 1 s wait at 1 ns) is cut short; it
+  passes with a longer run.
 - **`defparam` paths** must go down from the module holding them (or start
   with its own name). Paths through an instance array (`u[0].W`), upward
   beyond the module, or from another module raise a `ValueError`; Icarus
@@ -355,8 +356,12 @@ found these; each needs its own fix:
     array words (nb_delay);
   - fixed 2026-12-11 (time units, `sim/timescale.py`): timescale1,
     sv_timeunit_prec1/2, real_array_nb, array_lval_select6, test_tliteral;
-  - specparams (specparam1/2); `$printtimescale` (sv_timeunit_prec3*/4*,
-    br1003*);
+    then `$timeformat`/`$printtimescale` and `$sformatf` of a real:
+    pr1698658, pr3477107, pr530a/b/c, time6b, timeform2, pr1701855b,
+    sv_timeunit_prec3a/3c/3d/4a and more;
+  - specparams (specparam1/2); nested modules (sv_timeunit_prec3b/4b);
+    package/compilation-unit time units (br1003b/c/d); display flags
+    `%+d`, `%-0Nb`, `%0Nc` (pr2476430);
   - not yet looked at: always3.1.6C, br_gh*, pr17xx-pr35xx and the rest of
     the list (rerun `--corpus=ivtest` and filter the baseline's `gold`).
 

@@ -64,6 +64,42 @@ if TYPE_CHECKING:
 _MAX_INLINE_CASE_VALUES = 6
 
 
+def _concat_range_op_lines(  # noqa: PLR0913
+    pad: str, sig_w: int, extract: str, mask_extract: str, msb_str: str, lsb_str: str
+) -> list[str]:
+    """Lines merging one concat-LHS part, bits ``msb_str:lsb_str`` of a <=64-bit signal, into ``_cacc_val``/``_mask``.
+
+    A run-time lsb writes only the bits inside the signal (IEEE 1364 5.2.1): none when the part lies outside it (an
+    x/z index is ``_X_INDEX``, far above), and the value's top bits when it starts below bit 0. Shifting by it
+    unchecked was undefined in C (the x index read as 0 and wrote bit 0 on).
+    """
+
+    def merge(p: str, value: str, mask: str, width: str, lsb: str) -> list[str]:
+        return [
+            f"{p}_slice_mask = wmask({width})",
+            f"{p}_part_mask = ({mask}) & _slice_mask",
+            f"{p}_cacc_val = (_cacc_val & ~(_slice_mask << {lsb})) | (((({value}) & ~_part_mask) & _slice_mask) << {lsb})",
+            f"{p}_cacc_mask = (_cacc_mask & ~(_slice_mask << {lsb})) | ((_part_mask & _slice_mask) << {lsb})",
+        ]
+
+    if lsb_str.lstrip("-").isdigit():
+        return merge(pad, extract, mask_extract, f"{msb_str} - {lsb_str} + 1", lsb_str)
+    lsb = f"(<long long>({lsb_str}))"
+    width = f"(<long long>({msb_str}) - {lsb} + 1)"
+    return [
+        f"{pad}if {lsb} >= 0 and {lsb} < {sig_w}:",
+        *merge(pad + "    ", extract, mask_extract, width, lsb),
+        f"{pad}elif {lsb} < 0 and {lsb} + {width} > 0:",
+        *merge(
+            pad + "    ",
+            f"<unsigned long long>({extract}) >> (-{lsb})",
+            f"<unsigned long long>({mask_extract}) >> (-{lsb})",
+            f"{lsb} + {width}",
+            "0",
+        ),
+    ]
+
+
 class _StmtEmittersMixin:
     """Mixin providing statement, LHS, and memory write emitter methods."""
 
@@ -1667,6 +1703,14 @@ class _StmtEmittersMixin:
                     else:
                         msb_src = part.base
                         lsb_src = part.base if pw == 1 else BinaryOp("-", part.base, Literal(pw - 1, width=32))
+                # A run-time base: an x/z one is `_X_INDEX` (writes nowhere), as in `_emit_range_write_general`;
+                # `_emit_expr` read it as 0, so the part landed on bit 0 on.
+                dyn_bounds: tuple[str, str] | None = None
+                if not isinstance(part.base, Literal) and pw is not None:
+                    idx = f"<int>({self._emit_index_expr(part.base)})"  # (an int, as `_rmw_lsb`: a signed base reads back negative)
+                    dyn_bounds = (
+                        (f"({idx} + {pw - 1})", idx) if part.direction == "+:" else (idx, f"({idx} - {pw - 1})")
+                    )
                 mem_target = self._resolve_memory_element_access(part.target, write=True)
                 if mem_target is not None:
                     mid, addr, name, _indices = mem_target
@@ -1687,8 +1731,7 @@ class _StmtEmittersMixin:
                             )
                         )
                     else:
-                        msb = self._emit_expr(msb_src, 32)
-                        lsb = self._emit_expr(lsb_src, 32)
+                        msb, lsb = dyn_bounds or (self._emit_expr(msb_src, 32), self._emit_expr(lsb_src, 32))
                         if bit_base != 0:
                             msb = f"(({msb}) - {bit_base})"
                             lsb = f"(({lsb}) - {bit_base})"
@@ -1750,13 +1793,13 @@ class _StmtEmittersMixin:
                             if isinstance(msb_src, Literal):
                                 msb_str = str(int(msb_src.value) - sig_base)
                             else:
-                                msb_str = self._emit_expr(msb_src, 32)
+                                msb_str = dyn_bounds[0] if dyn_bounds else self._emit_expr(msb_src, 32)
                                 if sig_base != 0:
                                     msb_str = f"(({msb_str}) - {sig_base})"
                             if isinstance(lsb_src, Literal):
                                 lsb_str = str(int(lsb_src.value) - sig_base)
                             else:
-                                lsb_str = self._emit_expr(lsb_src, 32)
+                                lsb_str = dyn_bounds[1] if dyn_bounds else self._emit_expr(lsb_src, 32)
                                 if sig_base != 0:
                                     lsb_str = f"(({lsb_str}) - {sig_base})"
                             signal_lines = self._emit_concat_signal_part_lines(
@@ -2065,16 +2108,7 @@ class _StmtEmittersMixin:
                         lines.append(f"{pad}_cacc_mask = _part_mask")
                     else:
                         # Range/bit write: clear target bits, set new bits
-                        lines.append(f"{pad}_slice_mask = wmask({msb_str} - {lsb_str} + 1)")
-                        lines.append(f"{pad}_part_mask = ({mask_extract}) & _slice_mask")
-                        lines.append(
-                            f"{pad}_cacc_val = (_cacc_val & ~(_slice_mask << {lsb_str}))"
-                            f" | (((({extract}) & ~_part_mask) & _slice_mask) << {lsb_str})"
-                        )
-                        lines.append(
-                            f"{pad}_cacc_mask = (_cacc_mask & ~(_slice_mask << {lsb_str}))"
-                            f" | ((_part_mask & _slice_mask) << {lsb_str})"
-                        )
+                        lines.extend(_concat_range_op_lines(pad, sig_w, extract, mask_extract, msb_str, lsb_str))
                 lines.append(f"{pad}c.nba_val[{sid}] = _cacc_val & {wmask_val}")
                 lines.append(f"{pad}c.nba_mask[{sid}] = _cacc_mask & {wmask_val}")
                 lines.append(f"{pad}mark_nba(c, {sid})")
@@ -2089,16 +2123,7 @@ class _StmtEmittersMixin:
                         lines.append(f"{pad}_cacc_val = (({extract}) & {wmask_val}) & ~_part_mask")
                         lines.append(f"{pad}_cacc_mask = _part_mask")
                     else:
-                        lines.append(f"{pad}_slice_mask = wmask({msb_str} - {lsb_str} + 1)")
-                        lines.append(f"{pad}_part_mask = ({mask_extract}) & _slice_mask")
-                        lines.append(
-                            f"{pad}_cacc_val = (_cacc_val & ~(_slice_mask << {lsb_str}))"
-                            f" | (((({extract}) & ~_part_mask) & _slice_mask) << {lsb_str})"
-                        )
-                        lines.append(
-                            f"{pad}_cacc_mask = (_cacc_mask & ~(_slice_mask << {lsb_str}))"
-                            f" | ((_part_mask & _slice_mask) << {lsb_str})"
-                        )
+                        lines.extend(_concat_range_op_lines(pad, sig_w, extract, mask_extract, msb_str, lsb_str))
                 lines.append(f"{pad}_cacc_val = _cacc_val & {wmask_val}")
                 lines.append(f"{pad}_cacc_mask = _cacc_mask & {wmask_val}")
                 lines.append(f"{pad}if _cacc_val != c.val[{sid}] or _cacc_mask != c.mask[{sid}]:")
@@ -2129,6 +2154,26 @@ class _StmtEmittersMixin:
             # The RangeSelect-of-signal path uses its bounds as raw storage
             # bit positions.
             target, base = part, 0
+        elif isinstance(part, Identifier) and self._resolve_struct_access(self._identifier_name(part)) is not None:
+            # Whole packed struct field: a RangeSelect of the field takes field-relative bounds.
+            target, base = part, 0
+        elif isinstance(part, PartSelect):
+            # `x[b +: w]` / `x[b -: w]`: constant base -> constant RangeSelects; a variable base -> `+:` pieces
+            # of the same target (the emitters take a dynamic `+:` with a constant width).
+            if isinstance(part.base, Literal):
+                lo = int(part.base.value) - (width - 1 if part.direction == "-:" else 0)
+                return self._split_concat_lhs_part(
+                    RangeSelect(part.target, Literal(lo + width - 1, width=32), Literal(lo, width=32)), width
+                )
+            low: Expression = part.base
+            if part.direction == "-:":
+                low = BinaryOp("-", part.base, Literal(width - 1, width=32))
+            dynamic: list[Expression] = []
+            for lo in reversed(range(0, width, _WORD_BITS)):
+                piece_base = low if lo == 0 else BinaryOp("+", low, Literal(lo, width=32))
+                piece_width = Literal(min(width, lo + _WORD_BITS) - lo, width=32)
+                dynamic.append(PartSelect(part.target, piece_base, piece_width, "+:"))
+            return dynamic
         else:
             return None
         pieces: list[Expression] = []

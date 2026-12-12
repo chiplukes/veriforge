@@ -183,3 +183,97 @@ endmodule
     assert sim.read("n").val == 9  # (as with no timescale: the same edges, from ...fffe)
     assert sim.display_output == ["26000 25500 1"]  # (`$time` is whole units, rounded: Icarus too)
     assert "$timescale 1ps $end" in vcd.getvalue()
+
+
+# $timeformat: switched while running (a display before the first call
+# keeps the default), every padding form, a real argument, rounding half up.
+_TIMEFORMATS = """\
+`timescale 1ns / 1ps
+module t;
+initial begin
+  $display("[%t] before", $time);
+  $timeformat(-9, 2, " ns", 12);
+  #1.2345 $display("[%t][%0t][%5t][%-14t][%t]", $realtime, $time, $time, $realtime, 3);
+  $timeformat(-6, 3, "us", 0);
+  #1500 $display("[%t][%0t][%t]", $realtime, $time, 2.5);
+  $timeformat(-12, 0, "", 20);
+  $display("[%t][%0t]", $realtime, $time);
+  $timeformat(-3, 1, " ms", 8);
+  $display("[%t][%0t][%010t][%-010t]", $realtime, $time, $time, $time);
+  $timeformat;
+  $display("[%t][%0t]", $realtime, $time);
+  $timeformat(-15, 0, " fs", 4);
+  $display("[%t]", $realtime);
+end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_timeformat(engine):
+    assert _run(_TIMEFORMATS, "t", engine) == [
+        "[                   0] before",
+        "[     1.24 ns][1.00 ns][1.00 ns][1.24 ns       ][     3.00 ns]",
+        "[1.501us][1.501us][0.003us]",
+        "[             1501235][1501000]",
+        "[  0.0 ms][0.0 ms][00000.0 ms][0.0 ms    ]",
+        "[             1501235][1501000]",
+        "[1501235000 fs]",
+    ]
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_timeformat_across_modules_and_printtimescale(engine):
+    # (A `%t` in another module, with another unit; `$sformatf`; 70 bits
+    # beside it; `$printtimescale` of the module, an instance, a path to a
+    # parameter, and in a named block (the module's scope).)
+    src = """\
+`timescale 1ns / 1ps
+module sub; parameter P = 1; initial #7.25 $display("sub [%t][%0t]", $realtime, $time); endmodule
+`timescale 10ns / 1ns
+module t; real r = 2.5; reg [69:0] w = {6'h3f, 64'd0}; reg [3:0] v; reg m [0:1]; sub u();
+initial begin : blk
+  $timeformat(-9, 2, " ns", 12);
+  $display("[%t] start", $time);
+  #1.2345 $display("[%t][%0t][%5t][%-14t][%t]", $realtime, $time, $time, $realtime, 3);
+  #150 $display("[%t][%0t][%t] %h", $realtime, $time, r, w);
+  $display("%s", $sformatf("<%t>", $time));
+  $printtimescale; $printtimescale(u); $printtimescale(t.u); $printtimescale(u.P);
+  $printtimescale(t.v[0]); $printtimescale(m[1]);
+end
+endmodule
+"""
+    assert _run(src, "t", engine) == [
+        "[     0.00 ns] start",
+        "sub [     7.25 ns][7.00 ns]",
+        "[    12.00 ns][10.00 ns][10.00 ns][12.00 ns      ][    30.00 ns]",
+        "[  1512.00 ns][1510.00 ns][    25.00 ns] 3f0000000000000000",
+        "<  1510.00 ns>",
+        "Time scale of (t) is 10ns / 1ns",
+        "Time scale of (t.u) is 1ns / 1ps",
+        "Time scale of (t.u) is 1ns / 1ps",
+        "Time scale of (t.u.P) is 1ns / 1ps",
+        "Time scale of (t.v[0:0]) is 10ns / 1ns",
+        "Time scale of (t.m[1]) is 10ns / 1ns",
+    ]
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_unformatted_realtime(engine):
+    # (Icarus prints a bare `$realtime` argument with the module's precision
+    # digits, any other real `%g`-like; `$realtime` read x before.)
+    src = """\
+`timescale 1ns / 1ps
+module t; initial begin
+ $display($realtime); #1.2345 $display($realtime,, $realtime * 2,, $realtime + 0); #998.7655 $display($realtime);
+ #123456789 $display($realtime); $display("x", $realtime); $display(1.0 * $realtime);
+end endmodule
+"""
+    assert _run(src, "t", engine) == [
+        "0.000",
+        "1.235 2.47000 1.23500",
+        "1000.001",
+        "123457789.001",
+        "x123457789.001",
+        "1.23458e+08",
+    ]

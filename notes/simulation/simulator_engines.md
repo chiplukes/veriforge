@@ -116,6 +116,9 @@ All 3 engines share primitives from `event_queue.py`:
   rounded to its precision (`#1.0004` at 1ns/1ps is 1000 ticks), time literals (`#5ns`) in module units,
   `$time`/`$stime` rounded to whole units, `$realtime` in units, and `%t` arguments in ticks. The Simulator converts
   the Python API's times (top module's unit) with `TimeScale.api_scale`; `Simulator.time_ticks` is the engines' time
+- **`$timeformat`/`$printtimescale`** — lowered by `lower_time_formats` (sim/timescale.py): a `$timeformat` call sets a
+  hidden `__vf_timeformat` in the top module, and each `%t` field becomes `%s` of a choice by it among `$sformatf`
+  texts (rounded half up in integers, padded as Icarus pads); `$printtimescale` becomes a `$display` of the text
 - **Static locals** — no engine knows lifetimes: `materialize_process_locals` gives a static block local with an
   initializer a module variable's initializer (set once, at time 0), and moves a function's static locals
   (`static`, or initialized with no lifetime in a static function) to module variables `__vf_static_<f>__<name>`;

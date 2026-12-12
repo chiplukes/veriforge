@@ -779,6 +779,23 @@ Code size is now linear by construction:
   construct nested 3/5/7 deep in every context, comparing growth of code size
   and of emitter calls (the latter catches discarded emission). A subset
   runs by default and the full matrix with `--run-slow`.
+- **No C literal above 64 bits.** C has no such constant (MSVC: error C2177;
+  gcc truncates it silently). Cython builds a big literal in a Python-object
+  expression from a string, which is fine; one cast to, assigned to or passed
+  as a C integer (`<uint64_t>0x1FF...`) is emitted as a C token, and is always
+  an emitter that handled a wider value as one word. Under
+  `VERIFORGE_CODEGEN_STRICT=1`, `CythonCompiler._run_build` scans the
+  Cython-generated `.c` files between the Cython and C-compiler steps and
+  raises with the line (`oversized_literals`).
+- **Concatenation targets.** A part wider than 64 bits (continuous or
+  procedural) goes through `_emit_concat_lhs_scratch_rhs`, which evaluates the
+  RHS into wide scratch and splits each part into <=64-bit pieces
+  (`_split_concat_lhs_part`: ranges, `+:`/`-:` selects with a constant or
+  run-time base, whole signals, memory words and struct fields). A run-time
+  part-select base comes from `_emit_index_expr` (x/z is `_X_INDEX`) and is
+  clipped to the signal (`_concat_range_op_lines`). Where parts overlap
+  (`{d[k+:16], d[23:0]}` with a small k), the left one wins on every engine,
+  as in Icarus (`tests/test_sim/test_concat_target_wide_parts.py`).
 
 ### Deferred Always-Block Compilation
 

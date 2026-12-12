@@ -540,6 +540,15 @@ class _Lowerer:
             if is_real:
                 raise TypeError(f"{e.name} of a real")
             return FunctionCall(e.name, [inner], loc=e.loc), False
+        if name == "$sformatf":  # (its real arguments marked, as a display task's: `_system_task`)
+            out: list[Expression] = []
+            for arg in args:
+                if isinstance(arg, StringLiteral):
+                    out.append(arg)
+                    continue
+                lowered, is_real = self.lower(arg)
+                out.append(FunctionCall(DISPLAY_MARKER, [lowered]) if is_real else lowered)
+            return FunctionCall(e.name, out, loc=e.loc), False
         if name in _OUTPUT_ARG_FUNCTIONS:
             # (An output argument stays a name: a real one gets the double's bits.)
             return FunctionCall(

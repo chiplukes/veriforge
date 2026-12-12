@@ -18,6 +18,17 @@ Each module's ``Module.timescale`` (unit, precision) scales its own code:
 - A ``%t`` argument is multiplied up to ticks: ``%t`` prints in the finest
   precision, as Icarus's default ``$timeformat`` does.
 
+``$timeformat(units, precision, suffix, min_width)`` (IEEE 1364-2005
+17.3.2) is lowered too (`lower_time_formats`): each call sets a hidden
+``reg [7:0] __vf_timeformat`` in the top module to its format's number (the
+design's calls must have constant arguments; 0 is Icarus's default,
+the finest precision in 20 columns), and each ``%t`` field becomes ``%s``
+of a choice, by that register, of ``$sformatf`` texts of the value in each
+format's units, rounded half up in integers as Icarus does, with its
+padding (``%0t`` none, ``%Nt``/``%-Nt``/``%0Nt`` as given).
+``$printtimescale`` becomes a ``$display`` of the module's timescale (or,
+with a module name or instance path, that module's).
+
 A module with no timescale (none before it in its file or an earlier one)
 gets the default, 1s / 1s, as in Icarus, with a warning when others have
 one. A design that sets none anywhere keeps unit ticks (no change).
@@ -42,6 +53,7 @@ from veriforge.model.expressions import (
     Identifier,
     Literal,
     StringLiteral,
+    TernaryOp,
     TimeLiteral,
     WidthCast,
 )
@@ -63,12 +75,19 @@ DEFAULT = (0, 0)  # (1s / 1s)
 class TimeScale:
     """The design's tick (*precision*) and the API's time unit in ticks."""
 
-    __slots__ = ("api_scale", "modeled", "precision")
+    __slots__ = ("api_scale", "modeled", "modules", "precision", "time_formats", "top")
 
     def __init__(self, precision: int = 0, api_scale: int = 1, *, modeled: bool = False) -> None:
         self.precision = precision
         self.api_scale = api_scale
         self.modeled = modeled  # (some module sets a time unit)
+        # The formats the design's `$timeformat` calls ask for, (units,
+        # precision, suffix, min_width), numbered from 1 (`design_time_format`);
+        # the design's modules by name (`$printtimescale` of another one) and
+        # the top module's name (it holds `__vf_timeformat`).
+        self.time_formats: list[tuple[int, int, str, int]] = []
+        self.modules: dict[str, Module] = {}
+        self.top = ""
 
 
 # cm:5f2a8d
@@ -76,7 +95,9 @@ def design_timescale(modules: list[Module], top: Module) -> TimeScale:
     """The tick and API unit for simulating *top* among *modules*."""
     given = [m for m in modules if m.timescale is not None]
     if not given:
-        return TimeScale()
+        scale = TimeScale()
+        scale.top = top.name
+        return scale
     missing = [m.name for m in modules if m.timescale is None]
     if missing:
         log.warning(
@@ -84,7 +105,9 @@ def design_timescale(modules: list[Module], top: Module) -> TimeScale:
         )
     precision = min((m.timescale or DEFAULT)[1] for m in modules)
     api_unit = (top.timescale or given[0].timescale or DEFAULT)[0]
-    return TimeScale(precision, 10 ** (api_unit - precision), modeled=True)
+    scale = TimeScale(precision, 10 ** (api_unit - precision), modeled=True)
+    scale.top = top.name
+    return scale
 
 
 # cm:1c7e4a
@@ -95,6 +118,7 @@ def lower_timescales(module: Module, scale: TimeScale) -> Module:
     from .sv_functions import _replace_statements, iter_local_nodes  # noqa: PLC0415
 
     unit, precision = module.timescale or DEFAULT
+    _print_bare_realtimes(module, unit - precision)
     tick = scale.precision if scale.modeled else min(precision, 0)
     if not scale.modeled and not any(isinstance(n, TimeLiteral) for n in iter_local_nodes(module)):
         return module
@@ -137,6 +161,30 @@ def lower_timescales(module: Module, scale: TimeScale) -> Module:
     if replacements:
         _replace_statements(module, replacements, set())
     return module
+
+
+def _print_bare_realtimes(module: Module, decimals: int) -> None:
+    """A ``$realtime`` display argument with no format prints with the
+    module's precision digits (Icarus: ``3.4`` at 1ms / 100us; any other
+    real, ``$realtime`` in an expression too, as ``%g``-like ``3.40000``)."""
+    from .sv_functions import iter_local_nodes  # noqa: PLC0415
+
+    for node in iter_local_nodes(module):
+        if not isinstance(node, (SystemTaskCall, FunctionCall)):
+            continue
+        name = (node.task_name if isinstance(node, SystemTaskCall) else node.name).lower()
+        first = _first_format(node, name)
+        if first is None:
+            continue
+        args = node.arguments
+        i = first
+        while i < len(args):
+            arg = args[i]
+            i += 1
+            if isinstance(arg, StringLiteral):
+                i += sum(1 for spec in _SPEC.finditer(arg.value) if spec.group(1).lower() not in _NO_ARGUMENT)
+            elif isinstance(arg, FunctionCall) and arg.name == "$realtime" and not arg.arguments:
+                args[i - 1] = FunctionCall("$sformatf", [StringLiteral(f"%.{decimals}f"), arg], loc=arg.loc)
 
 
 def _real_names(module: Module) -> set[str]:
@@ -226,13 +274,8 @@ def _scale_time_arguments(
 ) -> None:
     """Multiply each ``%t`` argument of a display-family *call* by *unit_ticks*."""
     name = (call.task_name if isinstance(call, SystemTaskCall) else call.name).lower()
-    if _DISPLAYS.match(name):
-        first = 1 if name.startswith("$f") else 0
-    elif name in _FIRST_FORMAT:
-        first = _FIRST_FORMAT[name]
-        if name == "$fatal" and call.arguments and isinstance(call.arguments[0], StringLiteral):
-            first = 0
-    else:
+    first = _first_format(call, name)
+    if first is None:
         return
     args = call.arguments
     i = first
@@ -251,3 +294,243 @@ def _scale_time_arguments(
                 target = args[i]
                 replacements[id(target)] = BinaryOp("*", target, _lit64(unit_ticks), loc=target.loc)
             i += 1
+
+
+# ── $timeformat and $printtimescale ──────────────────────────────────
+
+
+# cm:8d3e5b
+def design_time_format(modules: list[Module], scale: TimeScale) -> None:
+    """Record in *scale* the formats the design's ``$timeformat`` calls ask
+    for (see the module docstring), and the modules by name."""
+    scale.modules = {m.name: m for m in modules}
+    formats: list[tuple[int, int, str, int]] = []
+    for module in modules:
+        for call in _timeformat_calls(module):
+            fmt = _timeformat_of(call, module, scale)
+            if fmt not in formats:
+                formats.append(fmt)
+    scale.time_formats = formats
+
+
+def _timeformat_calls(module: Module) -> list[SystemTaskCall]:
+    from .sv_functions import iter_local_nodes  # noqa: PLC0415
+
+    return [n for n in iter_local_nodes(module) if isinstance(n, SystemTaskCall) and n.task_name == "$timeformat"]
+
+
+def _timeformat_of(call: SystemTaskCall, module: Module, scale: TimeScale) -> tuple[int, int, str, int]:
+    from .elaborate import _build_param_env, _eval_const_expr  # noqa: PLC0415
+
+    values: list[int | str] = [scale.precision, 0, "", 20]  # (no arguments: the defaults)
+    env = _build_param_env(module) if call.arguments else {}
+    for i, arg in enumerate(call.arguments[:4]):
+        value = arg.value if isinstance(arg, StringLiteral) else _eval_const_expr(arg, env)
+        if not isinstance(value, (int, str)) or isinstance(value, str) != (i == 2):  # noqa: PLR2004
+            raise NotImplementedError(f"$timeformat with a non-constant argument (module {module.name!r})")
+        values[i] = value
+    units, digits, suffix, width = values
+    assert isinstance(units, int) and isinstance(digits, int) and isinstance(width, int)
+    assert isinstance(suffix, str)
+    if not -15 <= units <= 2 or digits < 0:  # noqa: PLR2004
+        raise ValueError(f"$timeformat({units}, {digits}, ...): no such units or precision")
+    return units, digits, suffix, width
+
+
+TIMEFORMAT_REG = "__vf_timeformat"
+
+
+# cm:2a7f9c
+def lower_time_formats(module: Module, scale: TimeScale) -> Module:
+    """``$timeformat`` and ``$printtimescale`` in *module* (see the module
+    docstring; after `lower_timescales`: ``%t`` arguments are ticks), in place."""
+    from veriforge.model.statements import BlockingAssign  # noqa: PLC0415
+
+    from .sv_functions import _replace_statements, iter_local_nodes  # noqa: PLC0415
+
+    replacements: dict[int, object] = {}
+    formats = scale.time_formats
+    reals = _real_names(module) if formats else set()
+    for node in iter_local_nodes(module):
+        if isinstance(node, SystemTaskCall) and node.task_name == "$timeformat":
+            number = formats.index(_timeformat_of(node, module, scale)) + 1
+            replacements[id(node)] = BlockingAssign(_flag(module, scale), _lit8(number), loc=node.loc)
+        elif isinstance(node, SystemTaskCall) and node.task_name == "$printtimescale":
+            replacements[id(node)] = _print_timescale(node, module, scale)
+        elif formats and isinstance(node, (SystemTaskCall, FunctionCall)):
+            _format_time_fields(node, module, scale, reals)
+    if replacements:
+        _replace_statements(module, replacements, set())
+    if formats and module.name == scale.top and all(v.name != TIMEFORMAT_REG for v in module.variables):
+        from veriforge.model.expressions import Range  # noqa: PLC0415
+
+        module.variables.append(
+            Variable(TIMEFORMAT_REG, VariableKind.REG, width=Range(_lit8(7), _lit8(0)), initial_value=_lit8(0))
+        )
+    return module
+
+
+def _flag(module: Module, scale: TimeScale) -> Identifier:
+    """``__vf_timeformat``, from *module* (``top.__vf_timeformat`` from another)."""
+    if module.name == scale.top:
+        return Identifier(TIMEFORMAT_REG)
+    return Identifier(TIMEFORMAT_REG, hierarchy=[scale.top])
+
+
+def _lit8(value: int) -> Literal:
+    return Literal(value, width=8, original_text=f"8'd{value}")
+
+
+def _print_timescale(call: SystemTaskCall, module: Module, scale: TimeScale) -> SystemTaskCall:
+    """``$printtimescale[(path)]`` as Icarus prints it:
+    ``Time scale of (top.u) is 1ns / 1ps``. A path to an instance prints its
+    module's timescale; one to anything else (a signal, a block, a task) the
+    timescale of the module holding it."""
+    from veriforge.codegen.verilog_emitter import emit_expression  # noqa: PLC0415
+    from veriforge.model.expressions import BitSelect, time_value_text  # noqa: PLC0415
+    from veriforge.model.instances import Instance  # noqa: PLC0415
+
+    from .display_format import MODULE_SCOPE_ATTR  # noqa: PLC0415
+
+    target, name = module, "%m"
+    if call.arguments:
+        arg = call.arguments[0]
+        base = arg.target if isinstance(arg, BitSelect) else arg
+        path = emit_expression(base).replace(" ", "")
+        parts = path.split(".")
+        found: Module | None = scale.modules.get(parts[0])
+        relative = found is None
+        if relative:  # (in this module: printed from its scope, `top.u`)
+            found, parts = module, [module.name, *parts]
+        assert found is not None
+        for part in parts[1:]:
+            inst = next((i for i in found.find(Instance) if i.instance_name == part.split("[")[0]), None)
+            child = scale.modules.get(inst.module_name) if inst is not None else None
+            if child is None:
+                break
+            found = child
+        if isinstance(arg, BitSelect):  # (Icarus: `v[0:0]` of a vector, `m[0]` of an array word)
+            index = emit_expression(arg.index)
+            decl = next((d for d in [*found.variables, *found.nets] if getattr(d, "name", None) == parts[-1]), None)
+            unpacked = decl is not None and len(getattr(decl, "dimensions", []) or []) > getattr(
+                decl, "packed_dim_count", 0
+            )
+            path += f"[{index}]" if unpacked else f"[{index}:{index}]"
+        target, name = found, ("%m." if relative else "") + path.replace("%", "%%")
+    unit, precision = target.timescale or DEFAULT
+    text = f"Time scale of ({name}) is {time_value_text(unit)} / {time_value_text(precision)}"
+    display = SystemTaskCall("$display", [StringLiteral(text)], loc=call.loc)
+    display.attributes[MODULE_SCOPE_ATTR] = None  # (Icarus: the module's scope, not a named block's)
+    return display
+
+
+def _format_time_fields(call: SystemTaskCall | FunctionCall, module: Module, scale: TimeScale, reals: set[str]) -> None:
+    """Each ``%t`` field of a display-family *call* as ``%s`` of its text in
+    the format ``__vf_timeformat`` names."""
+    import copy  # noqa: PLC0415
+
+    name = (call.task_name if isinstance(call, SystemTaskCall) else call.name).lower()
+    first = _first_format(call, name)
+    if first is None:
+        return
+    default = (scale.precision, 0, "", 20)
+    args = call.arguments
+    i = first
+    while i < len(args):
+        arg = args[i]
+        i += 1
+        if not isinstance(arg, StringLiteral):
+            continue
+        pieces: list[str] = []
+        last = 0
+        for spec in _SPEC.finditer(arg.value):
+            kind = spec.group(1).lower()
+            if kind in _NO_ARGUMENT:
+                continue
+            if i >= len(args):
+                break
+            if kind == "t":
+                flags = spec.group(0)[1:-1].split(".")[0]
+                left = flags.startswith("-")
+                digits_text = flags.lstrip("-+")
+                zero = digits_text.startswith("0") and len(digits_text) > 1 and not left
+                width = int(digits_text) if digits_text else None
+                pieces += [arg.value[last : spec.start()], "%s"]
+                last = spec.end()
+                value = args[i]
+                text = _time_text(value, default, width, left, zero, scale.precision, reals)
+                for number, fmt in enumerate(scale.time_formats, 1):
+                    text = TernaryOp(
+                        BinaryOp("==", _flag(module, scale), _lit8(number)),
+                        _time_text(copy.deepcopy(value), fmt, width, left, zero, scale.precision, reals),
+                        text,
+                    )
+                args[i] = text
+            i += 1
+        if pieces:
+            arg.value = "".join(pieces) + arg.value[last:]
+
+
+def _first_format(call: SystemTaskCall | FunctionCall, name: str) -> int | None:
+    """The index of a display-family call's first argument that may be a format."""
+    if _DISPLAYS.match(name):
+        return 1 if name.startswith("$f") else 0
+    if name in _FIRST_FORMAT:
+        if name == "$fatal" and call.arguments and isinstance(call.arguments[0], StringLiteral):
+            return 0
+        return _FIRST_FORMAT[name]
+    return None
+
+
+def _time_text(  # noqa: PLR0913
+    ticks: Expression,
+    fmt: tuple[int, int, str, int],
+    width: int | None,
+    left: bool,
+    zero: bool,
+    tick: int,
+    reals: set[str],
+) -> Expression:
+    """The text of *ticks* in the format *fmt* = (units, precision, suffix,
+    min_width): ``$sformatf`` of its ``10**-precision`` steps of the units,
+    rounded half up, padded to *width* (None: min_width; 0: none), on the
+    left (*left*) or with zeros (*zero*)."""
+    import copy  # noqa: PLC0415
+
+    units, digits, suffix, min_width = fmt
+    exponent = tick - units + digits
+    if _may_be_real(ticks, reals):
+        scaled = (
+            BinaryOp("*", ticks, _real_lit(10**exponent))
+            if exponent >= 0
+            else BinaryOp("/", ticks, _real_lit(10**-exponent))
+        )
+        steps: Expression = WidthCast(Literal(64, original_text="64"), scaled)  # (a real rounds half away from 0)
+    elif exponent >= 0:
+        steps = BinaryOp("*", ticks, _lit64(10**exponent))
+    else:
+        divisor = 10**-exponent
+        steps = BinaryOp("/", BinaryOp("+", ticks, _lit64(divisor // 2)), _lit64(divisor))
+    field = min_width if width is None else width
+    tail = suffix.replace("%", "%%")
+    whole = field - len(suffix) - (digits + 1 if digits else 0) if zero else 0
+    number = f"%0{whole}d" if whole > 0 else "%0d"
+    if digits == 0:
+        text: Expression = FunctionCall("$sformatf", [StringLiteral(f"{number}{tail}"), steps])
+    else:
+        step = _lit64(10**digits)
+        text = FunctionCall(
+            "$sformatf",
+            [
+                StringLiteral(f"{number}.%0{digits}d{tail}"),
+                BinaryOp("/", steps, step),
+                BinaryOp("%", copy.deepcopy(steps), copy.deepcopy(step)),
+            ],
+        )
+    if field and not zero:
+        text = FunctionCall("$sformatf", [StringLiteral(f"%{'-' if left else ''}{field}s"), text])
+    return text
+
+
+def _real_lit(value: int) -> Literal:
+    return Literal(float(value), original_text=f"{value}.0")

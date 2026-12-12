@@ -59,6 +59,7 @@ import logging
 import math
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -117,6 +118,26 @@ def _build_timeout() -> float:
     if not math.isfinite(timeout) or timeout < 0:
         raise ValueError("VERIFORGE_COMPILE_TIMEOUT must be a finite nonnegative number of seconds (0 disables it)")
     return timeout
+
+
+_C_INT_LITERAL = re.compile(r"(?<![\w.])(0[xX][0-9a-fA-F]+|[0-9]+)[uUlL]*(?![\w.])")
+_C_NON_CODE = re.compile(r'/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'', re.S)
+
+
+def oversized_literals(c_source: str) -> list[str]:  # cm:3d7f4c
+    """Lines of Cython-generated C holding an integer literal above 64 bits (comments and strings skipped).
+
+    C has no such constant: MSVC rejects it (error C2177) and gcc truncates it. Cython builds a big literal in a
+    Python-object expression from a string, so only one it puts in C shows up here: a literal cast to, assigned to
+    or passed as a C integer (`<uint64_t>0x1FF...` in the .pyx), always an emitter treating a wider-than-64-bit
+    value as one word (`{d[767:0]} = src` wrote a 768-bit mask).
+    """
+    code = _C_NON_CODE.sub(lambda m: "\n" * m.group().count("\n"), c_source)
+    return [
+        line.strip()[:200]
+        for line in code.splitlines()
+        if any(int(m.group(1), 0) >> 64 for m in _C_INT_LITERAL.finditer(line))
+    ]
 
 
 class _nullctx:
@@ -748,7 +769,22 @@ else:
             if returncode != 0:
                 self._raise_build_failure(returncode, stdout, stderr, build_dir, phase)
             if phase == "Cython":
+                if get_env("CODEGEN_STRICT", "") == "1":  # (the test suite sets it)
+                    self._check_no_oversized_literals(build_dir)
                 _report_progress(f"  ... Cython finished in {time.monotonic() - phase_started:.0f}s; compiling the C")
+
+    @staticmethod
+    def _check_no_oversized_literals(build_dir: str) -> None:
+        """Raise when the Cython output holds a C integer literal above 64 bits (see `oversized_literals`)."""
+        for name in sorted(os.listdir(build_dir)):
+            if name.endswith(".c"):
+                with open(os.path.join(build_dir, name), encoding="utf-8") as f:
+                    bad = oversized_literals(f.read())
+                if bad:
+                    raise AssertionError(
+                        f"compiled codegen: a C integer literal above 64 bits in {name} (MSVC rejects it, gcc "
+                        f"truncates it; a value wider than a word emitted as one): {bad[0]}"
+                    )
 
     @staticmethod
     def _run_build_step(

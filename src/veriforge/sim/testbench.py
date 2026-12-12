@@ -47,7 +47,7 @@ from .reals import from_bits, lower_reals, to_bits
 from .enum_methods import lower_enum_methods
 from .struct_members import lower_struct_member_types
 from ..model.expressions import time_value_text
-from .timescale import TimeScale, design_timescale, lower_timescales
+from .timescale import TimeScale, design_time_format, design_timescale, lower_time_formats, lower_timescales
 from .event_conditions import lower_event_conditions, lower_mixed_sensitivity
 from .jumps import lower_assertions, lower_jumps, lower_unique_priority
 from .timed_tasks import inline_timed_tasks
@@ -303,6 +303,7 @@ class Simulator:  # cm:a5c8f4
             resolve_parameter_signedness(pkg)  # type: ignore[arg-type]  # (their parameters are imported as they are)
         # Ticks of the finest time precision, and the API's unit in them.
         self._timescale = design_timescale(design.modules if design is not None else [module], module)
+        design_time_format(design.modules if design is not None else [module], self._timescale)
         for each in design.modules if design is not None else [module]:
             lower_logical_implications(each)  # (`->`, `<->`: `||`, `==` for every later pass)
             lower_assertions(each)  # (immediate ones as plain ifs, before any pass rebuilds an if)
@@ -314,6 +315,7 @@ class Simulator:  # cm:a5c8f4
             resolve_subprogram_lifetimes(each)  # (`module automatic`: before any pass copies a subprogram)
             resolve_sv_imports(each, design)  # (first: imported enum typedefs, for lower_enum_methods)
             lower_timescales(each, self._timescale)  # (after imports: a package task's delays are its own)
+            lower_time_formats(each, self._timescale)  # ($timeformat; after lower_timescales: `%t` in ticks)
             expand_typedef_aliases(each)  # (after resolve_sv_imports: `typedef pkg::w_t [1:0] d_t;`)
             resolve_parameter_signedness(each)  # (after resolve_sv_imports: a value may name a package's)
             lower_enum_methods(each)  # (before lower_strings: `v.name()` is a string)
