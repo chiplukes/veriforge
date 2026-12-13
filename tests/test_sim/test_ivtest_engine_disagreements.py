@@ -63,6 +63,12 @@
   run their settling loop to the delta limit (its return variable was dirty
   after every call), repeating its `$display` 10000 times; and the Python
   vm printed that output only at the end of `run()`.
+- (concat3, concat4, br948) A user function's arguments were evaluated
+  twice on reference (and compiled's reference-executed blocks); compiled
+  ran a wide concatenation's calls LSB first; and a continuous assign
+  calling a function ran in every settling pass (to the delta limit on
+  reference and vm when the function counts its calls in a module
+  variable). Such an assign now runs once per change of an operand.
 - (sbyte_test and its seven siblings) A variable with a continuous driver
   was forced like a variable; see `test_process_control.py`.
 
@@ -721,6 +727,71 @@ def test_a_delay_only_always_starts_after_the_initial_blocks(engine):
         "20 000000000000000001",
         "30 000000000000000002",
         "40 000000000000000003",
+    ]
+
+
+_IMPURE_FUNCTION_CALLS = """\
+module main;
+  integer fres;
+  reg clk = 0;
+  reg in;
+  reg [127:0] y_c, y_d;
+  wire [31:0] var1 = {{0{ufunc(0)}}, ufunc(0)};
+  wire [31:0] var2 = {ufunc(0), {0{ufunc(0)}}};
+  wire [69:0] var3 = {ufunc(0), ufunc(0), 6'd0};
+  wire [69:0] out = wide(in);
+  always @(posedge clk) begin
+    fres = 0;
+    y_c = check_64({ufunc(0), ufunc(0), ufunc(0)});
+    y_d = wide(ufunc(1));
+  end
+  initial begin
+    #1 $display("cont %0d", fres);
+    in = 0;
+    #1 in = 1;
+    #1 in = 1;
+    #1 clk = 1;
+    #1 $display("proc %0d %h %h", fres, y_c, y_d);
+  end
+  function [63:0] check_64;
+    input [63:0] in;
+    check_64 = in;
+  endfunction
+  function [69:0] wide;
+    input [69:0] a;
+    begin
+      wide = a ^ {70{1'b1}};
+      $display("wide %h", wide);
+    end
+  endfunction
+  function integer ufunc;
+    input in;
+    begin
+      if (fres === 32'bx) fres = 0;
+      if (in) fres = fres - 1;
+      else fres = fres + 1;
+      ufunc = fres;
+    end
+  endfunction
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_impure_function_calls_run_once_each(engine):
+    # A continuous assign calling a function runs once per change of an
+    # operand (concat4: every settling pass ran it again, 80000 calls on
+    # reference/vm; br948), and a call's argument is evaluated once (concat3:
+    # twice on reference/compiled), MSB part first in a wide concatenation
+    # (compiled: LSB first). As Icarus, but for its first `wide` call at t=0
+    # with every bit x (the t=0 start-order race, known_issues.md).
+    assert _run(_IMPURE_FUNCTION_CALLS, engine) == [
+        "wide 3ffffffffffffffffX",
+        "cont 6",
+        "wide 3fffffffffffffffff",
+        "wide 3ffffffffffffffffe",
+        "wide 3ffffffffffffffffd",
+        "proc 2 00000000000000000000000200000003 000000000000003ffffffffffffffffd",
     ]
 
 

@@ -338,10 +338,14 @@ found these; each needs its own fix:
   compiled-only contexts.
 - **vm**: the 100,000-iteration loop limit (array4, array_size, pow_reg_*),
   the delta-cycle limit (br1000).
-- **reference and compiled**: concat3 (an impure function call: see
-  "compiled: operand order around impure function calls"), tri2, inout4,
-  pr1444055. (task3.14D/E, task_omemw2, tern3, time1 and time3 were fixed
+- **reference and compiled**: tri2, inout4, pr1444055. (task3.14D/E,
+  task_omemw2, tern3, time1, time3, concat3 and concat4 were fixed
   2026-12-12; `tests/test_sim/test_ivtest_engine_disagreements.py`.)
+- **Ports declared backwards** (`module copy(input out, output in); assign
+  out = in;`, br_gh127c/f): Icarus coerces both to `inout`; we don't, so
+  `o1` reads x where Icarus reads the connected value (every engine). The
+  corpus's own run of `copy` drives its input `out`, which the module also
+  drives: reference and vm keep the drive, compiled the assign's x.
 - **Files that fail on every engine alike** (triaged 2026-11-29: 193 files
   fail their gold check on every engine with the engines agreeing; 121
   print a failure). Fixed then: constant functions, ranged parameters,
@@ -604,16 +608,19 @@ another operand of the same expression, therefore sees the value after the
 call: `x ? !r8 : f()`, where `f` changes `r8` and `x` is x. Icarus and the
 other engines evaluate left to right. IEEE 1364 5.1.2 leaves the order
 unspecified, so both are legal. The fuzzer doesn't read the impure
-function's counter in the statements that call it.
+function's counter in the statements that call it. The calls themselves run
+left to right, as on the other engines (a concatenation above 64 bits ran
+its parts' calls LSB first until 2026-12-12, ivtest concat3).
 
-How often a function called from a continuous assign runs also differs:
-reference re-evaluates an assign in each settling pass while any of its
-inputs changed this step (twice per change), compiled once per change and
-once more at the end of a run, vm/vm-fast once per change after the start-up
-settle; Icarus once per change, and not while every operand is x. Only a
-function with side effects (`$display`, a write of a module signal) shows
-it (ivtest br948). Until 2026-12-12 vm and vm-fast ran their start-up
-settle to the delta limit for such an assign.
+A continuous assign calling a user function (`semantics.calls_user_function`)
+runs once per change of one of its operands, on every engine as in Icarus
+(since 2026-12-12: `Scheduler._operands_unchanged`, vm
+`_impure_assign_unchanged`, compiled `_guard_impure_cont`). Before, the
+settling passes ran it again while anything changed: twice per change, and
+to the delta limit when the function changes a module variable on each call
+(ivtest br948, concat4). An assign reading a memory still runs in every pass.
+Our engines also evaluate such an assign at elaboration, before the initial
+blocks (Icarus: after them, so br948 prints one `given x` line fewer).
 
 ### Icarus: a 2-state part of a concatenation target makes the whole RHS 2-state
 

@@ -232,6 +232,7 @@ class CythonCodegen(
         "_guard_conds",
         "_guard_reductions",
         "_guard_snapping",
+        "_impure_cont_words",
         "_initial_lines",
         "_local_vars",
         "_mem_info",
@@ -281,6 +282,9 @@ class CythonCodegen(
         self._signal_signed: list[bool] = []
         self._n_sigs: int = 0
         self._processes: list[tuple[set[int], list[str]]] = []
+        # Per guarded continuous-assign process: the words of its operand
+        # record in the context (see _guard_impure_cont).
+        self._impure_cont_words: list[int] = []
         # Indices into _processes whose rerun on unchanged inputs is a no-op
         # (see _cont_assign_is_rerun_pure).
         self._pure_conts: set[int] = set()

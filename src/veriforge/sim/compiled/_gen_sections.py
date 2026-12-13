@@ -1367,6 +1367,13 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
             "    int       lj_start",  # (`%-...`: _out_left_justify)
             "    int       finished",
             "    int       error_code",
+            # (The operand records of continuous assigns calling a user
+            # function: see _guard_impure_cont.)
+            *(
+                line
+                for k, words in enumerate(self._impure_cont_words)
+                for line in (f"    unsigned long long imp{k}[{words}]", f"    int       imp{k}_seen")
+            ),
         ]
         # Memory arrays
         for mid in range(self._n_mems):

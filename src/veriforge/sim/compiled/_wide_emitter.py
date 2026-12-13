@@ -5538,15 +5538,24 @@ class _WideEmitterMixin:
             for wi in range(n_words):
                 lines.append(f"{pad}_sc{slot}_v[{wi}] = 0")
                 lines.append(f"{pad}_sc{slot}_m[{wi}] = 0")
-            bit_offset = 0
-            for part in reversed(expr.parts):
+            # (Each part evaluated in source order, MSB first, into its own
+            # slot, then combined from the LSB: evaluated LSB first, the
+            # calls of an impure function in `{f(0), f(0), f(0)}` ran in the
+            # reverse of every other engine's order; ivtest concat3.)
+            evaluated: list[tuple[int, int]] = []
+            for part in expr.parts:
                 pw = self._expr_width(part)
                 pslot = self._alloc_scratch()
                 plines = self._emit_wide_expr_to_scratch(part, pslot, n_words, pw, indent)
                 if plines is None:
                     self._free_scratch(pslot)
+                    for _, done in evaluated:
+                        self._free_scratch(done)
                     return None
                 lines += plines
+                evaluated.append((pw, pslot))
+            bit_offset = 0
+            for pw, pslot in reversed(evaluated):
                 if bit_offset == 0:
                     # First (LSB) part — no shift; OR into zeroed slot
                     lines.append(

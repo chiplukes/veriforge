@@ -40,7 +40,7 @@ from veriforge.model.expressions import (
 from veriforge.model.statements import SensitivityEdge
 
 from ..semantics import const_int as _const_int
-from ..semantics import iter_lhs_indices
+from ..semantics import calls_user_function, iter_lhs_indices
 from ..semantics import range_width as _range_width
 from ..semantics import var_width as _var_width
 from .evaluator import EvalContext, ExpressionEvaluator, _expr_signed
@@ -90,12 +90,18 @@ class ContinuousProcess(Process):
     Re-evaluates whenever any RHS signal changes.
     """
 
-    __slots__ = ("assign", "sensitivity")
+    __slots__ = ("assign", "impure_inputs", "last_inputs", "sensitivity")
 
     def __init__(self, assign: ContinuousAssign, sensitivity: set[str]) -> None:
         super().__init__()
         self.assign = assign
         self.sensitivity = sensitivity
+        # (An assign calling a user function: its operands, in order, and
+        # their values at its last evaluation -- see `_operands_unchanged`.)
+        self.impure_inputs: tuple[str, ...] | None = (
+            tuple(sorted(sensitivity)) if calls_user_function(assign.rhs) else None
+        )
+        self.last_inputs: tuple | None = None
 
 
 class AlwaysProcess(Process):
@@ -1041,10 +1047,35 @@ class Scheduler:  # cm:9a7f2c
                 # Empty event list — reschedule next delta
                 self.event_queue.schedule(self.time, proc)
 
+    def _operands_unchanged(self, proc: ContinuousProcess) -> bool:
+        """Whether *proc*, an assign calling a user function, would run with
+        the operand values of its last run; if not, record the new ones. Such
+        an assign runs once per change of an operand, as in Icarus: the
+        settling passes ran it again while anything changed (to the delta
+        limit for `{0{f(0)}}, f(0)}` with `f` counting its calls in a module
+        variable: ivtest concat4; twice per change, br948)."""
+        names = proc.impure_inputs
+        if names is None:
+            return False
+        signals = self.ctx._signals
+        values = []
+        for name in names:
+            value = signals.get(name)
+            if value is None:
+                return False  # (a memory, a hierarchical name: always run)
+            values.append((value.val, value.mask, value.width))
+        current = tuple(values)
+        if current == proc.last_inputs:
+            return True
+        proc.last_inputs = current
+        return False
+
     def _run_continuous_assigns(self) -> bool:
         """Re-evaluate all continuous assigns. Returns True if any changed."""
         changed = False
         for proc in self._continuous_procs:
+            if self._operands_unchanged(proc):
+                continue
             old = self._read_lhs(proc.assign.lhs)
             if self.executor._copy_whole_memory(proc.assign.lhs, proc.assign.rhs, self.ctx, immediate=True):
                 new = self._read_lhs(proc.assign.lhs)
@@ -1115,7 +1146,7 @@ class Scheduler:  # cm:9a7f2c
         positions = range(len(self._continuous_procs)) if dense else indexed_positions()
         for current_position in positions:
             proc = self._continuous_procs[current_position]
-            if not proc.sensitivity.intersection(dirty):
+            if not proc.sensitivity.intersection(dirty) or self._operands_unchanged(proc):
                 continue
             lhs = proc.assign.lhs
             if type(lhs) is Identifier and not lhs.hierarchy and lhs.name not in self.ctx._memory_names:

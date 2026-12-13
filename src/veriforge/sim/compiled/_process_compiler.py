@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 from veriforge._env import get_env
 from veriforge.model.assignments import ContinuousAssign
 from veriforge.model.base import VerilogNode
-from veriforge.semantics import has_impure_call
+from veriforge.semantics import calls_user_function, has_impure_call
 from veriforge.model.expressions import (
     AssignmentPattern,
     BinaryOp,
@@ -113,6 +113,8 @@ class _ProcessCompilerMixin:
         import sys
         import time
 
+        self._impure_cont_words = []  # (see _guard_impure_cont)
+
         _profile = get_env("CODEGEN_PROFILE")
         if _profile:
             try:
@@ -181,6 +183,10 @@ class _ProcessCompilerMixin:
             with self._fresh_expression_scope() as pending:
                 self._compile_continuous_assign(assign, sensitivity)
             self._prepend_process_setup(first, pending)
+            if calls_user_function(assign.rhs) and not any(
+                isinstance(node, Identifier) and node.name in self._mem_map for node in assign.rhs.walk()
+            ):
+                self._guard_impure_cont(first, sensitivity)
 
         purity_marks.append((len(self._processes), False, False))  # end sentinel
         for (start, pure, const), (end, _p, _c) in pairwise(purity_marks):
@@ -524,10 +530,16 @@ class _ProcessCompilerMixin:
                     return
 
         if isinstance(assign.lhs, Identifier) and isinstance(assign.rhs, Concatenation):
-            flat_parts = self._flatten_concat_identifier_parts(assign.rhs)
+            # (In a scope of its own, kept only if used: its hoisted calls,
+            # left in the assign's scope when not, ran besides the ones the
+            # emitter used -- `{f(0), f(0)}` called `f` four times; concat4.)
+            with self._fresh_expression_scope() as flat_pending:
+                flat_parts = self._flatten_concat_identifier_parts(assign.rhs)
             if flat_parts is not None:
                 total_width = sum(width for _, width, _, _ in flat_parts)
                 if total_width > _WORD_BITS or lhs_w > _WORD_BITS:
+                    if self._et_pending is not None:
+                        self._et_pending.extend(flat_pending)
                     self._processes.append((sensitivity, self._emit_flat_concat_whole_assign(lhs_sid, flat_parts)))
                     return
 
@@ -641,6 +653,43 @@ class _ProcessCompilerMixin:
             f"        mark_dirty(c, {lhs_sid})",
         ]
         self._processes.append((sensitivity, lines))
+
+    def _guard_impure_cont(self, first: int, sensitivity: set[int]) -> None:
+        """Make each process appended from index *first* on -- of a continuous
+        assign calling a user function -- return at once when its operands
+        (*sensitivity*) hold the values of its last run, kept in the
+        context's `imp{k}`/`imp{k}_seen` fields (`_impure_cont_words`). Such
+        an assign runs once per change of an operand, as in Icarus and on
+        reference/vm: the settling passes and the first boot ran it again,
+        repeating the function's side effects (ivtest concat4, br948)."""
+        slots: list[tuple[str, str]] = []
+        for sid in sorted(sensitivity):
+            width = self._signal_widths[sid]
+            if width > _WORD_BITS:
+                for i in range((width + _WORD_BITS - 1) // _WORD_BITS):
+                    slots.append(
+                        (f"c.wide_val[c.wide_offset[{sid}] + {i}]", f"c.wide_mask[c.wide_offset[{sid}] + {i}]")
+                    )
+            else:
+                slots.append((f"<unsigned long long>c.val[{sid}]", f"<unsigned long long>c.mask[{sid}]"))
+        for i in range(first, len(self._processes)):
+            k = len(self._impure_cont_words)
+            self._impure_cont_words.append(max(2 * len(slots), 1))
+            same = " and ".join(
+                f"c.imp{k}[{2 * j}] == {v} and c.imp{k}[{2 * j + 1}] == {m}" for j, (v, m) in enumerate(slots)
+            )
+            guard = [
+                f"    if c.imp{k}_seen{' and ' + same if same else ''}:",
+                "        return",
+                f"    c.imp{k}_seen = 1",
+                *(
+                    line
+                    for j, (v, m) in enumerate(slots)
+                    for line in (f"    c.imp{k}[{2 * j}] = {v}", f"    c.imp{k}[{2 * j + 1}] = {m}")
+                ),
+            ]
+            sens, lines = self._processes[i]
+            self._processes[i] = (sens, [*guard, *lines])
 
     def _prepend_process_setup(self, first: int, pending: list[str]) -> None:
         """Put the temporaries' lines *pending* first in each process appended from index *first* on."""

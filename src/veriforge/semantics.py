@@ -764,6 +764,14 @@ def has_impure_call(node: object) -> bool:
     return False
 
 
+def calls_user_function(expr: VerilogNode) -> bool:
+    """True if *expr* calls a user function (which may have side effects).
+    A continuous assign that does runs only when an operand changes, on
+    every engine as in Icarus (`Scheduler._operands_unchanged`); system
+    functions are left out (`assign t = $time;` has no operand)."""
+    return any(isinstance(node, FunctionCall) and not node.name.startswith("$") for node in expr.walk())
+
+
 def _s32(x: int) -> int:
     x &= 0xFFFFFFFF
     return x - (1 << 32) if x >> 31 else x

@@ -33,6 +33,7 @@ from ..event_queue import (
 )
 from ..executor import StatementExecutor, StopExecution
 from ..scheduler import init_declaration_info
+from ...semantics import calls_user_function
 from ..trace import flush_dump, start_dump
 from ..value import Value
 from .compiler import Compiler, CompiledProcess, ProcessType
@@ -176,6 +177,11 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
 
         # Process categories (populated during elaborate)
         self._continuous_procs: list[CompiledProcess] = []
+        # (Continuous assigns calling a user function: their operand sids,
+        # and the operands' values at their last run -- see
+        # `_impure_assign_unchanged`.)
+        self._impure_assign_inputs: dict[int, tuple[int, ...]] = {}
+        self._impure_assign_last: dict[int, tuple] = {}
         self._combo_procs: list[CompiledProcess] = []
         self._seq_procs: list[CompiledProcess] = []
         self._initial_procs: list[CompiledProcess] = []
@@ -284,6 +290,9 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
         for proc in self.compiler.processes:
             if proc.process_type == ProcessType.CONTINUOUS:
                 self._continuous_procs.append(proc)
+                rhs = getattr(proc.source_block, "rhs", None)
+                if rhs is not None and calls_user_function(rhs):
+                    self._impure_assign_inputs[id(proc)] = tuple(sorted(proc.sensitivity))
             elif proc.process_type == ProcessType.COMBINATIONAL:
                 if proc.has_timing:
                     pass  # Can't have timing in combo — skip (shouldn't happen)
@@ -1080,6 +1089,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
                     self.interpreter.dirty.clear()
                     self._propagate_continuous(changed)
                     changed.update(self.interpreter.dirty)
+        self._record_impure_assign_inputs()
         return stopped
 
     def _fire_time_step_callback(self) -> None:
@@ -1373,7 +1383,10 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
                 snap = (list(self.compiler.sig_val), list(self.compiler.sig_mask))
             if self.interpreter:
                 self.interpreter.dirty.clear()
-            self._run_continuous_assigns()
+            procs = [p for p in self._continuous_procs if not self._impure_assign_unchanged(p, markers)]
+            if not procs:
+                break
+            self._run_continuous_assigns(procs)
             if self._cy_ctx is not None:
                 cur = self._cy_ctx.snapshot_signals()
             else:
@@ -1381,13 +1394,46 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
             if cur == snap and not (self.interpreter and markers & self.interpreter.dirty):
                 break
 
-    def _run_continuous_assigns(self) -> None:
-        """Execute all continuous assigns."""
-        if not self._continuous_procs:
+    def _impure_assign_unchanged(self, proc: CompiledProcess, markers: set[int]) -> bool:
+        """Whether *proc*, a continuous assign calling a user function, would
+        run with the operand values of its last run; if not, record the new
+        ones. Such an assign runs once per change of an operand, as in
+        Icarus and on reference (`Scheduler._operands_unchanged`): every
+        settling pass ran it again, to the delta limit when the function
+        changes a module variable on each call (ivtest concat4)."""
+        sids = self._impure_assign_inputs.get(id(proc))
+        if sids is None or markers.intersection(sids):
+            return False  # (pure, or reads a memory: always run)
+        if self._cy_ctx is not None:
+            current = tuple(self._cy_ctx.read_signal(sid) for sid in sids)
+        else:
+            current = tuple((self.compiler.sig_val[sid], self.compiler.sig_mask[sid]) for sid in sids)
+        if self._impure_assign_last.get(id(proc)) == current:
+            return True
+        self._impure_assign_last[id(proc)] = current
+        return False
+
+    def _record_impure_assign_inputs(self) -> None:
+        """Record the operand values of every continuous assign calling a
+        user function as current: the delta loop just ran those whose
+        operands changed (it doesn't record them itself), and the next
+        settle (`run()`'s) ran them again for the same change (br948)."""
+        if not self._impure_assign_inputs:
+            return
+        markers = set(self.compiler.mem_marker_sigs) if self.compiler.mem_count > 0 else set()
+        for proc in self._continuous_procs:
+            if id(proc) in self._impure_assign_inputs:
+                self._impure_assign_unchanged(proc, markers)
+
+    def _run_continuous_assigns(self, procs: list[CompiledProcess] | None = None) -> None:
+        """Execute the continuous assigns *procs* (default: all), in order."""
+        if procs is None:
+            procs = self._continuous_procs
+        if not procs:
             return
 
         if self._cy_ctx is not None:
-            indices = [self._proc_idx[id(p)] for p in self._continuous_procs]
+            indices = [self._proc_idx[id(p)] for p in procs]
             try:
                 _nba, dirty_set, _fin = self._cy_ctx.execute_procs(indices)
             except _CyStop:
@@ -1396,7 +1442,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
             self._drain_cy_display()
             self.interpreter.dirty.update(dirty_set)
         elif self._use_cython:
-            programs = [p.program for p in self._continuous_procs]
+            programs = [p.program for p in procs]
             try:
                 nba_list, dirty_set, _fin = cy_execute_batch(
                     programs,
@@ -1414,7 +1460,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
             for sid, val, mask in nba_list:
                 self.interpreter.nba_queue.append((sid, Value(val, width=self.compiler.sig_width[sid], mask=mask)))
         else:
-            for proc in self._continuous_procs:
+            for proc in procs:
                 try:
                     self.interpreter.execute(proc.program)
                 except StopSimulation:
@@ -1464,6 +1510,9 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
                     if pid not in seen:
                         seen.add(pid)
                         procs_to_run.append(p)
+        if self._impure_assign_inputs:
+            markers = set(self.compiler.mem_marker_sigs) if self.compiler.mem_count > 0 else set()
+            procs_to_run = [p for p in procs_to_run if not self._impure_assign_unchanged(p, markers)]
         if not procs_to_run:
             return
 

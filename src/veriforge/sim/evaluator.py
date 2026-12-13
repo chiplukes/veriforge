@@ -1604,7 +1604,9 @@ class ExpressionEvaluator:  # cm:7e8b5d
     def _eval_function_call(self, call: FunctionCall, ctx: EvalContext) -> Value:
         """Evaluate built-in system function calls."""
         name = call.name.lower()
-        args = [self.eval(a, ctx) for a in call.arguments]
+        # (A user function evaluates its arguments itself, at their ports'
+        # widths: evaluated here too, `f(g(1))` called `g` twice; ivtest concat3.)
+        args = [self.eval(a, ctx) for a in call.arguments] if name.startswith("$") else []
 
         if name == "$clog2":
             if args and args[0].is_defined:

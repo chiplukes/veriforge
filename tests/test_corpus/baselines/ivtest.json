@@ -2229,7 +2229,7 @@
   "ivltests/br948": {
    "parse": null,
    "modules": {
-    "top": "mismatch"
+    "top": "agree"
    },
    "gold": {
     "reference": true,
@@ -5242,25 +5242,25 @@
   "ivltests/concat3": {
    "parse": null,
    "modules": {
-    "main": "mismatch"
+    "main": "agree"
    },
    "gold": {
-    "reference": false,
+    "reference": true,
     "vm": true,
     "vm-fast": true,
-    "compiled": false
+    "compiled": true
    }
   },
   "ivltests/concat4": {
    "parse": null,
    "modules": {
-    "top": "mismatch"
+    "top": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/concat_zero_wid_fail2": {
