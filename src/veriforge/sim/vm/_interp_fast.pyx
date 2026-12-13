@@ -5698,8 +5698,8 @@ cdef class CyContext:
         """Copy C memory arrays out to Python lists."""
         cdef int i
         for i in range(self.mem_total_cells):
-            val_list[i] = self.mem_val[i]
-            mask_list[i] = self.mem_mask[i]
+            val_list[i] = <object>(<unsigned long long>self.mem_val[i])  # (unsigned: see snapshot_signals)
+            mask_list[i] = <object>(<unsigned long long>self.mem_mask[i])
 
     def sync_mem_from_lists(self, list val_list, list mask_list):
         """Copy Python lists into C memory arrays.
@@ -5803,7 +5803,7 @@ cdef class CyContext:
         """Read a wide signal back to Python as (list_of_words_val, list_of_words_mask)."""
         cdef int off, wi
         if not self._wide_allocated or self.wide_sig_offset[sid] < 0:
-            v = self.sig_val[sid]; m = self.sig_mask[sid]
+            v = <object>(<unsigned long long>self.sig_val[sid]); m = <object>(<unsigned long long>self.sig_mask[sid])
             return ([v], [m])
         off = self.wide_sig_offset[sid]
         vl = []; ml = []
@@ -6030,7 +6030,7 @@ cdef class CyContext:
                 acc_v |= (<object>self.wide_sig_val[off + wi]) << (64 * wi)
                 acc_m |= (<object>self.wide_sig_mask[off + wi]) << (64 * wi)
             return (acc_v, acc_m)
-        return (self.sig_val[sid], self.sig_mask[sid])
+        return (<object>(<unsigned long long>self.sig_val[sid]), <object>(<unsigned long long>self.sig_mask[sid]))
 
     def set_time(self, long long t):
         self.sim_time = t
@@ -6114,8 +6114,12 @@ cdef class CyContext:
                 v.append(acc_v)
                 m.append(acc_m)
             else:
-                v.append(self.sig_val[i])
-                m.append(self.sig_mask[i])
+                # (Unsigned, as the Python VM and the reference context hold
+                # them: a 64-bit value with its top bit set came back
+                # negative, and `_sync_from_ref_ctx` took it for a change --
+                # waking an `always @*` at t=0 on vm-fast only; ivtest pr2986528.)
+                v.append(<object>(<unsigned long long>self.sig_val[i]))
+                m.append(<object>(<unsigned long long>self.sig_mask[i]))
         return (v, m)
 
     # ── Sync helpers (for Python-side scheduler compat) ──────────
@@ -6153,8 +6157,8 @@ cdef class CyContext:
                 val_list[i]  = acc_v
                 mask_list[i] = acc_m
             else:
-                val_list[i]  = self.sig_val[i]
-                mask_list[i] = self.sig_mask[i]
+                val_list[i]  = <object>(<unsigned long long>self.sig_val[i])  # (unsigned: see snapshot_signals)
+                mask_list[i] = <object>(<unsigned long long>self.sig_mask[i])
 
     # ── Delta-loop setup & execution ─────────────────────────────
 

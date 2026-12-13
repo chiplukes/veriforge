@@ -44,7 +44,7 @@ from .strings import STRING_FUNCTIONS as _STRING_FUNCTIONS
 from .strings import STRING_WIDTH as _STRING_WIDTH
 from .strings import eval_string_function as _eval_string_function
 from .strings import string_value as _string_value
-from veriforge.semantics import INTEGER_SYSTEM_FUNCTIONS, const_div, const_mod, literal_width
+from veriforge.semantics import INTEGER_SYSTEM_FUNCTIONS, MAX_CALL_DEPTH, const_div, const_mod, literal_width
 
 from .value import Value, _verilog_pow, signed_literal_width
 
@@ -166,10 +166,12 @@ class EvalContext:  # cm:1f4c6a
                     if originals is not None and mem_name not in originals:
                         originals[mem_name] = Value(0)
                     return
-        elif name in self._memories:
+        elif name in self._memories and name not in self._signals:
             # Whole-array write (no index): split the flat value back into
             # per-element slices -- the mirror of the whole-array read
-            # above. See `_write_whole_memory`.
+            # above. See `_write_whole_memory`. (A signal of the name -- a
+            # task port shadowing the memory, ivtest task_omemw2 -- wins, as
+            # in `read_signal`.)
             if _write_whole_memory(self, name, value):
                 originals = self._originals
                 if originals is not None and name not in originals:
@@ -366,7 +368,7 @@ class ExpressionEvaluator:  # cm:7e8b5d
     tested first.
     """
 
-    __slots__ = ("_executor", "_literal_cache", "_range_literal_bounds")
+    __slots__ = ("_call_depth", "_executor", "_literal_cache", "_range_literal_bounds")
 
     def __init__(self) -> None:
         # Cache: Literal object id -> Value.  Literals are constants; their
@@ -377,6 +379,7 @@ class ExpressionEvaluator:  # cm:7e8b5d
         # Back-reference to StatementExecutor for user-defined function calls.
         # Set by StatementExecutor.__init__.
         self._executor: object | None = None
+        self._call_depth: dict[str, int] = {}  # function -> its live activations (MAX_CALL_DEPTH)
 
     def eval(  # noqa: PLR0911, PLR0912, PLR0915
         self, expr: Expression, ctx: EvalContext, width: int = 0, signed_override: bool | None = None
@@ -1623,7 +1626,10 @@ class ExpressionEvaluator:  # cm:7e8b5d
 
         if name == "$bits":
             if args:
-                return Value(args[0].width, width=32)
+                # (A `?:` evaluates to its chosen branch's width; `$bits` is
+                # the wider branch's: `$bits(c ? "Stop" : "Start")` gave 32,
+                # not 40; ivtest tern3.)
+                return Value(max(args[0].width, _expr_self_width(call.arguments[0], ctx)), width=32)
             return Value.x(32)
 
         if name in ("$time", "$realtime"):
@@ -1686,19 +1692,35 @@ class ExpressionEvaluator:  # cm:7e8b5d
         # Unknown function — return x
         return Value.x(32)
 
-    def _eval_user_function(self, func, call: FunctionCall, ctx: EvalContext) -> Value:
-        """Execute a user-defined function and return its result."""
-        from veriforge.model.functions import FunctionDecl
-
-        func: FunctionDecl
-
-        # Determine return width
+    def _user_return_width(self, func, ctx: EvalContext) -> int:
         ret_width = unranged_return_width(func.return_kind)
         if func.return_range is not None:
             msb_v = self.eval(func.return_range.msb, ctx)
             lsb_v = self.eval(func.return_range.lsb, ctx)
             if msb_v.is_defined and lsb_v.is_defined:
                 ret_width = abs(int(msb_v) - int(lsb_v)) + 1
+        return ret_width
+
+    def _eval_user_function(self, func, call: FunctionCall, ctx: EvalContext) -> Value:
+        """Execute a user-defined function and return its result; x past
+        `MAX_CALL_DEPTH` live activations of it (an x condition made
+        `f = (n > 1) ? f(n - 1) * n : n` recurse until Python's limit)."""
+        depth = self._call_depth.get(func.name, 0)
+        if depth >= MAX_CALL_DEPTH:
+            return Value.x(self._user_return_width(func, ctx))
+        self._call_depth[func.name] = depth + 1
+        try:
+            return self._eval_user_function_body(func, call, ctx)
+        finally:
+            self._call_depth[func.name] = depth
+
+    def _eval_user_function_body(self, func, call: FunctionCall, ctx: EvalContext) -> Value:
+        """Execute a user-defined function and return its result."""
+        from veriforge.model.functions import FunctionDecl
+
+        func: FunctionDecl
+
+        ret_width = self._user_return_width(func, ctx)
 
         # Create local context: copy parent signals, add port bindings + return var
         local_signals = dict(ctx._signals)
@@ -1767,7 +1789,10 @@ class ExpressionEvaluator:  # cm:7e8b5d
         local_ctx._signal_bases.update(ctx._signal_bases)
         local_ctx._signal_signed.update(ctx._signal_signed)
         local_ctx._memory_bases.update(ctx._memory_bases)
-        local_ctx._memory_names.update(ctx._memory_names)
+        # (A port, a local or the return variable shadows a module memory of
+        # its name.)
+        shadowing = {func.name, *(p.name for p in func.ports), *(v.name for v in getattr(func, "locals", ()))}
+        local_ctx._memory_names.update(ctx._memory_names - shadowing)
         local_ctx._memories.update(ctx._memories)
         local_ctx._functions.update(ctx._functions)
         for port in func.ports:

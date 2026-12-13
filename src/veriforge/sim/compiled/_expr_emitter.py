@@ -82,6 +82,17 @@ def _at_context_width(expr: Expression) -> bool:
     return isinstance(expr, TernaryOp)
 
 
+def _literal_sign_fill(expr: Literal, bits: int, width: int, signed_override: bool | None) -> int:
+    """*bits* (a sized literal's value or x/z mask) with its top bit copied up to *width* when the literal is
+    signed (or *signed_override* says so): `i = 4'shf;` is -1, as for a signed identifier. Raw, `-4'sd15` was
+    -15 and `4'shf` 15 (const4)."""
+    own = expr.width
+    signed = expr.signed if signed_override is None else signed_override
+    if not signed or not own or own >= width or not (bits >> (own - 1)) & 1:
+        return bits
+    return bits | (((1 << width) - 1) ^ ((1 << own) - 1))
+
+
 class _ExprEmitterMixin:
     """Mixin providing expression and signal-walk emitters for CythonCodegen."""
 
@@ -528,7 +539,7 @@ class _ExprEmitterMixin:
                 except ValueError:
                     pass
                 else:
-                    return _cy_lit(lit_val)
+                    return _cy_lit(_literal_sign_fill(expr, lit_val, width, signed_override))
             if isinstance(expr.value, (int, float)):
                 lit_val = int(expr.value)
             elif isinstance(expr.value, str):
@@ -3415,6 +3426,41 @@ class _ExprEmitterMixin:
         # Unsupported function ΓåÆ 0
         return "0"
 
+    def _reentrant_call_frame(self, callee: str, n: int) -> tuple[list[str], list[str]]:
+        """Lines saving and restoring *callee*'s storage (ports, locals,
+        return) around a call of it from a function it can lead back to:
+        every activation shares that module storage, so an outer one read
+        its inner call's `n` after the call (`f(n - 1) * n` was f(n - 1) * 1;
+        ivtest recursive_func). Empty outside such a call."""
+        current = self._emitting_function
+        if current is None or not (current == callee or current in self._func_reach.get(callee, ())):
+            return [], []
+        prefix = f"__func_{callee}."
+        save: list[str] = []
+        restore: list[str] = []
+        for name, sid in self._signal_map.items():
+            if not name.startswith(prefix):
+                continue
+            k = f"_fr{n}_{sid}"
+            width = self._signal_widths[sid]
+            if width <= _WORD_BITS:
+                self._et_pending.append(f"cdef long long {k}_v")
+                self._et_pending.append(f"cdef long long {k}_m")
+                save += [f"{k}_v = c.val[{sid}]", f"{k}_m = c.mask[{sid}]"]
+                restore += [f"c.val[{sid}] = {k}_v", f"c.mask[{sid}] = {k}_m"]
+                continue
+            save += [f"{k}_v = c.val[{sid}]", f"{k}_m = c.mask[{sid}]"]
+            restore += [f"c.val[{sid}] = {k}_v", f"c.mask[{sid}] = {k}_m"]
+            self._et_pending.append(f"cdef long long {k}_v")
+            self._et_pending.append(f"cdef long long {k}_m")
+            for i in range((width + 63) // 64):
+                word = f"c.wide_offset[{sid}] + {i}"
+                self._et_pending.append(f"cdef unsigned long long {k}_w{i}_v")
+                self._et_pending.append(f"cdef unsigned long long {k}_w{i}_m")
+                save += [f"{k}_w{i}_v = c.wide_val[{word}]", f"{k}_w{i}_m = c.wide_mask[{word}]"]
+                restore += [f"c.wide_val[{word}] = {k}_w{i}_v", f"c.wide_mask[{word}] = {k}_w{i}_m"]
+        return save, restore
+
     def _hoist_user_func_call(self, func, call: FunctionCall) -> tuple[str, str] | None:
         """Evaluate a user-function call ONCE ahead of the statement (via the
         `_et_pending` temporaries) and return its (value, mask) names; None
@@ -3432,6 +3478,7 @@ class _ExprEmitterMixin:
         if ret_sid is None:
             return None
         guard = self._call_guard_expr(call)
+        mark = len(self._et_pending)  # (a wide argument is bound into the port's storage from here)
         call_expr = self._emit_user_func_call_expr(func, call)
         n = self._et_count
         self._et_count += 1
@@ -3450,19 +3497,19 @@ class _ExprEmitterMixin:
         for i in range(ret_words):
             self._et_pending.append(f"cdef unsigned long long _et{n}_w{i}_v = 0")
             self._et_pending.append(f"cdef unsigned long long _et{n}_w{i}_m = 0")
+        save, restore = self._reentrant_call_frame(func.name, n)
+        self._et_pending[mark:mark] = save  # (before the argument binding; unguarded, like it)
+        call_lines = [f"_et{n}_v = {call_expr}", f"_et{n}_m = c.mask[{ret_sid}]", *copy]
+        self._et_pending.append(f"cdef long long _et{n}_v = 0")
+        self._et_pending.append(f"cdef long long _et{n}_m = 0")
         if guard is None:
-            self._et_pending.append(f"cdef long long _et{n}_v = {call_expr}")
-            self._et_pending.append(f"cdef long long _et{n}_m = c.mask[{ret_sid}]")
-            self._et_pending.extend(copy)
+            self._et_pending.extend(call_lines)
         else:
             # In an operand that's only evaluated under *guard* (an untaken
             # branch must not run the function's side effects).
-            self._et_pending.append(f"cdef long long _et{n}_v = 0")
-            self._et_pending.append(f"cdef long long _et{n}_m = 0")
             self._et_pending.append(f"if {guard}:")
-            self._et_pending.append(f"    _et{n}_v = {call_expr}")
-            self._et_pending.append(f"    _et{n}_m = c.mask[{ret_sid}]")
-            self._et_pending.extend(f"    {line}" for line in copy)
+            self._et_pending.extend(f"    {line}" for line in call_lines)
+        self._et_pending.extend(restore)
         self._et_node_vals[id(call)] = f"_et{n}_v"
         self._et_node_masks[id(call)] = f"_et{n}_m"
         return f"_et{n}_v", f"_et{n}_m"
@@ -3964,7 +4011,8 @@ class _ExprEmitterMixin:
                     v = Value.from_verilog(expr.original_text or expr.value)
                     if Value.is_unsized_xz_literal(expr.original_text):
                         v = v.xz_fill_to(width)
-                    return _cy_lit(v.mask & ((1 << width) - 1)) if v.mask else "0"
+                    mask = _literal_sign_fill(expr, v.mask, width, signed_override)
+                    return _cy_lit(mask & ((1 << width) - 1)) if mask else "0"
                 except (ValueError, TypeError):
                     pass
             if (hasattr(expr, "is_x") and expr.is_x) or (hasattr(expr, "is_z") and expr.is_z):

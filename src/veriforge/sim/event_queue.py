@@ -185,6 +185,20 @@ class CoroutineMixin:  # cm:f1d5b8
             return
         self._ref_executor.apply_nba(self._ref_ctx)
 
+    def _coro_run_step_events(self, events: list[object]) -> bool:
+        """Run a time step's *events* with their NBAs held until all of them
+        ran (`_coro_hold_nba`); True if one ran ``$finish``. (The coroutines
+        they wake resume after the step's delta loop: an ``always
+        @(posedge clk)`` coroutine reads the edge's NBA results, ivtest
+        pr2994193 -- see known_issues.md.)"""
+        finish = False
+        self._coro_hold_nba()
+        for event in events:
+            if self._execute_event(event):  # type: ignore[attr-defined]
+                finish = True
+        self._coro_commit_held_nba()
+        return finish
+
     def _coro_hold_nba(self) -> None:
         """Hold the NBAs of coroutines resumed from here on until
         `_coro_commit_held_nba`: the NBA region follows every process the

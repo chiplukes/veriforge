@@ -326,6 +326,64 @@ def test_assign_wins_over_a_clocked_write_in_the_same_step(engine):
     ]
 
 
+_FORCE_DRIVEN = """\
+module sub(input [7:0] a, output byte o);
+  assign o = a + 8'd1;
+endmodule
+module tb;
+  reg [7:0] a;
+  reg [99:0] wa;
+  reg [63:0] la;
+  byte pb;
+  bit [99:0] wv;
+  longint lv;
+  int iv;
+  byte sb;
+  wire [7:0] w;
+  integer npb = 0, nwv = 0, nsb = 0, nw = 0;
+  assign wv = wa;
+  assign lv = la;
+  assign iv = {24'd0, a};
+  assign sb = a;
+  assign w = a;
+  sub u(.a(a), .o(pb));
+  always @(pb) npb = npb + 1;
+  always @(wv) nwv = nwv + 1;
+  always @(sb) nsb = nsb + 1;
+  always @(w) nw = nw + 1;
+  initial begin
+    a = 8'h10; wa = {4'hA, 96'h1234_5678_9abc_def0_1111_2222}; la = 64'hFEDC_BA98_7654_3210;
+    #1 force pb = 8'h77; force wv = {100{1'b1}}; force lv = 64'h8000_0000_0000_0001; force iv = 32'bx;
+       force sb[3:0] = 4'h5; force w = 8'h66;
+    #1 $display("forced pb=%h wv=%h lv=%h iv=%h sb=%h w=%h", pb, wv, lv, iv, sb, w);
+    a = 8'h9a; wa = 100'h3;
+    #1 $display("driver changed pb=%h wv=%h lv=%h iv=%h sb=%h w=%h", pb, wv, lv, iv, sb, w);
+    release pb; release wv; release lv; release iv; release sb[3:0]; release w;
+    #1 $display("released pb=%h wv=%h lv=%h iv=%h sb=%h w=%h", pb, wv, lv, iv, sb, w);
+    force sb = 8'hc3;
+    #1 release sb;
+    #1 $display("sb=%h changes: pb=%0d wv=%0d sb=%0d w=%0d", sb, npb, nwv, nsb, nw);
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_release_of_a_variable_with_a_continuous_driver_restores_it(engine):
+    # (ivtest sbyte_test and its seven siblings: a released `byte` with
+    # `assign b = a;` kept the forced value until `a` changed, and compiled
+    # showed `a` between writes while forced. Each force also briefly showed
+    # the old holder value -- one extra change on every forced net. A port
+    # connection, a 100-bit `bit`, `longint`, `int` forced to x (2-state: 0)
+    # and a select of a `byte`.)
+    assert _run(_FORCE_DRIVEN, engine) == [
+        "forced pb=77 wv=fffffffffffffffffffffffff lv=8000000000000001 iv=00000000 sb=15 w=66",
+        "driver changed pb=77 wv=fffffffffffffffffffffffff lv=8000000000000001 iv=00000000 sb=95 w=66",
+        "released pb=9b wv=0000000000000000000000003 lv=fedcba9876543210 iv=0000009a sb=9a w=9a",
+        "sb=9a changes: pb=3 wv=3 sb=6 w=3",
+    ]
+
+
 _ASSIGN_LOGIC_PORT = """\
 module top(clk, q, d, clr, set);
   input clk, d, clr, set;

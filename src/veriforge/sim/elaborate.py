@@ -1551,7 +1551,7 @@ def x_parameter_values(module: Module, env: dict[str, int | str]) -> dict[str, V
             prefix = param.name.rpartition(".")[0]
             names = {n.name for n in expr.walk() if isinstance(n, Identifier) and not n.hierarchy}
             uses_x = any(f"{prefix}.{n}" in out if prefix else n in out for n in names)
-            if not uses_x and not _has_x_literal(expr):
+            if not uses_x and not _has_x_literal(expr) and not _may_fold_to_x(expr):
                 continue
             value = _four_state_parameter(param, env, out)
             if value is not None:
@@ -1562,6 +1562,40 @@ def x_parameter_values(module: Module, env: dict[str, int | str]) -> dict[str, V
 
 def _has_x_literal(expr: Expression) -> bool:
     return any(isinstance(n, Literal) and (n.is_x or n.is_z) for n in expr.walk())
+
+
+def _has_negative_signed_operand(expr: Expression) -> bool:
+    """An operator over a signed sized literal with its sign bit set
+    (``8'shF9 % 3'sd3``): the integer folder holds such a literal unsigned
+    (249), so ``/`` and ``%`` (and widening) folded it as unsigned on every
+    engine (ivtest pr2986528); `_signed_literal_parameter` re-evaluates it."""
+    if isinstance(expr, Literal):
+        return False
+    return any(
+        isinstance(n, Literal) and n.signed and n.width and isinstance(n.value, int) and n.value >> (n.width - 1) & 1
+        for n in expr.walk()
+    )
+
+
+def _signed_literal_parameter(param: Parameter, module: Module, env: dict[str, int | str], folded: int) -> int:
+    """*param*'s value from the 4-state evaluator, which sizes and signs each
+    operand, as an integer (*folded*, the integer folder's, if it has x bits)."""
+    four_state = _four_state_parameter(param, env)
+    if four_state is None or four_state.mask:
+        return folded
+    signed = {q.name: q.signed for q in module.parameters}
+    if not param.signed and not (
+        is_untyped_parameter(param) and value_signed(param.default_value, lambda n: signed.get(n, False))
+    ):
+        return four_state.val
+    return four_state.val - (1 << four_state.width) if four_state.val >> (four_state.width - 1) else four_state.val
+
+
+def _may_fold_to_x(expr: Expression) -> bool:
+    """An operator the integer folder has no value for (``0 ** -1``, a negative shift count): x at the
+    parameter's width. (Missing from both tables, `parameter P = 0**-1` read as an undeclared name, a 1-bit x;
+    ivtest pow-const.)"""
+    return any(isinstance(n, BinaryOp) and n.op in ("**", "<<", "<<<") for n in expr.walk())
 
 
 def _four_state_parameter(
@@ -3469,6 +3503,8 @@ def _build_param_env(module: Module, overrides: dict[str, int] | None = None) ->
                 progress = True
             try:
                 value = _eval_const_expr(p.default_value, local_env)
+                if isinstance(value, int) and _has_negative_signed_operand(p.default_value):
+                    value = _signed_literal_parameter(p, module, local_env, value)
                 if p.name not in env or env[p.name] != value:
                     env[p.name] = value
                     progress = True

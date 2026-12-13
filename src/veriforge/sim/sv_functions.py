@@ -49,6 +49,7 @@ from veriforge.model.variables import INTEGER_ATOM_WIDTHS
 from veriforge.semantics import const_int, expr_signed, expr_width, typedef_signed
 
 if TYPE_CHECKING:
+    from veriforge.model.assignments import ContinuousAssign
     from veriforge.model.behavioral import AlwaysBlock, InitialBlock
     from veriforge.model.design import Module
     from veriforge.model.nets import Net
@@ -2336,14 +2337,18 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
     procedural write of ``q`` is skipped while either is active. ``deassign``/``release`` keep
     the value until the next write. For a net driven by a continuous
     assignment, ``force`` overrides it through ``__vf_forceval_n`` and
-    ``release`` restores the driver. A constant bit, range or part select
+    ``release`` restores the driver; so for a variable a continuous
+    assignment drives, and for an element of a net array with its own
+    ``assign a[1] = e;`` (the holder is written before the selector, so the
+    driver never reads a stale holder). A constant bit, range or part select
     of a variable (``assign q[0] = 1;``, ``force q[3:2] = e;``) is a target
     of its own: other writes of ``q`` still happen, and each is followed by
     re-applying its active selects, so the selected bits keep the assigned
     value at once (they used to take the one-time assignment, which the
     next write of ``q`` overwrote); a ``deassign``/``release`` of ``q`` or
     of a select also ends each select it overlaps. Other targets (a concatenation, a
-    select of a net, an undriven net) keep the old one-time assignment.
+    select of a net other than a driven array element, an undriven net) keep
+    the old one-time assignment.
     """
     from veriforge.model.behavioral import AlwaysBlock, SensitivityType  # noqa: PLC0415
     from veriforge.model.expressions import TernaryOp  # noqa: PLC0415
@@ -2367,7 +2372,15 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
     # (`logic q;` with no continuous driver is a variable, even as an output
     # port's type: sv-tests 10.6.1 fell back to the one-time assignment.)
     variables.update({n.name: n for n in module.nets if n.kind is NetKind.LOGIC and n.name not in driven})
-    nets = {n.name: n for n in module.nets if n.name not in variables}
+    nets: dict[str, Any] = {n.name: n for n in module.nets if n.name not in variables}
+    # (A variable with a continuous driver -- `byte b; assign b = a;` -- is
+    # forced like a net: its driver selects the forced value, so `release`
+    # gives the driver's value back at once and the driver never shows
+    # through a force. As a variable, it kept the forced value until the
+    # driver's inputs changed, and compiled showed the driver's value between
+    # the driver's write and the re-applying block's.)
+    for driven_variable in driven & variables.keys():
+        nets[driven_variable] = variables.pop(driven_variable)
     int32 = Range(Literal(31, width=32), Literal(0, width=32))
 
     from veriforge.codegen.verilog_emitter import emit_expression  # noqa: PLC0415
@@ -2377,6 +2390,18 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
 
     env = {k: v for k, v in _build_param_env(module).items() if isinstance(v, int)}
     net_selects: dict[str, tuple[str, int, int, int]] = {}  # key -> (net, net width, low position, width)
+    # (A constant element of a net array with a driver of its own, `assign
+    # a[1] = 0;`: forced like a net, through that driver. It took the
+    # one-time assignment -- kept after `release` on reference and vm, never
+    # seen on compiled; ivtest array_lval_select4a.)
+    element_drivers: dict[str, list[ContinuousAssign]] = {}
+    for assign in module.continuous_assigns:
+        lhs = assign.lhs
+        if isinstance(lhs, BitSelect) and isinstance(lhs.target, Identifier) and not lhs.target.hierarchy:
+            array = next((n for n in module.nets if n.name == lhs.target.name and n.dimensions), None)
+            if array is not None and const_int(lhs.index, env) is not None:
+                element_drivers.setdefault(f"{array.name}#{emit_expression(lhs)}", []).append(assign)
+    net_elements: dict[str, Any] = {}  # key -> its array net
     parts: dict[str, list[str]] = {}  # variable -> its select targets' keys
     templates: dict[str, Expression] = {}  # select key -> its target
     owners: dict[str, str] = {}  # select key -> its variable
@@ -2405,10 +2430,15 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
                 owners[key] = selected
                 parts.setdefault(selected, []).append(key)
             return key
+        if selected is not None and stmt.kind in ("force", "release") and isinstance(lhs, BitSelect):
+            key = f"{selected}#{emit_expression(lhs)}"
+            if key in element_drivers:
+                net_elements[key] = nets[selected]
+                return key
         if selected is not None and selected in nets and selected in driven and stmt.kind in ("force", "release"):
             key = f"{selected}#{emit_expression(lhs)}"
             if key not in net_selects:
-                span = _select_span(lhs, nets[selected].width, env)
+                span = _select_span(lhs, _declared_range(nets[selected]), env)
                 if span is None:
                     return None
                 net_selects[key] = (selected, *span)
@@ -2520,7 +2550,11 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
                 ]
                 return SeqBlock(clears, loc=stmt.loc) if len(clears) > 1 else clears[0]
             out: list[Any] = [BlockingAssign(Identifier(sel[name, kind]), Literal(numbered[id(stmt.rhs)], width=32))]
-            if name in variables or name in templates:
+            if name not in variables and name not in templates:
+                # (a net: its holder first, so the driver never selects the
+                # holder's old value -- a forced `wire` read x, a `byte` 0)
+                out.insert(0, BlockingAssign(Identifier(f"__vf_forceval_{safe(name)}"), copy.deepcopy(stmt.rhs)))
+            elif name in variables or name in templates:
                 write = BlockingAssign(copy.deepcopy(templates.get(name, Identifier(name))), copy.deepcopy(stmt.rhs))
                 out.append(write if kind == "force" else IfStatement(eq(sel[name, "force"], 0), write))
             return SeqBlock(out, loc=stmt.loc)
@@ -2556,12 +2590,25 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
                 if isinstance(assign.lhs, Identifier) and assign.lhs.name == net_name and not assign.lhs.hierarchy:
                     merged = BinaryOp("|", BinaryOp("&", assign.rhs, keep), placed)
                     assign.rhs = TernaryOp(eq(sel[name, "force"], 0, "!="), merged, assign.rhs)
+        elif name in net_elements:  # (a forced net array element: its own driver selects this value)
+            holder = f"__vf_forceval_{safe(name)}"
+            array = net_elements[name]
+            module.variables.append(
+                Variable(holder, kind=VariableKind.REG, width=copy.deepcopy(array.width), signed=array.signed)
+            )
+            for assign in element_drivers[name]:
+                assign.rhs = TernaryOp(eq(sel[name, "force"], 0, "!="), Identifier(holder), assign.rhs)
         elif name not in variables:  # (a forced net: its driver selects this value)
             holder = f"__vf_forceval_{safe(name)}"
             net = nets[name]
-            module.variables.append(
-                Variable(holder, kind=VariableKind.REG, width=copy.deepcopy(net.width), signed=net.signed)
-            )
+            if isinstance(net, Variable):  # (its own kind: a forced `byte` holds 2-state, an `int` is signed)
+                held = copy.deepcopy(net)
+                held.name, held.initial_value = holder, None
+                module.variables.append(held)
+            else:
+                module.variables.append(
+                    Variable(holder, kind=VariableKind.REG, width=copy.deepcopy(net.width), signed=net.signed)
+                )
             for assign in module.continuous_assigns:
                 if isinstance(assign.lhs, Identifier) and assign.lhs.name == name and not assign.lhs.hierarchy:
                     assign.rhs = TernaryOp(eq(sel[name, "force"], 0, "!="), Identifier(holder), assign.rhs)
@@ -2602,6 +2649,16 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
 
 def _range(width: int) -> Range:
     return Range(Literal(width - 1, width=32), Literal(0, width=32))
+
+
+def _declared_range(decl: Any) -> Range | None:
+    """A net's or variable's declared range, ``[N-1:0]`` for a fixed-width kind (``byte``, ``int``, ...)."""
+    from veriforge.model.variables import Variable  # noqa: PLC0415
+    from veriforge.semantics import _VARIABLE_KIND_WIDTHS  # noqa: PLC0415
+
+    if isinstance(decl, Variable) and decl.width is None and decl.kind in _VARIABLE_KIND_WIDTHS:
+        return _range(_VARIABLE_KIND_WIDTHS[decl.kind])
+    return decl.width
 
 
 def _select_span(lhs: Expression, declared: Range | None, env: dict[str, int]) -> tuple[int, int, int] | None:

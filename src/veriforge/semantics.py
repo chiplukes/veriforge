@@ -110,6 +110,14 @@ _UNARY_CONST_OPS: dict[str, Callable[[int], int | None]] = {
 _FOLD_BITS = 1 << 16
 
 
+# How deeply a user function may call itself (directly or through others) at
+# run time; a deeper call returns x on every engine. An x condition makes
+# `f = (n > 1) ? f(n - 1) * n : n` recurse without end (both branches are
+# evaluated); compiled crashed on the C stack and reference hit Python's limit.
+# (Compiled's frames live on the C stack: 1 MB on Windows' main thread.)
+MAX_CALL_DEPTH = 256
+
+
 def const_pow(a: int, b: int) -> int | None:
     """``a ** b`` per IEEE 1364-2005 Table 5-6; None for the undefined
     ``0 ** negative`` cell. (A negative exponent used to give 0 for every

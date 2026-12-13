@@ -24,6 +24,7 @@ from veriforge.model.expressions import (
     BitSelect,
     Expression,
     Identifier,
+    FunctionCall,
     Literal,
     PartSelect,
     Range,
@@ -140,7 +141,14 @@ def _make_lower(asc: dict[str, tuple[int, int, int]]):
             direction = expr.direction
             if info[0] < info[1]:
                 direction = "-:" if expr.direction == "+:" else "+:"
-            return PartSelect(expr.target, _position(info, expr.base), expr.width, direction, loc=expr.loc)
+            base = _position(info, expr.base)
+            if not isinstance(base, Literal):
+                # (Rebased modulo 2**32, a base below the declared lsb is a
+                # huge unsigned number: `a[u +: 2]` of `[4:1]` with u = 0 read
+                # `xx`, not `0x`, and its write was dropped (ivtest
+                # pr3054101c/f). Read as signed 32 bits it is the bit before 0.)
+                base = FunctionCall("$signed", [base])
+            return PartSelect(expr.target, base, expr.width, direction, loc=expr.loc)
         return None
 
     return lower

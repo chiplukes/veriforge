@@ -27,6 +27,7 @@ from veriforge.sim.compiled._codegen_utils import (
 )
 from veriforge.model.expressions import BitSelect, Concatenation, Expression, Identifier, PartSelect, RangeSelect
 from veriforge.model.ports import PortDirection
+from veriforge.semantics import MAX_CALL_DEPTH
 from veriforge.model.statements import BlockingAssign
 from veriforge.sim.compiled._gen_narrow_accessors import _gen_narrow_accessor_code
 from veriforge.sim.compiled._gen_narrow_stage import _gen_narrow_stage_code
@@ -1572,7 +1573,26 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
                 if params
                 else f"cdef inline long long _user_func_{safe_name}(SimCtx *c) noexcept nogil:"
             )
+            recursive = func.name in self._func_reach.get(func.name, ())
+            depth = f"_depth_{safe_name}"
+            if recursive:
+                # (Each activation's ports and locals are the function's
+                # module storage, saved around a re-entrant call by the
+                # caller, `_hoist_user_func_call`; past MAX_CALL_DEPTH a call
+                # returns x, as on reference.)
+                parts.append(f"cdef int {depth} = 0")
             parts.append(sig)
+            if recursive:
+                parts.append(f"    global {depth}")
+                parts.append(f"    if {depth} >= {MAX_CALL_DEPTH}:")
+                parts.append(f"        c.val[{ret_sid}] = 0")
+                parts.append(f"        c.mask[{ret_sid}] = wmask({min(ret_w, _WORD_BITS)})")
+                for wi in range((ret_w + 63) // 64 if ret_w > _WORD_BITS else 0):
+                    bits = min(_WORD_BITS, ret_w - wi * _WORD_BITS)
+                    parts.append(f"        c.wide_val[c.wide_offset[{ret_sid}] + {wi}] = 0")
+                    parts.append(f"        c.wide_mask[c.wide_offset[{ret_sid}] + {wi}] = wmask({bits})")
+                parts.append("        return 0")
+                parts.append(f"    {depth} += 1")
 
             # Initialize return value to 0
             parts.append(f"    c.val[{ret_sid}] = 0")
@@ -1602,7 +1622,11 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
                 self._et_count = 0
                 self._et_node_masks = {}
                 self._et_node_vals = {}
-                body_lines = self._emit_stmt(body_copy, indent=1, context="function")
+                self._emitting_function = func.name
+                try:
+                    body_lines = self._emit_stmt(body_copy, indent=1, context="function")
+                finally:
+                    self._emitting_function = None
                 hoisted_et_cdefs, body_lines = _hoist_inline_cdefs(_compact_scratch_zero_stores(body_lines))
                 joined = "\n".join(body_lines)
                 parts.extend(hoisted_et_cdefs)
@@ -1639,6 +1663,8 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
                 parts.extend(body_lines)
 
             # Return the function return value
+            if recursive:
+                parts.append(f"    {depth} -= 1")
             parts.append(f"    return c.val[{ret_sid}] & wmask({ret_w})")
             parts.append("")
 

@@ -29,11 +29,21 @@ simulation, so all four engines run them the same way (Icarus-checked,
   their branches in order.
 - `q <= #d v` keeps up to 32 updates in flight per statement; with an event
   (`q <= @(posedge c) v`) the queued updates wait for successive events.
-- `force`/`assign` of a select or concatenation, and `force` of a net with no
-  continuous driver, still assign once.
+- `force`/`assign` of a variable-index select or a concatenation, and
+  `force` of a net with no continuous driver, still assign once.
 - An `@(...)`/`wait` in a vm/compiled timed process sees changes at the end
-  of a time step (`_coro_poll_waits`), not between delta cycles: a glitch
-  that returns within one step is missed.
+  of a time step (`_coro_poll_waits`), after the step's delta loop and NBAs,
+  not between delta cycles: a glitch that returns within one step is missed,
+  and an `always @(posedge clk)` running as a coroutine (for a `$fscanf`, a
+  `$dumpvars`) reads its edge's NBA results -- `q <= q + 1`'s new value --
+  where reference and Icarus read the old one (ivtest pr2994193). Resuming
+  such coroutines before the native processes instead changed the outcome
+  of same-edge races (a blocking `left = ONE;` at the edge seen through
+  `assign expl = left[5:3] - 3;` by another `always @(posedge clk)`, pr1603313;
+  lowered fork branches, automatic_events); a fix needs them between the
+  native active region and the NBA region. Within a time step such a
+  process also runs before or after the compiled processes, not in source
+  order.
 
 ### SystemVerilog `string` variables, associative arrays and `type()`
 
@@ -105,7 +115,11 @@ functions in generate blocks or imported from packages work on every engine
 (`test_jumps_and_subprograms.py`). What remains:
 
 - A recursive function (`fact(n - 1)`) raises `RecursionError` on vm and
-  vm-fast (reference and compiled are right).
+  vm-fast. Reference and compiled are right (since 2026-12-12 compiled
+  saves each activation's arguments and locals around a re-entrant call;
+  ivtest recursive_func). Both stop at `semantics.MAX_CALL_DEPTH` (256)
+  nested activations of one function: the call past it returns x, where
+  Icarus recurses until the stack runs out.
 - A package-qualified call, `pk::f(x)`, doesn't parse (`import pk::*;`
   then `f(x)` works).
 - A task that waits is inlined into each caller with module storage
@@ -320,12 +334,14 @@ found these; each needs its own fix:
 - **Reals**: `$itor` of a wide value, `-0`, `inf`, `%G` (several gold diffs).
 - **Range-expression widths** are computed in unbounded integers, not at the
   operands' width (pr3149494).
-- **compiled only**: wrong values in signed12 and pr1793749b; `disable`,
-  `->` and hierarchical targets in some compiled-only contexts.
+- **compiled only**: `disable`, `->` and hierarchical targets in some
+  compiled-only contexts.
 - **vm**: the 100,000-iteration loop limit (array4, array_size, pow_reg_*),
-  the delta-cycle limit (br1000), a timeout (pr2994193).
-- **reference and compiled**: task3.14D/E, task_omemw2, concat3, `$bits` of
-  a ternary (tern3), time1, time3, tri2, inout4, pr1444055.
+  the delta-cycle limit (br1000).
+- **reference and compiled**: concat3 (an impure function call: see
+  "compiled: operand order around impure function calls"), tri2, inout4,
+  pr1444055. (task3.14D/E, task_omemw2, tern3, time1 and time3 were fixed
+  2026-12-12; `tests/test_sim/test_ivtest_engine_disagreements.py`.)
 - **Files that fail on every engine alike** (triaged 2026-11-29: 193 files
   fail their gold check on every engine with the engines agreeing; 121
   print a failure). Fixed then: constant functions, ranged parameters,
@@ -338,9 +354,12 @@ found these; each needs its own fix:
   - a net read in the step its driver changes sees its old value until the
     writing process waits: Icarus updates a net at once (force2's
     `force val = ...` then `val !==` with no delay between). `force`/`assign`
-    of a constant select works since 2026-11-29 (`lower_procedural_assign`);
-    a select with a variable index, and one of an undriven net, still run
-    once;
+    of a constant select works since 2026-11-29 (`lower_procedural_assign`),
+    and of a constant element of a net array with its own driver since
+    2026-12-12; a select with a variable index, and one of an undriven net,
+    still run once. A `release` of part of a whole-signal force (`force sb
+    = e; release sb[1:0];`) ends nothing: the whole force stays (IEEE
+    releases those bits);
   - `$fscanf`/`$sscanf` `%u`/`%z` (fscanf_u, fscanf_z, sscanf_u, sscanf_z,
     pr2824189); `$value$plusargs` (cmdline_parm1, pr2202706, pr2202706b);
   - the constant evaluator holds plain integers: no x (constfunc15's
@@ -586,6 +605,15 @@ call: `x ? !r8 : f()`, where `f` changes `r8` and `x` is x. Icarus and the
 other engines evaluate left to right. IEEE 1364 5.1.2 leaves the order
 unspecified, so both are legal. The fuzzer doesn't read the impure
 function's counter in the statements that call it.
+
+How often a function called from a continuous assign runs also differs:
+reference re-evaluates an assign in each settling pass while any of its
+inputs changed this step (twice per change), compiled once per change and
+once more at the end of a run, vm/vm-fast once per change after the start-up
+settle; Icarus once per change, and not while every operand is x. Only a
+function with side effects (`$display`, a write of a module signal) shows
+it (ivtest br948). Until 2026-12-12 vm and vm-fast ran their start-up
+settle to the delta limit for such an assign.
 
 ### Icarus: a 2-state part of a concatenation target makes the whole RHS 2-state
 

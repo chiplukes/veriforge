@@ -503,20 +503,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
         # settle() propagates only dirty signals and cannot trigger assigns
         # with empty sensitivity sets; without this they stay X forever in
         # step-based sims that never call run().
-        for _ in range(self.delta_limit):
-            if self._cy_ctx is not None:
-                snap = self._cy_ctx.snapshot_signals()
-            else:
-                snap = (list(self.compiler.sig_val), list(self.compiler.sig_mask))
-            if self.interpreter:
-                self.interpreter.dirty.clear()
-            self._run_continuous_assigns()
-            if self._cy_ctx is not None:
-                cur = self._cy_ctx.snapshot_signals()
-            else:
-                cur = (list(self.compiler.sig_val), list(self.compiler.sig_mask))
-            if cur == snap and not (self.interpreter and self.interpreter.dirty):
-                break
+        self._settle_continuous_assigns()
 
         # NOTE: a matching "bootstrap combinational always blocks once at
         # elaborate() time" fix was attempted here and REVERTED -- see the
@@ -672,6 +659,16 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
                 self._pre_initial = self._cy_ctx.snapshot_signals()
             else:
                 self._pre_initial = (list(self.compiler.sig_val), list(self.compiler.sig_mask))
+            # Schedule always blocks with timing controls as reference coroutines.
+            # These cannot be compiled to bytecode (e.g. "always #5 clk=~clk;").
+            # An `always @(...)` before the initial blocks, so a block waiting
+            # on `@(negedge clk)` sees an initial block's `clk = 0` (x->0) as it
+            # does on reference (it started waiting after it, and missed it;
+            # ivtest pr2029336); an `always #10 ...` after them, as on
+            # reference and Icarus: its delay ends after an initial block's
+            # `#10` (pr243).
+            self._schedule_timed_always_blocks(event_controlled=True)
+
             # Execute initial blocks at t=0 BEFORE combo/continuous evaluation
             # so that memory arrays and signals are properly initialized.
             # (A `$finish` in one stops only that block: the others still run
@@ -696,11 +693,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
             # no later event. An empty event at t=0 runs that region.
             if self.interpreter is not None and (self.interpreter.nba_queue or self.interpreter.nba_mem_queue):
                 self._schedule_event(0, ("nba_flush",))
-            # Schedule always blocks with timing controls as reference coroutines.
-            # These cannot be compiled to bytecode (e.g. "always #5 clk=~clk;").
-            for proc in self.compiler.processes:
-                if proc.has_timing and proc.process_type in (ProcessType.COMBINATIONAL, ProcessType.SEQUENTIAL):
-                    self._schedule_always_with_timing(proc)
+            self._schedule_timed_always_blocks(event_controlled=False)
 
             # Wire VCD callback if $dumpvars was executed in an initial block
             self._wire_vcd_from_ref()
@@ -742,20 +735,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
         # Bootstrap / re-bootstrap: execute all continuous assigns until stable.
         # This must run on every run() call so that external drive() changes
         # propagate through combinational logic.
-        for _ in range(self.delta_limit):
-            if self._cy_ctx is not None:
-                snap = self._cy_ctx.snapshot_signals()
-            else:
-                snap = (list(self.compiler.sig_val), list(self.compiler.sig_mask))
-            if self.interpreter:
-                self.interpreter.dirty.clear()
-            self._run_continuous_assigns()
-            if self._cy_ctx is not None:
-                cur = self._cy_ctx.snapshot_signals()
-            else:
-                cur = (list(self.compiler.sig_val), list(self.compiler.sig_mask))
-            if cur == snap and not (self.interpreter and self.interpreter.dirty):
-                break
+        self._settle_continuous_assigns()
 
         # Combinational always blocks: once, on the first run()/settle() (they
         # used to re-run, with every continuous assign, to a fixpoint on every
@@ -946,67 +926,9 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
             # Execute events. (A `$finish` stops only its own process: the
             # step's other events, delta cycles and NBAs still run, and the
             # loop then stops -- see `_finish_requested`.)
-            stopped = False
-            self._coro_hold_nba()
-            for event in events:
-                if self._execute_event(event):
-                    self._finish_requested = True
-            self._coro_commit_held_nba()
-
-            # Signals changed by events (interpreter.dirty tracks actual changes)
-            changed = set(self.interpreter.dirty)
-            self.interpreter.dirty.clear()
-
-            # Flush any NBA an `initial` block/timing coroutine queued via
-            # the pure-Python interpreter BEFORE picking a path below --
-            # the fast path never calls `_apply_nbas()` at all, so this is
-            # the only chance to apply it (see `_drain_interpreter_nba_
-            # queues`'s own docstring).
-            changed |= self._drain_interpreter_nba_queues()
-
-            # ── Fast path: C delta loop ──
-            if self._cy_ctx is not None and self._cy_ctx._procs_setup and changed:
-                try:
-                    self._cy_ctx.run_delta_loop(list(changed), self.delta_limit)
-                except _CyStop:
-                    self._drain_cy_display()
-                    self._event_queue.clear()
-                    stopped = True
-                self._drain_cy_display()
-            elif changed:
-                # ── Fallback: Python delta loop ──
-                # Propagate continuous assigns to a fixed point
-                self._propagate_continuous(changed)
-                changed.update(self.interpreter.dirty)
-
-                # Delta cycle loop
-                nba_dirty: set[int] = set(changed)  # (event/drive changes: not a process's own)
-                delta = 0
-                while True:
-                    delta += 1
-                    if delta > self.delta_limit:
-                        raise RuntimeError(f"Delta cycle limit ({self.delta_limit}) exceeded at t={self.time}")
-
-                    # Collect triggered based on actual signal changes
-                    triggered = self._collect_triggered(changed, nba_dirty)
-                    if not triggered:
-                        break
-
-                    # Run triggered processes
-                    self._run_process_list(triggered)
-
-                    # Apply NBAs
-                    nba_dirty = self._apply_nbas()
-
-                    # Compute changed signals for next iteration
-                    changed = set(self.interpreter.dirty)
-                    changed.update(nba_dirty)
-
-                    # Propagate continuous assigns to a fixed point
-                    if changed:
-                        self.interpreter.dirty.clear()
-                        self._propagate_continuous(changed)
-                        changed.update(self.interpreter.dirty)
+            if self._coro_run_step_events(events):
+                self._finish_requested = True
+            stopped = self._run_deltas_from_events()
 
             # Re-fire $monitor if any monitored signal changed
             self._fire_monitors()
@@ -1090,22 +1012,42 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
         events = self._pop_events_at(next_time)
 
         # Execute events (see `_run_event_loop`: a `$finish` completes the step).
-        stopped = False
-        self._coro_hold_nba()
-        for event in events:
-            if self._execute_event(event):
-                self._finish_requested = True
-        self._coro_commit_held_nba()
+        if self._coro_run_step_events(events):
+            self._finish_requested = True
+        stopped = self._run_deltas_from_events()
 
+        # Re-fire $monitor if any monitored signal changed
+        self._fire_monitors()
+
+        # Fire time-step callback (also fires on the stop iteration so VCD
+        # captures the final blocking-assignment state before $finish).
+        self._fire_time_step_callback()
+
+        if self._finish_requested:
+            self._event_queue.clear()
+            stopped = True
+        elif not stopped:
+            self._coro_poll_waits()  # (resumed at this time, next step)
+        self._coro_postponed(final=stopped)
+        return not stopped
+
+    def _run_deltas_from_events(self) -> bool:  # noqa: PLR0912
+        """Run a time step's delta cycles after its events: the C delta loop,
+        or the Python one, from the signals the events changed
+        (`interpreter.dirty`, the interpreter's queued NBAs). True if
+        ``$finish`` stopped them."""
+        stopped = False
         # Signals changed by events
         changed = set(self.interpreter.dirty)
         self.interpreter.dirty.clear()
 
-        # See the identical drain in `_run_event_loop` -- same reasoning.
+        # Flush any NBA an `initial` block/timing coroutine queued via the
+        # pure-Python interpreter BEFORE picking a path below -- the fast path
+        # never calls `_apply_nbas()` (see `_drain_interpreter_nba_queues`).
         changed |= self._drain_interpreter_nba_queues()
 
         # ── Fast path: C delta loop ──
-        if not stopped and self._cy_ctx is not None and self._cy_ctx._procs_setup and changed:
+        if self._cy_ctx is not None and self._cy_ctx._procs_setup and changed:
             try:
                 self._cy_ctx.run_delta_loop(list(changed), self.delta_limit)
             except _CyStop:
@@ -1113,7 +1055,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
                 self._event_queue.clear()
                 stopped = True
             self._drain_cy_display()
-        elif not stopped and changed:
+        elif changed:
             # ── Fallback: Python delta loop ──
             self._propagate_continuous(changed)
             changed.update(self.interpreter.dirty)
@@ -1138,21 +1080,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
                     self.interpreter.dirty.clear()
                     self._propagate_continuous(changed)
                     changed.update(self.interpreter.dirty)
-
-        # Re-fire $monitor if any monitored signal changed
-        self._fire_monitors()
-
-        # Fire time-step callback (also fires on the stop iteration so VCD
-        # captures the final blocking-assignment state before $finish).
-        self._fire_time_step_callback()
-
-        if self._finish_requested:
-            self._event_queue.clear()
-            stopped = True
-        elif not stopped:
-            self._coro_poll_waits()  # (resumed at this time, next step)
-        self._coro_postponed(final=stopped)
-        return not stopped
+        return stopped
 
     def _fire_time_step_callback(self) -> None:
         if self._on_time_step is None:
@@ -1325,6 +1253,16 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
             return False
         return self._run_initial_coro(block.body, id(proc))
 
+    def _schedule_timed_always_blocks(self, *, event_controlled: bool) -> None:
+        """Start the always blocks with timing controls as coroutines: those
+        with an event control (``always @(...)``), or those without."""
+        for proc in self.compiler.processes:
+            if not proc.has_timing or proc.process_type not in (ProcessType.COMBINATIONAL, ProcessType.SEQUENTIAL):
+                continue
+            block = proc.source_block
+            if block is not None and bool(block.sensitivity_list) == event_controlled:
+                self._schedule_always_with_timing(proc)
+
     def _schedule_always_with_timing(self, proc: CompiledProcess) -> None:
         """Start an always block with timing controls as a coroutine.
 
@@ -1420,6 +1358,29 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
             if sync_memory and self.compiler.mem_count > 0:
                 self._cy_ctx.sync_mem_from_lists(self.compiler.mem_val, self.compiler.mem_mask)
 
+    def _settle_continuous_assigns(self) -> None:
+        """Run every continuous assign until stable: no signal changed and no
+        memory was written (its marker is dirty). Any dirty signal used to
+        count, and a function called from an assign dirties its return
+        variable on every call (reset before the body writes it again): the
+        loop ran to the delta limit, repeating the function's `$display`
+        10000 times (ivtest br948)."""
+        markers = set(self.compiler.mem_marker_sigs) if self.compiler.mem_count > 0 else set()
+        for _ in range(self.delta_limit):
+            if self._cy_ctx is not None:
+                snap = self._cy_ctx.snapshot_signals()
+            else:
+                snap = (list(self.compiler.sig_val), list(self.compiler.sig_mask))
+            if self.interpreter:
+                self.interpreter.dirty.clear()
+            self._run_continuous_assigns()
+            if self._cy_ctx is not None:
+                cur = self._cy_ctx.snapshot_signals()
+            else:
+                cur = (list(self.compiler.sig_val), list(self.compiler.sig_mask))
+            if cur == snap and not (self.interpreter and markers & self.interpreter.dirty):
+                break
+
     def _run_continuous_assigns(self) -> None:
         """Execute all continuous assigns."""
         if not self._continuous_procs:
@@ -1458,6 +1419,16 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
                     self.interpreter.execute(proc.program)
                 except StopSimulation:
                     pass
+            self._drain_interp_display()
+
+    def _drain_interp_display(self) -> None:
+        """Move the interpreter's `$display` lines (of a function called from
+        a continuous assign) to the output now, in order: they were only
+        collected at the end of `run()`, after everything else."""
+        interp = self.interpreter
+        if interp is not None and interp.display_output:
+            self.display_output.extend(interp.display_output)
+            interp.display_output.clear()
 
     def _propagate_continuous(self, dirty: set[int]) -> None:
         """Run continuous assigns iteratively until no signal value changes.
@@ -1530,6 +1501,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
                     self.interpreter.execute(proc.program)
                 except StopSimulation:
                     pass
+            self._drain_interp_display()
 
     def _fire_initial_edges(self) -> None:
         """Run what the initial blocks' t=0 changes trigger -- the

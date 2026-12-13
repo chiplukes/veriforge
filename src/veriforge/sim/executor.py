@@ -1675,16 +1675,13 @@ class StatementExecutor:  # cm:c2f9a1
         if task is None:
             return  # unknown task — silently skip
 
-        # Save any shadowed signals and inject port variables
-        saved: dict[str, Value | None] = {}
-        saved_signed: dict[str, bool | None] = {}
+        # Every argument is evaluated in the caller's scope first, then the
+        # ports are bound: binding one at a time let a later argument read an
+        # earlier port that shadows a caller signal (`tk(~in1, ~in1, ...)`
+        # with a port `in1` read the port the second time; ivtest task3.14D).
+        bound: list[tuple[str, Value]] = []
         output_bindings: list[tuple[str, Expression]] = []
         for i, port in enumerate(task.ports):
-            saved[port.name] = ctx._signals.get(port.name)
-            # A port's own signedness inside the body (it used to read as
-            # unsigned).
-            saved_signed[port.name] = ctx._signal_signed.get(port.name)
-            ctx._signal_signed[port.name] = bool(port.signed)
             if i < len(stmt.arguments):
                 if port.direction == PortDirection.INPUT:
                     # Bound like an assignment to the port: evaluated at the
@@ -1693,28 +1690,45 @@ class StatementExecutor:  # cm:c2f9a1
                     val = self.evaluator.eval(stmt.arguments[i], ctx, port_w or 0)
                     if port_w is not None and val.width != port_w:
                         val = val.sign_extend(port_w) if _expr_signed(stmt.arguments[i], ctx) else val.resize(port_w)
-                    ctx._signals[port.name] = val
-                elif port.direction in (PortDirection.OUTPUT, PortDirection.INOUT):
-                    if port.direction == PortDirection.INOUT:
-                        val = self.evaluator.eval(stmt.arguments[i], ctx)
-                        ctx._signals[port.name] = val
-                    else:
-                        # (x for a 4-state port, 0 for a 2-state one; it was 0.)
-                        width = self._eval_port_width(port, ctx) or _port_width(port)
-                        ctx._signals[port.name] = Value(0, width=width) if is_two_state(port) else Value.x(width)
+                elif port.direction == PortDirection.INOUT:
+                    val = self.evaluator.eval(stmt.arguments[i], ctx)
+                else:
+                    # (x for a 4-state port, 0 for a 2-state one; it was 0.)
+                    width = self._eval_port_width(port, ctx) or _port_width(port)
+                    val = Value(0, width=width) if is_two_state(port) else Value.x(width)
+                if port.direction in (PortDirection.OUTPUT, PortDirection.INOUT):
                     output_bindings.append((port.name, stmt.arguments[i]))
             else:
-                ctx._signals[port.name] = Value(0, width=_port_width(port))
+                val = Value(0, width=_port_width(port))
+            bound.append((port.name, val))
+
+        # Save any shadowed signals and inject port variables
+        saved: dict[str, Value | None] = {}
+        saved_signed: dict[str, bool | None] = {}
+        for port, (name, val) in zip(task.ports, bound, strict=True):
+            saved[name] = ctx._signals.get(name)
+            # A port's own signedness inside the body (it used to read as
+            # unsigned).
+            saved_signed[name] = ctx._signal_signed.get(name)
+            ctx._signal_signed[name] = bool(port.signed)
+            ctx._signals[name] = val
+
+        # (A port shadows a module memory of its name: `output [31:0] val;`
+        # with a memory `val` wrote the memory; ivtest task_omemw2.)
+        shadowed_memories = ctx._memory_names & saved.keys()
+        ctx._memory_names -= shadowed_memories
 
         # Execute the task body in the caller's context
-        if task.body:
-            self.execute(task.body, ctx)
-
-        # Read the outputs, then restore the caller's scope before writing
-        # them back: an output bound to a caller signal with the same name as
-        # one of the task's ports (`tk(x, b)` with a port `b`) used to be
-        # written to the port and then discarded by the restore.
-        out_vals = [(lhs_expr, ctx.read_signal(port_name)) for port_name, lhs_expr in output_bindings]
+        try:
+            if task.body:
+                self.execute(task.body, ctx)
+            # Read the outputs, then restore the caller's scope before writing
+            # them back: an output bound to a caller signal with the same name
+            # as one of the task's ports (`tk(x, b)` with a port `b`) used to be
+            # written to the port and then discarded by the restore.
+            out_vals = [(lhs_expr, ctx.read_signal(port_name)) for port_name, lhs_expr in output_bindings]
+        finally:
+            ctx._memory_names |= shadowed_memories
 
         # Restore shadowed signals
         for port_name, old_val in saved.items():

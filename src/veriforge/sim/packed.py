@@ -139,8 +139,30 @@ def _packed_select(
     return lower([], selects)
 
 
-def _lower_scope(roots: list[object], shapes: dict[str, _Shape], env: dict[str, int]) -> None:
-    if not shapes:
+def _outer_ranges(decls: list[_Declaration], env: dict[str, int]) -> dict[str, tuple[int, int]]:
+    """Unsigned descending packed-only arrays (``logic [3:0][7:0] a``), which
+    keep their declaration (`_shape`: their word layout is already right) but
+    still need a range of their outer dimension (``a[1:0]``, ``a[i +: 2]``)
+    split into elements: every engine took it for a range of bits (2 bits,
+    not 16; ivtest br884)."""
+    out: dict[str, tuple[int, int]] = {}
+    for decl in decls:
+        if not decl.packed_only or decl.packed_dim_count or decl.width is None or decl.signed:
+            continue
+        left, right = const_int(decl.dimensions[0].msb, env), const_int(decl.dimensions[0].lsb, env)
+        if left is not None and right is not None and left >= right:
+            out[decl.name] = (left, right)
+    return out
+
+
+def _lower_scope(
+    roots: list[object],
+    shapes: dict[str, _Shape],
+    env: dict[str, int],
+    outer_ranges: dict[str, tuple[int, int]] | None = None,
+) -> None:
+    outer_ranges = outer_ranges or {}
+    if not shapes and not outer_ranges:
         return
     # Rewrite maximal selector chains. Rewriting a prefix first would erase
     # the shape needed to interpret its next selector.
@@ -158,7 +180,12 @@ def _lower_scope(roots: list[object], shapes: dict[str, _Shape], env: dict[str, 
         name = _name(root)
         shape = shapes.get(name) if name is not None else None
         if shape is None:
-            return None
+            outer = outer_ranges.get(name) if name is not None else None
+            if outer is None or len(selects) != 1 or not isinstance(selects[0], (RangeSelect, PartSelect)):
+                return None
+            elements = _range_elements(selects[0], outer, env)
+            selected: list[Expression] = [BitSelect(root, index, loc=expr.loc) for index in elements]
+            return selected[0] if len(selected) == 1 else Concatenation(selected, loc=expr.loc)
         addresses, bounds, packed_only = shape
         depth = len(addresses)
         outer_left = const_int(addresses[0].msb, env) if packed_only else None
@@ -217,7 +244,8 @@ def lower_packed_dimensions(module: Module, reversals: dict[str, int] | None = N
     shapes = {decl.name: shape for decl in decls if (shape := _shape(decl, env)) is not None}
     scopes = [(decls, shapes)]
     roots: list[object] = [*module.always_blocks, *module.initial_blocks, *module.continuous_assigns, *decls]
-    _lower_scope(roots, shapes, env)
+    outer_ranges = _outer_ranges(decls, env)
+    _lower_scope(roots, shapes, env, outer_ranges)
     tfs: list[FunctionDecl | TaskDecl] = [*module.functions, *module.tasks]
     for tf in tfs:
         local: list[_Declaration] = [*tf.ports, *tf.locals]
@@ -225,7 +253,9 @@ def lower_packed_dimensions(module: Module, reversals: dict[str, int] | None = N
         local_shapes = {decl.name: shape for decl in local if (shape := _shape(decl, env)) is not None}
         scope = {name: shape for name, shape in shapes.items() if name not in names}
         scope.update(local_shapes)
-        _lower_scope([tf], scope, env)
+        local_outer = {name: r for name, r in outer_ranges.items() if name not in names}
+        local_outer.update(_outer_ranges(local, env))
+        _lower_scope([tf], scope, env, local_outer)
         scopes.append((local, local_shapes))
     for declarations, scope in scopes:
         for decl in declarations:

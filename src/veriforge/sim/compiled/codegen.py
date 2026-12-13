@@ -222,10 +222,12 @@ class CythonCodegen(
         "_const_conts",
         "_delta_limit",
         "_dynamic_max_wide_words",
+        "_emitting_function",
         "_et_count",
         "_et_node_masks",
         "_et_node_vals",
         "_et_pending",
+        "_func_reach",
         "_function_map",
         "_guard_conds",
         "_guard_reductions",
@@ -305,6 +307,9 @@ class CythonCodegen(
         self._n_mems: int = 0
         self._function_map: dict[str, object] = {}
         self._reference_functions: set[str] = set()
+        # function -> every function its calls can reach (itself, when recursive)
+        self._func_reach: dict[str, set[str]] = {}
+        self._emitting_function: str | None = None  # (the function whose body is being emitted)
         self._task_map: dict[str, object] = {}
         self._param_init: dict[int, int] = {}
         self._param_env: dict[str, int] = {}
@@ -1787,6 +1792,7 @@ class CythonCodegen(
         # Build function/task maps
         self._function_map = {f.name: f for f in module.functions}
         self._reference_functions = reference_subprograms(module)  # (not compiled: sv_functions)
+        self._func_reach = _function_reach(module.functions)
         self._task_map = {t.name: t for t in module.tasks}
         self._register_func_task_signals(module)
         self._validate_wide_transport_only(module)
@@ -1842,6 +1848,7 @@ class CythonCodegen(
         self._register_signals(module)
         self._function_map = {f.name: f for f in module.functions}
         self._reference_functions = reference_subprograms(module)  # (not compiled: sv_functions)
+        self._func_reach = _function_reach(module.functions)
         self._task_map = {t.name: t for t in module.tasks}
         self._register_func_task_signals(module)
         self._validate_wide_transport_only(module)
@@ -1969,6 +1976,7 @@ class CythonCodegen(
         self._register_signals(module)
         self._function_map = {f.name: f for f in module.functions}
         self._reference_functions = reference_subprograms(module)  # (not compiled: sv_functions)
+        self._func_reach = _function_reach(module.functions)
         self._task_map = {t.name: t for t in module.tasks}
         self._register_func_task_signals(module)
         self._validate_wide_transport_only(module)
@@ -2500,3 +2508,24 @@ __vf_init_workers()
             senv = _scoped_env(prefix, self._param_env)
             for port in task.ports:
                 self._register_signal(f"{prefix}.{port.name}", _range_width(port.width, senv), bool(port.signed))
+
+
+def _function_reach(functions: list) -> dict[str, set[str]]:
+    """function name -> the user functions its body can call, transitively
+    (a recursive function reaches itself)."""
+    names = {f.name for f in functions}
+    direct = {
+        f.name: {c.name for c in (f.body.find(FunctionCall) if f.body is not None else ()) if c.name in names}
+        for f in functions
+    }
+    reach: dict[str, set[str]] = {}
+    for name, callees in direct.items():
+        seen: set[str] = set()
+        todo = list(callees)
+        while todo:
+            callee = todo.pop()
+            if callee not in seen:
+                seen.add(callee)
+                todo.extend(direct.get(callee, ()))
+        reach[name] = seen
+    return reach

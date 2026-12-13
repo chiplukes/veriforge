@@ -990,10 +990,12 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
 
     # ── Always-with-timing fallback ──────────────────────────────
 
-    def _schedule_always_with_timing(self) -> None:
-        """Start all always blocks with timing as coroutines."""
+    def _schedule_always_with_timing(self, *, event_controlled: bool) -> None:
+        """Start the always blocks with timing as coroutines: those with an
+        event control (``always @(...)``), or those without (``always #5``)."""
         for i, block in enumerate(self._always_timing_blocks):
-            self._start_always_coro(_coroutine_body(block), i)
+            if bool(block.sensitivity_list) == event_controlled:
+                self._start_always_coro(_coroutine_body(block), i)
 
     # -- CoroutineMixin hooks --------------------------------------------------
 
@@ -1056,12 +1058,22 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
             self._sim.settle_conts_keep_marks()
         self._sim.snapshot()
         self._has_drive_snapshot = True
+        # (Coroutine `always @(...)` blocks start first, waiting before
+        # anything has changed, as on reference: started after the initial
+        # blocks, `always @(negedge clk)` running as a coroutine -- for its
+        # `$fscanf` -- missed an initial block's `clk = 0` (ivtest pr2029336),
+        # and started after the refresh, which settles continuous assigns,
+        # `always @(c) #5 d = c;` took `assign c = a;`'s t=0 update for its
+        # starting value; time1/time3. An `always #10 ...` starts after the
+        # initial blocks, as on reference and Icarus: its delay ends after an
+        # initial block's `#10` (pr243).)
+        self._schedule_always_with_timing(event_controlled=True)
         self._sim.run_initials()  # (the natively compiled ones, first)
         if self._execute_initial_blocks():
             self._finish_requested = True
         if hasattr(self._sim, "refresh_data_snapshot"):
             self._sim.refresh_data_snapshot()
-        self._schedule_always_with_timing()
+        self._schedule_always_with_timing(event_controlled=False)
         self._bootstrapped = True
         return self._finish_requested
 
@@ -1121,12 +1133,9 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
             # Process all events at current time
             # (A `$finish` stops only its own process: the step's other events
             # and the delta loop below still run.)
-            events = self._pop_events_at(self._time)
-            self._coro_hold_nba()  # (the step's NBAs after all of its events)
-            for event in events:
-                if self._execute_event(event):
-                    self._stopped = True
-            self._coro_commit_held_nba()
+            # (The step's NBAs after all of its events.)
+            if self._coro_run_step_events(self._pop_events_at(self._time)):
+                self._stopped = True
 
             # The events' drive_signal() calls (e.g. the clock toggle) took
             # this step's pre-edge snapshot; the delta loop below consumes
@@ -1199,12 +1208,8 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
         # Process all events at this time
         # (A `$finish` stops only its own process: the step's other events
         # and the delta loop still run, then the simulation stops.)
-        events = self._pop_events_at(self._time)
-        self._coro_hold_nba()
-        for event in events:
-            if self._execute_event(event):
-                self._finish_requested = True
-        self._coro_commit_held_nba()
+        if self._coro_run_step_events(self._pop_events_at(self._time)):
+            self._finish_requested = True
 
         # Consume the snapshot: clear flag before the delta loop runs
         self._has_drive_snapshot = False

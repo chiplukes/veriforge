@@ -2931,10 +2931,10 @@ class _StmtEmittersMixin:
         # instead of falling through to `default` like every other engine.
         with self._expression_temporaries(pad, expr_setup):
             sel = self._emit_expr(stmt.expression, sel_w, signed_override=False)
-            if is_casex:
-                sel_mask = self._emit_expr_mask(stmt.expression)
-            else:
-                sel_mask = self._emit_mask_expr(stmt.expression, sel_w, signed_override=False)
+            # (casex/casez too: `_emit_expr_mask` has no concatenation case,
+            # so `{r[3:2], 2'b11}` with r x had no don't-care bits; ivtest
+            # pr2202846a.)
+            sel_mask = self._emit_mask_expr(stmt.expression, sel_w, signed_override=False)
 
         if any(len(item.values) > _MAX_INLINE_CASE_VALUES for item in stmt.items if not item.is_default):
             return expr_setup + self._emit_case_narrow_many_values(
@@ -2952,7 +2952,7 @@ class _StmtEmittersMixin:
                 for val_expr in item.values:
                     val = self._emit_expr(val_expr, sel_w, signed_override=False)
                     if is_casex:
-                        val_mask = self._emit_expr_mask(val_expr)
+                        val_mask = self._emit_mask_expr(val_expr, sel_w, signed_override=False)
                         # casex: don't-care bits = x/z in either operand
                         # match when (sel_val ^ item_val) & ~(sel_mask | item_mask) == 0
                         conds.append(f"(({sel}) ^ ({val})) & ~(({sel_mask}) | ({val_mask})) == 0")
@@ -3019,7 +3019,7 @@ class _StmtEmittersMixin:
                 for val_expr in item.values:
                     val = self._emit_expr(val_expr, sel_w, signed_override=False)
                     if is_casex:
-                        val_mask = self._emit_expr_mask(val_expr)
+                        val_mask = self._emit_mask_expr(val_expr, sel_w, signed_override=False)
                         conds.append(f"(({sel}) ^ ({val})) & ~(({sel_mask}) | ({val_mask})) == 0")
                     else:
                         val_mask = self._emit_mask_expr(val_expr, sel_w, signed_override=False)

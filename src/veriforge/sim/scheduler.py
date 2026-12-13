@@ -350,11 +350,16 @@ class Scheduler:  # cm:9a7f2c
 
         # Enum member constants from typedefs -- first, so a variable's
         # initializer can name one (`st_t s = RUN;` read x). A signal of the
-        # same name, written below, replaces it.
+        # same name, written below, replaces it; so does a parameter, written
+        # above (`localparam C = 4;` beside an imported enum's `C`: reference
+        # read the member, -2; ivtest br_gh224).
         from .elaborate import _build_enum_env  # noqa: PLC0415
 
         enum_env = _build_enum_env(module)
+        params = {p.name for p in module.parameters}
         for name, (val, width) in enum_env.items():
+            if name in params:
+                continue
             mask = (1 << width) - 1
             self.ctx.write_signal(name, Value(val & mask, width=width))
 
