@@ -722,13 +722,14 @@ class TestCompiledFailFast:
         # (the block was skipped, not compiled).
         assert "wait" not in code.lower().split("def ")[0]  # not in the module header area
 
-    def test_disable_statement_raises(self):
-        """DisableStatement is unsupported — must raise, not emit pass."""
+    def test_disable_statement_routes_to_reference(self):
+        """A block with a `disable` lower_disable left (of another process's
+        block) runs on the reference executor, which tracks the blocks each
+        process is inside: it is not compiled."""
         from veriforge.model.statements import DisableStatement
 
-        stmt = DisableStatement("some_block")
-        with pytest.raises(NotImplementedError, match="DisableStatement"):
-            self._codegen(_make_module_with_stmt(stmt))
+        code = CythonCodegen().generate(_make_module_with_stmt(DisableStatement("some_block")))
+        assert "some_block" not in code
 
     def test_event_trigger_routes_to_reference(self):
         """A block with `-> e` runs on the reference executor (as a block with a wait does), not compiled."""

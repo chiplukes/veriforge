@@ -3544,13 +3544,13 @@
   "chapter-9/9.6.2--disable_other": {
    "parse": null,
    "modules": {
-    "fork_tb": "error"
+    "fork_tb": "agree"
    }
   },
   "chapter-9/9.6.3--disable_fork": {
    "parse": null,
    "modules": {
-    "fork_tb": "error"
+    "fork_tb": "agree"
    }
   },
   "chapter-9/9.7--process_cls_await": {

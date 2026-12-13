@@ -249,9 +249,14 @@ def ivtest_oracle(corpus: Path, test: IvTest) -> dict | None:
     return {"gold": lines, "unordered": test.unordered}
 
 
-def oracle_passes(oracle: dict, display: list[str]) -> bool:
-    """Whether an engine's ``$display`` output passes an `ivtest_oracle`."""
-    lines = "\n".join(display).splitlines()
+def oracle_passes(oracle: dict, display: list[str], line_open: bool = False) -> bool:
+    """Whether an engine's ``$display`` output passes an `ivtest_oracle`;
+    *line_open*: the last entry is a `$write` line still in progress
+    (``Trace.display_open``)."""
+    # (Each closed entry is a line: one ending in a newline, `$display("...\n")`,
+    # adds an empty line, which `splitlines` drops at the end; an open one,
+    # `$write("...\n")`, adds none.)
+    lines = ("\n".join(display) + ("" if line_open or not display else "\n")).splitlines()
     if oracle["gold"] is None:
         return any(re.fullmatch(r"\s*passed\s*", ln, re.I) for ln in lines)
     gold = list(oracle["gold"])
@@ -554,7 +559,7 @@ def compare(job: dict) -> dict:
             traces[engine] = pickle.load(f)  # noqa: S301
     engines = list(job["traces"])
     oracle = job.get("oracle")
-    gold = {e: oracle_passes(oracle, traces[e].display) for e in engines} if oracle else None
+    gold = {e: oracle_passes(oracle, traces[e].display, traces[e].display_open) for e in engines} if oracle else None
     extra = {"gold": gold} if oracle else {}
     if not job.get("reference_ok", True):
         return {"mismatches": {}, **extra}

@@ -42,7 +42,7 @@ from veriforge.model.statements import (
     WhileLoop,
 )
 from veriforge.sim.evaluator import EvalContext
-from veriforge.sim.executor import DisableBlock, StopExecution, StatementExecutor, SuspendExecution
+from veriforge.sim.executor import StopExecution, StatementExecutor, SuspendExecution
 from veriforge.sim.value import Value
 
 
@@ -514,15 +514,20 @@ class TestDisable:
         assert ctx.read_signal("x") == 1  # stopped after first assign
 
     def test_disable_propagates(self, ex, ctx):
-        """Disable for a non-matching block propagates upward."""
-        block = SeqBlock(
-            [
-                DisableStatement("outer"),
-            ],
-            name="inner",
+        """Disable of an enclosing block leaves the inner one and the rest of the outer one."""
+        inner = SeqBlock(
+            [DisableStatement("outer"), BlockingAssign(Identifier("x"), Literal(2, width=8))], name="inner"
         )
-        with pytest.raises(DisableBlock):
-            ex.execute(block, ctx)
+        block = SeqBlock([inner, BlockingAssign(Identifier("x"), Literal(3, width=8))], name="outer")
+        ex.execute(BlockingAssign(Identifier("x"), Literal(1, width=8)), ctx)
+        ex.execute(block, ctx)
+        assert ctx.read_signal("x") == 1
+
+    def test_disable_of_an_inactive_block_does_nothing(self, ex, ctx):
+        """(IEEE 1364 11: no process is inside it.)"""
+        block = SeqBlock([DisableStatement("elsewhere"), BlockingAssign(Identifier("x"), Literal(2, width=8))])
+        ex.execute(block, ctx)
+        assert ctx.read_signal("x") == 2
 
 
 # ── System Tasks ──────────────────────────────────────────────────────

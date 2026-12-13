@@ -344,6 +344,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
         "_codegen",
         "_combo_bootstrapped",
         "_compiler",
+        "_coro_disabled",
         "_coro_waits",
         "_event_queue",
         "_event_seq",
@@ -391,6 +392,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
         self._initial_blocks: list = []
         self._initial_coroutines: dict[int, object] = {}
         self._coro_waits: dict[tuple[str, int], tuple[dict, dict]] = {}
+        self._coro_disabled: dict[tuple[str, int], str] = {}
         self._initial_sync_names: dict[int, set[str] | None] = {}
 
         # Always-with-timing coroutine support

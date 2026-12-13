@@ -15,6 +15,10 @@ Before this, none ran such a task: the reference executor ran the body
 outside the process's coroutine, so the first wait ended the process
 silently, and vm, vm-fast and compiled raised ``SuspendExecution``.
 
+A task some ``disable`` names is inlined as a block named like it (``begin
+... begin : t <t's body> end ... end``), so that ``disable t`` from another
+process stops the process inside it.
+
 A task that waits and calls itself (directly or not) cannot be inlined and
 is rejected. Concurrent calls of one such task from two processes share its
 storage, as for a static task; an ``automatic`` one would need its own.
@@ -30,6 +34,7 @@ from veriforge.model.ports import PortDirection
 from veriforge.model.statements import (
     BlockingAssign,
     DelayControl,
+    DisableStatement,
     EventControl,
     EventTrigger,
     ParBlock,
@@ -123,7 +128,7 @@ def _make_static(module: Module, task: TaskDecl) -> None:
                 node.event = renames[node.event]
 
 
-def _inline_call(call: TaskEnable, task: TaskDecl) -> Statement:
+def _inline_call(call: TaskEnable, task: TaskDecl, *, named: bool) -> Statement:
     before: list[Statement] = []
     after: list[Statement] = []
     for i, port in enumerate(task.ports):
@@ -136,6 +141,10 @@ def _inline_call(call: TaskEnable, task: TaskDecl) -> Statement:
         if port.direction in (PortDirection.OUTPUT, PortDirection.INOUT):
             after.append(BlockingAssign(copy.deepcopy(arg), Identifier(storage.name), loc=call.loc))
     body = [copy.deepcopy(task.body)] if task.body is not None else []
+    if named:
+        # (A block named like the task, for `disable t` from another process
+        # while this one is inside it.)
+        body = [SeqBlock(statements=body, name=task.name, loc=call.loc)]
     return SeqBlock(statements=[*before, *body, *after], loc=call.loc)
 
 
@@ -150,13 +159,14 @@ def inline_timed_tasks(module: Module) -> Module:
         return module
     for task in timed.values():
         _make_static(module, task)
+    disabled = {node.target for node in module.walk() if isinstance(node, DisableStatement)}
     roots = [*module.initial_blocks, *module.always_blocks, *(t for t in module.tasks if t.name not in timed)]
     for _ in range(_MAX_DEPTH):
         replacements: dict[int, object] = {}
         for root in roots:
             for node in iter_nodes(root, set()):
                 if isinstance(node, TaskEnable) and node.task_name in timed:
-                    replacements[id(node)] = _inline_call(node, timed[node.task_name])
+                    replacements[id(node)] = _inline_call(node, timed[node.task_name], named=node.task_name in disabled)
         if not replacements:
             return module
         for root in roots:

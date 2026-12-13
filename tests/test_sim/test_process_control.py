@@ -281,15 +281,17 @@ def test_fork_in_a_function_runs_in_order(engine):
 
 
 @pytest.mark.parametrize("engine", ENGINES)
-def test_disable_fork_reports_what_is_unsupported(engine):
-    # (It parsed with an empty target and raised a bare DisableBlock; vm refused to build.)
+def test_disable_fork_stops_the_branch_still_running(engine):
+    # (It parsed with an empty target and raised a bare DisableBlock; vm
+    # refused to build; then every engine rejected it. See also
+    # test_disable_processes.py.)
     src = """\
 module tb; reg a = 0;
   initial begin fork #50 a = 1; #100 a = 0; join_any disable fork; end
+  initial #200 $display("%0t a=%b", $time, a);
 endmodule
 """
-    with pytest.raises(Exception, match=r"disable fork: .*not supported"):
-        _run(src, engine)
+    assert _run(src, engine) == ["200 a=1"]
 
 
 _ASSIGN_RACE = """\

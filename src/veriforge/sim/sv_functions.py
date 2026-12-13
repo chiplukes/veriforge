@@ -2716,7 +2716,9 @@ def lower_disable(module: Module) -> Module:  # noqa: PLR0915
     continue (``begin : brk for (...) ... disable brk; end``).
 
     A ``disable`` of a block another process runs (a fork branch's, another
-    ``initial``'s) is left alone; every engine still rejects it.
+    ``initial``'s) is left alone, as is one of a block with a fork that may
+    wait (disabling the block stops its branches too): the reference executor
+    runs them (`StatementExecutor._request_disable`).
     """
     from veriforge.model.statements import (  # noqa: PLC0415
         CaseStatement,
@@ -2771,12 +2773,20 @@ def lower_disable(module: Module) -> Module:  # noqa: PLR0915
     def block(stmt: Statement | None, scope: list[tuple[str, object]]) -> tuple[Statement | None, set[str]]:
         return walk(stmt, scope) if stmt is not None else (None, set())
 
+    def forks(owner: object) -> bool:
+        """Whether a fork that may wait runs inside block *owner*."""
+        return isinstance(owner, SeqBlock) and any(
+            isinstance(n, ParBlock) and any(_fork_branch_waits(b) for b in n.statements) for n in owner.walk()
+        )
+
     def walk(  # noqa: PLR0911, PLR0912
         stmt: Statement, scope: list[tuple[str, object]]
     ) -> tuple[Statement | None, set[str]]:
         if isinstance(stmt, DisableStatement):
             for name, owner in reversed(scope):
                 if name == stmt.target:
+                    if forks(owner):
+                        return stmt, set()
                     flag = flag_for(owner)
                     return BlockingAssign(Identifier(flag), Literal(1, width=1), loc=stmt.loc), {flag}
             return stmt, set()
@@ -2836,9 +2846,12 @@ def lower_disable(module: Module) -> Module:  # noqa: PLR0915
 
     for proc in _processes(module):
         proc.body = block(proc.body, [])[0] or proc.body
-    for task in module.tasks:
+    subprograms: list[TaskDecl | FunctionDecl] = [*module.tasks, *module.functions]
+    for task in subprograms:
         if task.body is not None:
-            # (`disable t` inside task `t` returns from it.)
+            # (`disable t` inside task `t` returns from it; a function's
+            # disables were left to compiled, which rejected them: ivtest
+            # disblock2, constfunc10.)
             body = SeqBlock([task.body])
             body.statements, _ = seq(body.statements, [(task.name, task)])
             own = flags.get(id(task))
@@ -2871,12 +2884,21 @@ def lower_fork_join(module: Module) -> Module:
     order). Limits: a fork started again while its branches still run (a
     ``join_none`` in a loop) runs each branch once; a fork inside a task or
     function runs its branches in order (they would read its locals).
+
+    ``disable``: a branch is wrapped in a block named like each named block
+    around its fork that some ``disable`` names (the fork's own name
+    included), so that disabling the block also stops the branches it
+    started (IEEE 1364 11; the reference executor tracks the blocks each
+    process is inside, `StatementExecutor.process_coroutine`); and ``disable
+    fork`` becomes a disable of a block ``__vf_forks<k>`` wrapping every
+    branch started (at any depth) by the process or branch it is in.
     """
     from veriforge.model.behavioral import InitialBlock  # noqa: PLC0415
     from veriforge.model.expressions import BinaryOp  # noqa: PLC0415
     from veriforge.model.statements import (  # noqa: PLC0415
         CaseStatement,
         DelayControl,
+        DisableStatement,
         EventControl,
         ForeverLoop,
         ForLoop,
@@ -2892,6 +2914,8 @@ def lower_fork_join(module: Module) -> Module:
 
     if not any(isinstance(n, ParBlock) for n in module.walk()):
         return module
+    disabled = {n.target for n in module.walk() if isinstance(n, DisableStatement)}
+    forks_blocks = [sum(1 for v in module.variables if v.name.startswith("__vf_forks"))]
     int32 = Range(Literal(31, width=32), Literal(0, width=32))
     counter = [sum(1 for v in module.variables if v.name.startswith("__vf_fork") and v.name.endswith("_go"))]
     new_blocks: list[InitialBlock] = []
@@ -2902,10 +2926,16 @@ def lower_fork_join(module: Module) -> Module:
         )
         return Identifier(name)
 
-    def lower_fork(stmt: ParBlock, processes: bool) -> Statement:
+    def wrap(branch: Statement, names: tuple[str, ...]) -> Statement:
+        for name in reversed(names):
+            branch = SeqBlock([branch], name=name, loc=branch.loc)
+        return branch
+
+    def lower_fork(stmt: ParBlock, processes: bool, around: tuple[str, ...]) -> Statement:
         branches = list(stmt.statements)
         if not processes or (stmt.join == "join" and not any(_fork_branch_waits(b) for b in branches)):
             return SeqBlock(branches, local_vars=stmt.local_vars, name=stmt.name, loc=stmt.loc)
+        branches = [wrap(b, around) for b in branches]
         counter[0] += 1
         k = counter[0]
         go = integer(f"__vf_fork{k}_go")
@@ -2933,28 +2963,61 @@ def lower_fork_join(module: Module) -> Module:
             parent.append(WaitStatement(cond, None, loc=stmt.loc))
         return SeqBlock(parent, local_vars=stmt.local_vars, name=stmt.name, loc=stmt.loc)
 
-    def lower(stmt: Statement | None, processes: bool) -> Statement | None:  # noqa: PLR0912
+    def disables_fork(stmt: Statement | None) -> bool:
+        """Whether *stmt* has a ``disable fork`` outside the forks in it."""
+        if stmt is None or isinstance(stmt, ParBlock):
+            return False
+        if isinstance(stmt, DisableStatement):
+            return stmt.target == "fork"
+        return any(disables_fork(child) for child in stmt._child_nodes() if isinstance(child, Statement))
+
+    def scope_of(stmt: Statement | None) -> str | None:
+        """The block wrapping every branch the process or branch *stmt*
+        starts, if it has a ``disable fork``."""
+        if not disables_fork(stmt):
+            return None
+        forks_blocks[0] += 1
+        name = f"__vf_forks{forks_blocks[0]}"
+        # (A marker, so that another run of the pass numbers on.)
+        module.variables.append(Variable(name, kind=VariableKind.REG, initial_value=Literal(0, width=1)))
+        return name
+
+    def lower(  # noqa: PLR0912
+        stmt: Statement | None, processes: bool, around: tuple[str, ...], scopes: tuple[str | None, ...]
+    ) -> Statement | None:
+        """*around*: the names some ``disable`` names of the blocks around
+        *stmt* (in its process and the processes that started it); *scopes*:
+        the children blocks of the process and the branches *stmt* is in."""
         if stmt is None:
             return None
-        if isinstance(stmt, (SeqBlock, ParBlock)):
-            stmt.statements = [lower(s, processes) or s for s in stmt.statements]
-            return lower_fork(stmt, processes) if isinstance(stmt, ParBlock) else stmt
+        if isinstance(stmt, DisableStatement) and stmt.target == "fork" and processes and scopes[-1] is not None:
+            return DisableStatement(scopes[-1], loc=stmt.loc)
+        if isinstance(stmt, ParBlock):
+            inner = (*around, stmt.name) if stmt.name and stmt.name in disabled else around
+            for i, s in enumerate(stmt.statements):
+                stmt.statements[i] = lower(s, processes, inner, (*scopes, scope_of(s) if processes else None)) or s
+            ancestors = tuple(name for name in scopes if name is not None)
+            return lower_fork(stmt, processes, inner + ancestors)
+        if isinstance(stmt, SeqBlock):
+            inner = (*around, stmt.name) if stmt.name and stmt.name in disabled else around
+            stmt.statements = [lower(s, processes, inner, scopes) or s for s in stmt.statements]
+            return stmt
         if isinstance(stmt, IfStatement):
-            stmt.then_body = lower(stmt.then_body, processes)
-            stmt.else_body = lower(stmt.else_body, processes)
+            stmt.then_body = lower(stmt.then_body, processes, around, scopes)
+            stmt.else_body = lower(stmt.else_body, processes, around, scopes)
         elif isinstance(stmt, CaseStatement):
             for item in stmt.items:
-                item.body = lower(item.body, processes)
+                item.body = lower(item.body, processes, around, scopes)
         elif isinstance(stmt, (ForLoop, WhileLoop, ForeverLoop, RepeatLoop, WaitStatement, DelayControl, EventControl)):
-            stmt.body = lower(stmt.body, processes)
+            stmt.body = lower(stmt.body, processes, around, scopes)
         return stmt
 
     for block in _processes(module):
-        block.body = lower(block.body, True) or block.body
+        block.body = lower(block.body, True, (), (scope_of(block.body),)) or block.body
     for task in module.tasks:
-        task.body = lower(task.body, False)
+        task.body = lower(task.body, False, (), (None,))
     for function in module.functions:  # (a function can't suspend: its forks run in order)
-        function.body = lower(function.body, False)
+        function.body = lower(function.body, False, (), (None,))
     module.initial_blocks.extend(new_blocks)
     return module
 

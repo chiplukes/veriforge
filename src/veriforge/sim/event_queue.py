@@ -7,10 +7,12 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from veriforge.model.expressions import Identifier, Literal
 
-from .executor import StopExecution
+from .executor import DisableBlock, StopExecution
 from .value import Value
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
+
     from veriforge.model.behavioral import AlwaysBlock
     from veriforge.model.statements import Statement
 
@@ -68,6 +70,8 @@ class CoroutineMixin:  # cm:f1d5b8
     - ``_always_timing_coroutines: dict[int, tuple[Generator | None, object]]``
     - ``_coro_waits: dict[tuple[str, int], tuple[dict, dict]]`` (empty): coroutines
       suspended on ``@(...)``/``wait``, see ``_coro_poll_waits``
+    - ``_coro_disabled: dict[tuple[str, int], str]`` (empty): coroutines to
+      resume out of a block another one disabled, see ``_coro_apply_disables``
     - ``_ref_executor``: reference ``StatementExecutor``
     - ``_ref_ctx``: reference ``EvalContext``
     - ``_event_queue``: from ``EventQueueMixin``
@@ -226,13 +230,50 @@ class CoroutineMixin:  # cm:f1d5b8
         """Return signal names for targeted sync of initial blocks, or None for full sync. Default: None."""
         return None
 
+    # -- disable -----------------------------------------------------------
+
+    def _coro_step(self, key: tuple[str, int], coro: Generator) -> object:
+        """Run coroutine *key* to its next suspension -- out of the block
+        another process disabled, if one did (`_coro_apply_disables`) -- and
+        then apply the disables it ran."""
+        disabled = self._coro_disabled  # type: ignore[attr-defined]
+        try:
+            if key in disabled:
+                target = disabled.pop(key)
+                self._coro_cancel_wakes(key)  # (its wake from `_coro_apply_disables`, if this run came first)
+                return coro.throw(DisableBlock(target))
+            return next(coro)
+        finally:
+            if self._ref_executor._disables:  # type: ignore[attr-defined]
+                self._coro_apply_disables()
+
+    def _coro_apply_disables(self) -> None:
+        """Resume each coroutine a ``disable`` left inside a block it names
+        (`StatementExecutor.take_disables`), at this time, out of that block;
+        its delay or event wait is cancelled. (As `Scheduler._apply_disables`.)"""
+        disabled = self._coro_disabled  # type: ignore[attr-defined]
+        for key, target in self._ref_executor.take_disables():  # type: ignore[attr-defined]
+            if not isinstance(key, tuple) or key in disabled:
+                continue
+            self._coro_cancel_wakes(key)
+            disabled[key] = target
+            self._schedule_event(self.time, (f"{key[0]}_coro", key[1]))  # type: ignore[attr-defined]
+
+    def _coro_cancel_wakes(self, key: tuple[str, int]) -> None:
+        self._coro_waits.pop(key, None)  # type: ignore[attr-defined]
+        payload = (f"{key[0]}_coro", key[1])
+        queue = self._event_queue  # type: ignore[attr-defined]
+        if any(event.payload == payload for event in queue):
+            queue[:] = [event for event in queue if event.payload != payload]
+            heapq.heapify(queue)
+
     def _run_initial_coro(self, body: object, proc_id: int) -> bool:
         """Start an initial block as a coroutine. Returns True if $finish."""
         names = self._coro_get_initial_sync_names(proc_id)
         self._coro_sync_in(names)
-        coro = self._ref_executor.execute_coroutine(body, self._ref_ctx)
+        coro = self._ref_executor.process_coroutine(body, self._ref_ctx, ("initial", proc_id))
         try:
-            suspend = next(coro)
+            suspend = self._coro_step(("initial", proc_id), coro)
             self._coro_flush_nba()
             self._coro_sync_out(names)
             self._initial_coroutines[proc_id] = coro
@@ -258,7 +299,7 @@ class CoroutineMixin:  # cm:f1d5b8
         names = self._coro_get_initial_sync_names(proc_id)
         self._coro_sync_in(names)
         try:
-            suspend = next(coro)
+            suspend = self._coro_step(("initial", proc_id), coro)
             self._coro_flush_nba()
             self._coro_sync_out(names)
             self._coro_post_resume()
@@ -281,9 +322,9 @@ class CoroutineMixin:  # cm:f1d5b8
         """Start an always block with timing as a coroutine."""
         names = self._coro_get_sync_names(proc_id)
         self._coro_sync_in(names)
-        coro = self._ref_executor.execute_coroutine(body, self._ref_ctx)
+        coro = self._ref_executor.process_coroutine(body, self._ref_ctx, ("always", proc_id))
         try:
-            suspend = next(coro)
+            suspend = self._coro_step(("always", proc_id), coro)
             self._coro_flush_nba()
             self._coro_sync_out(names)
             self._always_timing_coroutines[proc_id] = (coro, body)
@@ -315,12 +356,12 @@ class CoroutineMixin:  # cm:f1d5b8
 
         if coro is None:
             self._coro_sync_in(names)
-            coro = self._ref_executor.execute_coroutine(body, self._ref_ctx)
+            coro = self._ref_executor.process_coroutine(body, self._ref_ctx, ("always", proc_id))
         else:
             self._coro_sync_in(names)
 
         try:
-            suspend = next(coro)
+            suspend = self._coro_step(("always", proc_id), coro)
             self._coro_flush_nba()
             self._coro_sync_out(names)
             self._always_timing_coroutines[proc_id] = (coro, body)

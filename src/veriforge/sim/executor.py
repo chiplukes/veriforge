@@ -104,21 +104,20 @@ def _wait_events(condition: Expression) -> list[SensitivityEdge]:
 
 
 class DisableBlock(Exception):
-    """Raised by 'disable' statement to exit a named block.
+    """Raised by a ``disable`` statement to exit a named block.
 
-    `sv_functions.lower_disable` has already turned every disable of an
-    enclosing block or task into flags; one that still gets here is caught by
-    a named block of the calling stack (a task disabling its caller's block),
-    or escapes with the message below.
+    `sv_functions.lower_disable` has already turned most disables of an
+    enclosing block or task into flags. One that still gets here is raised in
+    its own process only when that process is inside the block
+    (`StatementExecutor._request_disable`), and caught by the block. A
+    scheduler throws it into each other process inside the block
+    (`StatementExecutor.take_disables`).
     """
 
     __slots__ = ("target",)
 
     def __init__(self, target: str) -> None:
-        super().__init__(
-            f"disable {target}: no block or task named {target!r} is active in this process "
-            "(`disable fork` and disabling another process's block are not supported)"
-        )
+        super().__init__(f"disable {target}: escaped every block of its process")
         self.target = target
 
 
@@ -192,6 +191,8 @@ class StatementExecutor:  # cm:c2f9a1
     """
 
     __slots__ = (
+        "_blocks",
+        "_disables",
         "_dump_ctl",
         "_dump_request",
         "_dump_session",
@@ -199,7 +200,9 @@ class StatementExecutor:  # cm:c2f9a1
         "_monitor",
         "_monitor_last",
         "_monitor_on",
+        "_process_blocks",
         "_strobes",
+        "_sync_blocks",
         "_task_map",
         "_vcd_filename",
         "_write_buffer",
@@ -246,6 +249,71 @@ class StatementExecutor:  # cm:c2f9a1
         self.plusargs: list[str] = []
         # $fopen's files (sim/file_io.py).
         self.files = FileTable()
+        # Cross-process `disable` (`_request_disable`): the named blocks (and
+        # inlined timed tasks) each coroutine started by `process_coroutine`
+        # is inside, innermost last, by its scheduler key; the list of the one
+        # running now (None outside them); the blocks `execute` is inside; and
+        # the (key, block) pairs of the other processes to disable.
+        self._process_blocks: dict[object, list[str]] = {}
+        self._blocks: list[str] | None = None
+        self._sync_blocks: list[str] = []
+        self._disables: list[tuple[object, str]] = []
+
+    # cm:4e7d21
+    def process_coroutine(
+        self, body: Statement, ctx: EvalContext, key: object
+    ) -> Generator[SuspendExecution, None, None]:
+        """`execute_coroutine` of a process's *body*, as the process *key*
+        (any hashable a scheduler names the process by): the named blocks it
+        is inside are tracked for `disable` from another process. Throwing
+        `DisableBlock` into the returned generator makes the process leave
+        that block and run on to its next suspension."""
+        stack: list[str] = []
+        self._process_blocks[key] = stack
+        return self._run_process(self.execute_coroutine(body, ctx), stack, key)
+
+    def _run_process(
+        self, gen: Generator[SuspendExecution, None, None], stack: list[str], key: object
+    ) -> Generator[SuspendExecution, None, None]:
+        exc: DisableBlock | None = None
+        try:
+            while True:
+                outer = self._blocks
+                self._blocks = stack
+                try:
+                    item = gen.throw(exc) if exc is not None else next(gen)
+                except StopIteration:
+                    return
+                finally:
+                    self._blocks = outer
+                exc = None
+                try:
+                    yield item
+                except DisableBlock as e:
+                    exc = e
+        finally:
+            if self._process_blocks.get(key) is stack:
+                del self._process_blocks[key]
+
+    def _request_disable(self, target: str) -> bool:
+        """``disable target``: queue every other process inside the block
+        *target* (`take_disables`); True if this one is inside it too (the
+        caller then raises `DisableBlock`). A block no process is inside is
+        a no-op (IEEE 1364 11)."""
+        own = self._blocks
+        for key, stack in self._process_blocks.items():
+            if stack is not own and target in stack:
+                self._disables.append((key, target))
+        return (own is not None and target in own) or target in self._sync_blocks
+
+    def take_disables(self) -> list[tuple[object, str]]:
+        """The (process key, block) pairs queued by ``disable`` statements
+        since the last call: the scheduler cancels each process's wait and
+        resumes it by throwing ``DisableBlock(block)`` into it, at the current
+        time."""
+        out = self._disables
+        self._disables = []
+        return out
 
     def execute(self, stmt: Statement, ctx: EvalContext) -> None:  # noqa: PLR0911, PLR0912, PLR0915
         """Execute a statement tree, mutating ctx."""
@@ -299,13 +367,21 @@ class StatementExecutor:  # cm:c2f9a1
 
         # -- Sequential block (begin...end) ------------------------
         if stype is SeqBlock:
+            name = stmt.name
+            if not name:
+                for s in stmt.statements:
+                    self.execute(s, ctx)
+                return
+            self._sync_blocks.append(name)
             try:
                 for s in stmt.statements:
                     self.execute(s, ctx)
             except DisableBlock as e:
-                if stmt.name and e.target == stmt.name:
+                if e.target == name:
                     return  # exit this block
                 raise
+            finally:
+                self._sync_blocks.pop()
             return
 
         # -- Parallel block (fork...join) --------------------------
@@ -444,7 +520,9 @@ class StatementExecutor:  # cm:c2f9a1
 
         # -- Disable statement -------------------------------------
         if stype is DisableStatement:
-            raise DisableBlock(stmt.target)
+            if self._request_disable(stmt.target):
+                raise DisableBlock(stmt.target)
+            return
 
         # -- Event trigger (-> event) ------------------------------
         if stype is EventTrigger:
@@ -517,13 +595,20 @@ class StatementExecutor:  # cm:c2f9a1
 
         # -- Sequential block (begin...end) ------------------------
         if stype is SeqBlock:
+            name = stmt.name
+            stack = self._blocks if name else None
+            if stack is not None:
+                stack.append(name)
             try:
                 for s in stmt.statements:
                     yield from self.execute_coroutine(s, ctx)
             except DisableBlock as e:
-                if stmt.name and e.target == stmt.name:
+                if name and e.target == name:
                     return
                 raise
+            finally:
+                if stack is not None:
+                    stack.pop()
             return
 
         # -- Parallel block (fork...join) --------------------------
@@ -663,7 +748,9 @@ class StatementExecutor:  # cm:c2f9a1
 
         # -- Disable statement -------------------------------------
         if stype is DisableStatement:
-            raise DisableBlock(stmt.target)
+            if self._request_disable(stmt.target):
+                raise DisableBlock(stmt.target)
+            return
 
         # -- Event trigger (-> event) ------------------------------
         if stype is EventTrigger:

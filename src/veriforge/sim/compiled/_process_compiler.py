@@ -30,6 +30,7 @@ from veriforge.model.expressions import (
 from veriforge.model.statements import (
     CaseStatement,
     DelayControl,
+    DisableStatement,
     EventControl,
     EventTrigger,
     ForeverLoop,
@@ -1886,7 +1887,9 @@ class _ProcessCompilerMixin:
         ($strobe, $monitor, file output, ...): its always block then runs on
         the reference executor, as a timed one does (the task used to be
         silently skipped). An event trigger (``-> e``) too: compiled code has
-        none, and the design was refused (ivtest br_gh508a)."""
+        none, and the design was refused (ivtest br_gh508a); and a
+        ``disable`` `lower_disable` left (of another process's block: the
+        reference executor tracks the blocks each process is inside)."""
         if stmt is None:
             return False
         from veriforge.sim.executor import VALUE_SYSTEM_FUNCTIONS  # noqa: PLC0415
@@ -1894,7 +1897,7 @@ class _ProcessCompilerMixin:
         return any(
             (isinstance(node, SystemTaskCall) and node.task_name.lower() not in _ProcessCompilerMixin._NATIVE_TASKS)
             or (isinstance(node, FunctionCall) and node.name.lower() in VALUE_SYSTEM_FUNCTIONS)
-            or isinstance(node, EventTrigger)
+            or isinstance(node, (EventTrigger, DisableStatement))
             for node in stmt.walk()
         )
 

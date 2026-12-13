@@ -128,6 +128,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
         "_const_c_val",
         "_const_c_width",
         "_continuous_procs",
+        "_coro_disabled",
         "_coro_sync_names",
         "_coro_waits",
         "_cy_ctx",
@@ -237,6 +238,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
         self._ref_ctx: EvalContext | None = None
         self._initial_coroutines: dict[int, object] = {}
         self._coro_waits: dict[tuple[str, int], tuple[dict, dict]] = {}
+        self._coro_disabled: dict[tuple[str, int], str] = {}
         self._always_timing_coroutines: dict[int, object] = {}
         # Coroutine sync optimization: proc_id → signal names, or None for full sync
         self._coro_sync_names: dict[int, set[str] | None] = {}

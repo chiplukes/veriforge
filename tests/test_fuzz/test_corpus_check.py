@@ -331,6 +331,14 @@ def test_ivtest_oracle(cc, tmp_path):
     assert not cc.oracle_passes(oracle, ["x = 1", "y = 2", "extra"])
     assert not cc.oracle_passes(oracle, ["y = 2", "x = 1"])
     assert cc.oracle_passes({**oracle, "unordered": True}, ["y = 2", "x = 1"])
+    # (A closed last line ending in a newline, `$display("y = 2\n")`, printed
+    # an empty line after it; an open one, `$write("y = 2\n")`, did not.)
+    blank = {"gold": ["x = 1", "y = 2", ""], "unordered": False}
+    assert cc.oracle_passes(blank, ["x = 1", "y = 2\n"])
+    assert not cc.oracle_passes(blank, ["x = 1", "y = 2\n"], line_open=True)
+    assert cc.oracle_passes(oracle, ["x = 1", "y = 2\n"], line_open=True)
+    assert cc.oracle_passes(oracle, ["x = 1", "y = 2"], line_open=True)
+    assert cc.oracle_passes({"gold": [], "unordered": False}, [])
     assert cc.ivtest_oracle(tmp_path, cc.IvTest("normal", "ivltests", [], gold="sorry.gold")) is None
     passed = cc.ivtest_oracle(tmp_path, cc.IvTest("normal", "ivltests", []))
     assert cc.oracle_passes(passed, ["a", " PASSED "]) and not cc.oracle_passes(passed, ["FAILED - PASSED?"])

@@ -132,6 +132,7 @@ class Trace:
     run_seconds: float = 0.0  # stimulus and sampling
     display: list[str] = field(default_factory=list)  # $display/$write output (record_testbench_trace)
     end_time: int | None = None  # the time a testbench run stopped at (record_testbench_trace)
+    display_open: bool = False  # the last `display` entry is a `$write` line still in progress
 
     def record(self, name: str, time: int, bits: str) -> None:
         ch = self.changes.setdefault(name, [])
@@ -290,7 +291,9 @@ def record_testbench_trace(
                 break
     except Exception as exc:  # noqa: BLE001 -- the failure is part of the result
         trace.error = f"{type(exc).__name__}: {exc}"
-    trace.display = list(sim.display_output)
+    log = sim.display_output
+    trace.display = list(log)
+    trace.display_open = bool(getattr(log, "line_open", False))
     trace.end_time = sim.time_ticks
     trace.run_seconds = time.perf_counter() - t_run
     return trace

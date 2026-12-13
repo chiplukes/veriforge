@@ -70,6 +70,12 @@ class DisplayLog(list):
         self.listeners: list[Callable[[int, str, str], None]] = []
         self._line_open = False
 
+    @property
+    def line_open(self) -> bool:
+        """Whether the last entry is a ``$write`` line still in progress: no
+        newline has been printed after its text yet."""
+        return self._line_open
+
     def append(self, text: str) -> None:  # type: ignore[override]
         # A `$write` (WRITE_MARK) is a line in progress: shown as the last
         # entry, and the next text continues it.

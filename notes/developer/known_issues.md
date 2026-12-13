@@ -20,10 +20,17 @@ procedural `assign`/`deassign`/`force`/`release` and intra-assignment timing
 simulation, so all four engines run them the same way (Icarus-checked,
 `test_process_control.py`, `test_intra_assignment_timing.py`). Not covered:
 
-- `disable` of a block another process is running (a fork branch's, another
-  `initial`'s; sv-tests 9.6.2 `disable_other`), `disable fork`, `wait fork`:
-  every engine stops with the same `DisableBlock` message when one runs (vm
-  runs the process on the reference executor).
+- `wait fork` is not supported. (`disable` of a block another process is
+  inside and `disable fork` run on every engine since 2026-12-13: the
+  reference executor tracks the blocks each coroutine is inside, and vm and
+  compiled run the processes involved on it; `test_disable_processes.py`.)
+- `disable fork` follows IEEE 1800 9.6.3 where Icarus differs: it stops
+  every descendant (Icarus leaves grandchildren running), and in a task
+  inlined into its caller (one that waits) it stops the caller's other
+  branches too (Icarus runs the task as a thread of its own).
+- A `disable` of a block or task named in several instances, or a task
+  running in two processes at once, stops every process inside a block of
+  that name in the flattened module.
 - A fork started again while its branches still run (`join_none` in a loop
   at one time) runs each branch once. Forks inside tasks and functions run
   their branches in order.
@@ -300,9 +307,6 @@ found these; each needs its own fix:
   `always` (both are `COMBINATIONAL` with an empty list), so
   `timed_always_body` can't give it its event control back. An explicit
   list (`@(posedge clk)`, `@(a or b)`) is fine since 2026-11-27.
-- **`disable` of a sibling fork branch's block** is rejected on every
-  engine (pr540c; it passed by accident before 2026-11-27, when its
-  `always @(cmd)` never ran).
 - **x and z share one encoding**, so `case` matches `4'b1x0z` against
   `4'b1x0x` and `casez` treats x as don't-care too.
 - **`` `unconnected_drive pull0/pull1 ``** is not modeled: a floating input
@@ -334,8 +338,8 @@ found these; each needs its own fix:
 - **Reals**: `$itor` of a wide value, `-0`, `inf`, `%G` (several gold diffs).
 - **Range-expression widths** are computed in unbounded integers, not at the
   operands' width (pr3149494).
-- **compiled only**: `disable`, `->` and hierarchical targets in some
-  compiled-only contexts.
+- **compiled only**: `->` and hierarchical targets in some compiled-only
+  contexts.
 - **vm**: the 100,000-iteration loop limit (array4, array_size, pow_reg_*),
   the delta-cycle limit (br1000).
 - **reference and compiled**: tri2, inout4, pr1444055. (task3.14D/E,

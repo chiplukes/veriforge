@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import heapq
 from enum import Enum, auto
-from collections.abc import Collection
+from collections.abc import Collection, Generator
 from typing import TYPE_CHECKING
 
 from veriforge.model.assignments import ContinuousAssign
@@ -46,7 +46,7 @@ from ..semantics import var_width as _var_width
 from .evaluator import EvalContext, ExpressionEvaluator, _expr_signed
 from .sv_functions import is_two_state
 from .severity import WRITE_MARK, DisplayLog
-from .executor import StatementExecutor, StopExecution, SuspendExecution
+from .executor import DisableBlock, StatementExecutor, StopExecution, SuspendExecution
 from .event_queue import add_edge, edge_matches, timed_always_body
 from .trace import flush_dump, start_dump
 from .value import Value
@@ -222,8 +222,10 @@ class Scheduler:  # cm:9a7f2c
         "_combo_proc_set",
         "_combo_procs",
         "_continuous_procs",
+        "_disabled",
         "_edge_changed",
         "_edge_to_seq_procs",
+        "_event_timing_procs",
         "_event_waiting",
         "_finish_requested",
         "_initial_procs",
@@ -270,6 +272,9 @@ class Scheduler:  # cm:9a7f2c
         self._edge_to_seq_procs: dict[tuple[str, str], list[AlwaysProcess]] = {}
         self._seq_edge_names: set[str] = set()
         self._timing_procs: list[AlwaysProcess] = []  # always blocks with #delay/@event
+        # (Those of them with an event control, `always @(...) begin #2 ...`:
+        # started before the initial blocks, see `run`.)
+        self._event_timing_procs: list[AlwaysProcess] = []
         self._initial_procs: list[InitialProcess] = []
 
         # Signal → set of processes sensitive to it
@@ -285,6 +290,9 @@ class Scheduler:  # cm:9a7f2c
         # Each entry: (process, edge_dict, values) where edge_dict maps signal →
         # edge_type and values holds each signal's value when the process suspended.
         self._event_waiting: list[tuple[Process, dict[str, str], dict[str, Value]]] = []
+        # Processes another one disabled a block of, to resume by throwing
+        # `DisableBlock(block)` into them (`_apply_disables`).
+        self._disabled: dict[Process, str] = {}
 
         # Snapshot of all signals at the end of the previous run() call.
         # Used to detect external drive_signal() changes between run() calls
@@ -503,7 +511,8 @@ class Scheduler:  # cm:9a7f2c
         # Create always block processes
         for block in module.always_blocks:
             timing = _has_timing(block.body)
-            if timing and block.sensitivity_list:
+            event_controlled = timing and bool(block.sensitivity_list)
+            if event_controlled:
                 # (`always @(posedge clk) begin #1; ... end`: a coroutine
                 # waiting on its own event control -- see timed_always_body.)
                 block = AlwaysBlock(timed_always_body(block), keyword=block.keyword, loc=block.loc)
@@ -512,7 +521,7 @@ class Scheduler:  # cm:9a7f2c
             self._always_procs.append(proc)
             if timing and not block.sensitivity_list:
                 # always #5 clk = ~clk — timing-controlled, no sensitivity
-                self._timing_procs.append(proc)
+                (self._event_timing_procs if event_controlled else self._timing_procs).append(proc)
             elif block.sensitivity_type == SensitivityType.COMBINATIONAL:
                 # A flattened child's instance prefix (`u8` of `u8.w6`) isn't
                 # a signal; every write in that instance dirties it, which
@@ -620,7 +629,14 @@ class Scheduler:  # cm:9a7f2c
         3. Evaluate all continuous assigns at t=0
         4. Run the event loop: Active → NBA → Delta → Advance
         """
-        # Schedule initial blocks at t=0 (only on first call)
+        # Schedule initial blocks at t=0 (only on first call), after the timed
+        # `always @(...)` blocks: those wait on their event control before an
+        # initial block's `reset = 1` (as Icarus; it was missed, ivtest
+        # disable3.6A). An `always` with no event control starts after them
+        # (`always #10`, ivtest pr243).
+        for proc in self._event_timing_procs:
+            if proc.state == ProcessState.IDLE:
+                self.event_queue.schedule(0, proc)
         for proc in self._initial_procs:
             if proc.state == ProcessState.IDLE:
                 self.event_queue.schedule(0, proc)
@@ -930,6 +946,8 @@ class Scheduler:  # cm:9a7f2c
                 unwritten = [name for name in self_sens if name not in originals]
             try:
                 self._execute_process(proc)
+                if self.executor._disables:
+                    self._apply_disables()
             except StopExecution:
                 # $finish/$fatal stops this process at once, but the time
                 # step completes -- other processes triggered at this time
@@ -984,9 +1002,9 @@ class Scheduler:  # cm:9a7f2c
                 # Coroutine-style execution for always blocks with timing
                 proc.state = ProcessState.ACTIVE
                 if proc._coroutine is None:
-                    proc._coroutine = self.executor.execute_coroutine(proc.block.body, self.ctx)
+                    proc._coroutine = self.executor.process_coroutine(proc.block.body, self.ctx, proc)
                 try:
-                    suspend = next(proc._coroutine)
+                    suspend = self._resume(proc, proc._coroutine)
                     self._schedule_suspend(proc, suspend)
                 except StopIteration:
                     # Always blocks restart: create new coroutine and reschedule
@@ -1010,9 +1028,9 @@ class Scheduler:  # cm:9a7f2c
         if ptype is InitialProcess:
             proc.state = ProcessState.ACTIVE
             if proc._coroutine is None:
-                proc._coroutine = self.executor.execute_coroutine(proc.block.body, self.ctx)
+                proc._coroutine = self.executor.process_coroutine(proc.block.body, self.ctx, proc)
             try:
-                suspend = next(proc._coroutine)
+                suspend = self._resume(proc, proc._coroutine)
                 self._schedule_suspend(proc, suspend)
             except StopIteration:
                 proc.state = ProcessState.DONE
@@ -1022,6 +1040,36 @@ class Scheduler:  # cm:9a7f2c
         if hasattr(proc, "sig_name") and hasattr(proc, "value"):
             self.ctx.write_signal(proc.sig_name, proc.value)
             return
+
+    def _resume(self, proc: Process, coro: Generator[SuspendExecution, None, None]) -> SuspendExecution:
+        """Run *proc*'s coroutine to its next suspension: on, or out of the
+        block another process disabled (`_apply_disables`)."""
+        if not self._disabled or proc not in self._disabled:
+            return next(coro)
+        target = self._disabled.pop(proc)
+        self._cancel_wakes(proc)  # (its wake from `_apply_disables`, if this run came first)
+        return coro.throw(DisableBlock(target))
+
+    def _apply_disables(self) -> None:
+        """Resume each process a ``disable`` statement left inside a block it
+        names (`StatementExecutor.take_disables`), at this time, out of that
+        block: its delay or event wait is cancelled. (Every engine rejected a
+        ``disable`` of another process's block: a testbench stopping a
+        watchdog, ivtest sdw_dsbl, pr540.)"""
+        for proc, target in self.executor.take_disables():
+            if not isinstance(proc, Process) or proc in self._disabled:
+                continue
+            self._cancel_wakes(proc)
+            self._disabled[proc] = target
+            self.event_queue.schedule(self.time, proc)
+
+    def _cancel_wakes(self, proc: Process) -> None:
+        queue = self.event_queue._queue
+        if any(event.process is proc for event in queue):
+            queue[:] = [event for event in queue if event.process is not proc]
+            heapq.heapify(queue)
+        if any(entry[0] is proc for entry in self._event_waiting):
+            self._event_waiting = [entry for entry in self._event_waiting if entry[0] is not proc]
 
     def _schedule_suspend(self, proc: Process, suspend: SuspendExecution) -> None:
         """Schedule a process based on its suspension reason (delay or event)."""
