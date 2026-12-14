@@ -3410,7 +3410,7 @@
   "ivltests/br_gh330": {
    "parse": null,
    "modules": {
-    "naughty_module": "engine-error"
+    "naughty_module": "agree"
    }
   },
   "ivltests/br_gh337": {
@@ -3623,13 +3623,13 @@
   "ivltests/br_gh418": {
    "parse": null,
    "modules": {
-    "m": "engine-error"
+    "m": "agree"
    },
    "gold": {
     "reference": true,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/br_gh433": {
@@ -3852,7 +3852,7 @@
   "ivltests/br_gh531": {
    "parse": null,
    "modules": {
-    "top": "engine-error"
+    "top": "agree"
    },
    "gold": {
     "reference": false,
@@ -21661,13 +21661,13 @@
   "ivltests/sv_port_default12": {
    "parse": null,
    "modules": {
-    "test": "engine-error"
+    "test": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/sv_port_default2": {

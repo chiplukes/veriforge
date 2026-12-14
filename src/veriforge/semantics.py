@@ -772,6 +772,49 @@ def calls_user_function(expr: VerilogNode) -> bool:
     return any(isinstance(node, FunctionCall) and not node.name.startswith("$") for node in expr.walk())
 
 
+# cm:5e81d4
+def for_loop_only_indices(stmt: VerilogNode | None) -> set[str]:
+    """The variables *stmt* reads only as the index of a ``for`` loop that
+    sets them, inside that loop: left out of an ``always @*``'s implicit
+    sensitivity, as Icarus does. Two ``@*`` blocks sharing an index woke
+    each other on its writes (ivtest br1000: vm ran to the delta limit,
+    reference and compiled ran a block twice). A read before or after the
+    loop still counts, as in Icarus."""
+    from .model.statements import BlockingAssign, ForLoop, NonblockingAssign  # noqa: PLC0415
+
+    indices: set[str] = set()
+    read: set[str] = set()
+
+    def visit(node: VerilogNode, hidden: frozenset[str]) -> None:
+        if isinstance(node, Identifier):
+            if not node.hierarchy and node.name not in hidden:
+                read.add(node.name)
+            return
+        if isinstance(node, (BlockingAssign, NonblockingAssign)) and isinstance(node.lhs, Identifier):
+            visit(node.rhs, hidden)  # (a whole-variable target is no read)
+            return
+        if (
+            isinstance(node, ForLoop)
+            and isinstance(node.init, BlockingAssign)
+            and isinstance(node.init.lhs, Identifier)
+            and not node.init.lhs.hierarchy
+        ):
+            name = node.init.lhs.name
+            indices.add(name)
+            visit(node.init.rhs, hidden)
+            inner = hidden | {name}
+            for part in (node.condition, node.update, node.body):
+                if part is not None:
+                    visit(part, inner)
+            return
+        for child in node._child_nodes():  # noqa: SLF001
+            visit(child, hidden)
+
+    if stmt is not None:
+        visit(stmt, frozenset())
+    return indices - read
+
+
 def _s32(x: int) -> int:
     x &= 0xFFFFFFFF
     return x - (1 << 32) if x >> 31 else x

@@ -279,7 +279,10 @@ class Interpreter:  # cm:e3f1b4
         dirty = self.dirty
         prog_len = len(program)
         loop_limit = self.loop_limit
-        loop_iters = 0
+        # Iterations per loop (keyed by its backward jump's pc), as the
+        # reference executor counts each loop's run: an outer loop going
+        # round restarts the counts of the loops inside it.
+        loop_iters: dict[int, int] = {}
         pc = 0
 
         while pc < prog_len:
@@ -757,9 +760,14 @@ class Interpreter:  # cm:e3f1b4
 
             if op == Op.JUMP:
                 if arg1 <= pc - 1:
-                    loop_iters += 1
-                    if loop_iters > loop_limit:
-                        raise RuntimeError(f"Loop exceeded {loop_limit} iterations (backward jump at pc={pc - 1})")
+                    jump_pc = pc - 1
+                    n = loop_iters.get(jump_pc, 0) + 1
+                    if n > loop_limit:
+                        raise RuntimeError(f"Loop exceeded {loop_limit} iterations (backward jump at pc={jump_pc})")
+                    if len(loop_iters) > 1:
+                        for inner in [k for k in loop_iters if arg1 <= k < jump_pc]:
+                            del loop_iters[inner]
+                    loop_iters[jump_pc] = n
                 pc = arg1
                 continue
 

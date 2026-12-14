@@ -40,7 +40,7 @@ from veriforge.model.expressions import (
 from veriforge.model.statements import SensitivityEdge
 
 from ..semantics import const_int as _const_int
-from ..semantics import calls_user_function, iter_lhs_indices
+from ..semantics import calls_user_function, for_loop_only_indices, iter_lhs_indices
 from ..semantics import range_width as _range_width
 from ..semantics import var_width as _var_width
 from .evaluator import EvalContext, ExpressionEvaluator, _expr_signed
@@ -1967,8 +1967,10 @@ def _always_sensitivity(block: AlwaysBlock) -> tuple[set[str], dict[str, str]]:
         # @(*) -- every signal read in the body (IEEE 1364-2005 9.7.5),
         # including one it also writes: another process changing that wakes
         # it, its own change doesn't (see `_run_active_region`). Written
-        # signals used to be dropped from the set entirely.
+        # signals used to be dropped from the set entirely. Less a for
+        # loop's index read only in its loop (`for_loop_only_indices`).
         _collect_stmt_reads(block.body, signals)
+        signals -= for_loop_only_indices(block.body)
         return signals, edges
 
     # Explicit sensitivity list. (A level-only one, `@(a or b)`, is

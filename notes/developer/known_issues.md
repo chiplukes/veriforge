@@ -121,12 +121,13 @@ tasks that wait (`sim/timed_tasks.py`), void functions as statements, and
 functions in generate blocks or imported from packages work on every engine
 (`test_jumps_and_subprograms.py`). What remains:
 
-- A recursive function (`fact(n - 1)`) raises `RecursionError` on vm and
-  vm-fast. Reference and compiled are right (since 2026-12-12 compiled
-  saves each activation's arguments and locals around a re-entrant call;
-  ivtest recursive_func). Both stop at `semantics.MAX_CALL_DEPTH` (256)
-  nested activations of one function: the call past it returns x, where
-  Icarus recurses until the stack runs out.
+- A process (or continuous assign) calling a recursive function
+  (`fact(n - 1)`) runs on the reference executor on vm and vm-fast, which
+  inline functions (`NeedsReference`; it raised `RecursionError` before
+  2026-12-13; ivtest recursive_func); compiled saves each activation's
+  arguments and locals around a re-entrant call. Every engine stops at
+  `semantics.MAX_CALL_DEPTH` (256) nested activations of one function: the
+  call past it returns x, where Icarus recurses until the stack runs out.
 - A recursion through call statements (`func1();` calling `func2();`
   calling `func1();`, or a task calling itself) runs its processes on the
   reference executor on vm and compiled (`reference_subprograms`; ivtest
@@ -349,8 +350,11 @@ found these; each needs its own fix:
   operands' width (pr3149494).
 - **compiled only**: `->` and hierarchical targets in some compiled-only
   contexts.
-- **vm**: the 100,000-iteration loop limit (array4, array_size, pow_reg_*),
-  the delta-cycle limit (br1000).
+- **reference**: a variable an `always @*` reads, changed by another process
+  and back within its run (`i` of a second loop: 70 -> 0 ... -> 70), wakes
+  it on vm, vm-fast, compiled and Icarus, not on reference, which compares
+  a signal's value before and after a region's processes
+  (`Scheduler._run_active_region`).
 - **reference and compiled**: tri2, inout4, pr1444055. (task3.14D/E,
   task_omemw2, tern3, time1, time3, concat3 and concat4 were fixed
   2026-12-12; `tests/test_sim/test_ivtest_engine_disagreements.py`.)

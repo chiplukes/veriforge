@@ -56,7 +56,13 @@ from veriforge.model.statements import (
 )
 
 from ...semantics import const_int as _const_int
-from ...semantics import INTEGER_SYSTEM_FUNCTIONS, has_impure_call, literal_width, signed_memory_names
+from ...semantics import (
+    INTEGER_SYSTEM_FUNCTIONS,
+    for_loop_only_indices,
+    has_impure_call,
+    literal_width,
+    signed_memory_names,
+)
 from ..evaluator import evaluate_constant
 from ..event_queue import add_edge
 from ..file_io import FILE_FUNCTIONS as _FILE_FUNCTIONS
@@ -101,6 +107,22 @@ class NeedsReference(NotImplementedError):  # cm:a91f37
     The process is then run by the reference executor as a coroutine, like a
     process with timing controls (it used to stop the whole build).
     """
+
+
+def _reference_continuous_assign(assign: ContinuousAssign) -> CompiledProcess:
+    """A continuous assignment whose RHS the VM can't compile (a recursive
+    function call, `NeedsReference`), run by the reference executor as an
+    `always_comb` of a blocking assignment: once at time 0, then on each
+    change of an operand."""
+    block = AlwaysBlock(
+        BlockingAssign(assign.lhs, assign.rhs, loc=assign.loc),
+        sensitivity_type=SensitivityType.COMBINATIONAL,
+        keyword="always_comb",
+        loc=assign.loc,
+    )
+    proc = CompiledProcess(ProcessType.COMBINATIONAL, [instr(Op.PROC_END)], set(), source_block=block, has_timing=True)
+    proc.reference_only = True
+    return proc
 
 
 class CompiledProcess:
@@ -168,6 +190,7 @@ class Compiler:  # cm:8c1e4a
         "_const_cache",
         "_func_call_depth",
         "_function_map",
+        "_inlining",
         "_mem_signals",
         "_memory_bases",
         "_param_env",
@@ -428,6 +451,7 @@ class Compiler:  # cm:8c1e4a
         self._function_map: dict[str, object] = {f.name: f for f in module.functions}
         self._task_map: dict[str, object] = {t.name: t for t in module.tasks}
         self._func_call_depth: int = 0
+        self._inlining: set[str] = set()
         self._signed_memories = signed_memory_names(module)
         self._register_signals(module)
         self._compile_continuous_assigns(module)
@@ -886,7 +910,11 @@ class Compiler:  # cm:8c1e4a
             lhs_w = self._expr_width(assign.lhs)
             if isinstance(assign.lhs, Concatenation):
                 lhs_w = sum(self._concat_eval_widths(assign.lhs.parts, self._expr_width(assign.rhs)))
-            self._compile_expr(assign.rhs, program, width=lhs_w)
+            try:
+                self._compile_expr(assign.rhs, program, width=lhs_w)
+            except NeedsReference:
+                self.processes.append(_reference_continuous_assign(assign))
+                continue
             self._emit_sign_ext_if_needed(assign.rhs, assign.lhs, program)
             self._compile_store_lhs(assign.lhs, program, immediate=True, total_width=lhs_w)
             program.append(instr(Op.PROC_END))
@@ -2072,7 +2100,24 @@ class Compiler:  # cm:8c1e4a
         )
 
     def _compile_user_function(self, func, call: FunctionCall, program: list[tuple[int, int, int]]) -> None:
-        """Inline a user-defined function call at the call site."""
+        """Inline a user-defined function call at the call site. A recursive
+        call (the function is already being inlined) can't be: its process
+        runs on the reference executor, which has real activations (the
+        inlining never ended: RecursionError; ivtest recursive_func)."""
+        if func.name in self._inlining:
+            raise NeedsReference(
+                f"VM bytecode compiler: recursive function '{func.name}' runs on the reference executor"
+            )
+        depth = self._func_call_depth
+        self._inlining.add(func.name)
+        try:
+            self._inline_user_function(func, call, program)
+        finally:
+            self._inlining.discard(func.name)
+            self._func_call_depth = depth
+
+    def _inline_user_function(self, func, call: FunctionCall, program: list[tuple[int, int, int]]) -> None:
+        """`_compile_user_function`'s inlining."""
         from veriforge.model.functions import FunctionDecl
         from veriforge.model.ports import PortDirection
 
@@ -3674,7 +3719,10 @@ class Compiler:  # cm:8c1e4a
             # @(*) -- every signal read in the body, including one it also
             # writes (see `CompiledProcess.self_sens`); written signals used
             # to be dropped, so another process's change to one was missed.
+            # Less a for loop's index read only in its loop (Icarus; ivtest br1000).
             self._collect_stmt_signals(block.body, signals)
+            for name in for_loop_only_indices(block.body):
+                signals.discard(self.signal_map.get(name, -1))
             return signals, edges
 
         # Explicit sensitivity list (a level-only one too: see the reference

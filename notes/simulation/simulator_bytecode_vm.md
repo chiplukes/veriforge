@@ -327,7 +327,9 @@ Signed: `CMP_SLT`, `CMP_SLE`, `CMP_SGT`, `CMP_SGE`.
 `JUMP`, `JUMP_IF_ZERO`, `JUMP_IF_NONZERO`, `DUP`, `POP`, `NOP`.
 
 Backward `JUMP` instructions are guarded by a loop counter (default limit
-100,000 iterations) to prevent infinite loops.
+100,000 iterations) to prevent infinite loops. It counts per loop (keyed by
+the backward jump), as the reference executor does: an outer loop going
+round restarts the counts of the loops inside it.
 
 ### Memory Array Operations (5 opcodes)
 

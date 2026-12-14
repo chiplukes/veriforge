@@ -17,6 +17,7 @@ from collections.abc import Collection
 from typing import TYPE_CHECKING
 
 from veriforge.model.base import VerilogNode
+from veriforge.model.behavioral import SensitivityType
 from veriforge.model.expressions import FunctionCall, Identifier, Literal, StringLiteral
 from veriforge.model.statements import Statement, SystemTaskCall, TaskEnable
 
@@ -1272,7 +1273,15 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
             if not proc.has_timing or proc.process_type not in (ProcessType.COMBINATIONAL, ProcessType.SEQUENTIAL):
                 continue
             block = proc.source_block
-            if block is not None and bool(block.sensitivity_list) == event_controlled:
+            if block is None:
+                continue
+            # (A reference-run `always @*`/`always_comb` -- `NeedsReference`
+            # -- waits on its reads: before the initial blocks too, or it
+            # missed their t=0 writes.)
+            waits = bool(block.sensitivity_list) or (
+                proc.reference_only and block.sensitivity_type is SensitivityType.COMBINATIONAL
+            )
+            if waits == event_controlled:
                 self._schedule_always_with_timing(proc)
 
     def _schedule_always_with_timing(self, proc: CompiledProcess) -> None:
