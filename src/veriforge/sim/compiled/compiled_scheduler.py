@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from veriforge._env import get_env
-from veriforge.model.expressions import Identifier
+from veriforge.model.expressions import FunctionCall, Identifier
 from veriforge.model.statements import EventTrigger
 from veriforge.sim.evaluator import EvalContext, ExpressionEvaluator
 from veriforge.sim.severity import DisplayLog
@@ -38,6 +38,7 @@ from veriforge.sim.executor import StatementExecutor, StopExecution
 from veriforge.sim.scheduler import init_declaration_info
 from veriforge.sim.trace import flush_dump, start_dump
 from veriforge.sim.value import Value
+from veriforge.sim.sv_functions import iter_nodes
 
 from .codegen import CythonCodegen
 from .compiler import (
@@ -85,6 +86,26 @@ def _collect_identifiers(node: object) -> set[str]:
     """Recursively collect all Identifier names referenced in an AST node."""
     names: set[str] = set()
     _walk_for_idents(node, names)
+    return names
+
+
+def _collect_identifiers_with_calls(node: object, subprograms: dict[str, object]) -> set[str]:
+    """`_collect_identifiers` of *node* and of the bodies of the functions
+    and tasks it calls, directly or through another (*subprograms*: name ->
+    body). A module variable written only inside a called function (`n =
+    n + k` in `bump`, called from a reference-run `always`) was left out
+    of the coroutine's sync, so its new value never reached the compiled
+    signals."""
+    names = _collect_identifiers(node)
+    todo, seen = [node], set()
+    while todo:
+        for sub in iter_nodes(todo.pop(), set()):
+            name = sub.name if isinstance(sub, FunctionCall) else getattr(sub, "task_name", None)
+            if isinstance(name, str) and name in subprograms and name not in seen:
+                seen.add(name)
+                body = subprograms[name]
+                names |= _collect_identifiers(body)
+                todo.append(body)
     return names
 
 
@@ -570,15 +591,16 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
 
         # Pre-compute per-coroutine sync name sets for targeted sync.
         # This avoids syncing all 273+ signals when a timing block only touches a few.
+        subprograms: dict[str, object] = {sub.name: sub.body for sub in [*module.functions, *module.tasks]}
         self._always_timing_sync_names = {}
         for i, block in enumerate(self._always_timing_blocks):
-            names = _collect_identifiers(_coroutine_body(block)) & set(self._signal_map)
+            names = _collect_identifiers_with_calls(_coroutine_body(block), subprograms) & set(self._signal_map)
             self._always_timing_sync_names[i] = names if names else None
 
         # Pre-compute per-initial-block sync name sets for targeted sync.
         self._initial_sync_names = {}
         for i, block in enumerate(self._initial_blocks):
-            names = _collect_identifiers(block.body) & set(self._signal_map)
+            names = _collect_identifiers_with_calls(block.body, subprograms) & set(self._signal_map)
             self._initial_sync_names[i] = names if names else None
 
         log.info(

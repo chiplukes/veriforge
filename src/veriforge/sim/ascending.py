@@ -33,6 +33,8 @@ from veriforge.model.expressions import (
     UnaryOp,
     WidthCast,
 )
+from veriforge.model.statements import BlockingAssign, Statement
+from veriforge.model.variables import Variable, VariableKind
 from veriforge.semantics import const_int
 
 from .sv_functions import _rewrite, iter_nodes
@@ -43,7 +45,6 @@ if TYPE_CHECKING:
     from veriforge.model.nets import Net
     from veriforge.model.parameters import Parameter
     from veriforge.model.ports import Port
-    from veriforge.model.variables import Variable
 
 
 def _name(expr: Expression) -> str | None:
@@ -154,6 +155,15 @@ def _make_lower(asc: dict[str, tuple[int, int, int]]):
     return lower
 
 
+class _ReturnVariable:
+    """A function's return variable, as a declaration for
+    `_ascending_decls`/`_redeclare`."""
+
+    def __init__(self, name: str, width: Range) -> None:
+        self.name, self.width = name, width
+        self.dimensions: list[Range] = []
+
+
 def _redeclare(decls: list, asc: dict[str, tuple[int, int, int]]) -> None:
     for decl in decls:
         info = asc.get(decl.name)
@@ -183,9 +193,14 @@ def lower_ascending_ranges(module: Module, *, offsets: bool = False) -> Module:
         local_names = {d.name for d in local}
         scope_asc = {k: v for k, v in asc.items() if k not in local_names}
         scope_asc.update(_ascending_decls(local, env, offsets))
-        if getattr(tf, "return_range", None) is not None:
-            # (a function's return variable has the function's name)
+        ret = getattr(tf, "return_range", None)
+        if ret is not None:
+            # (a function's return variable has the function's name; its
+            # selects were left alone, and every engine read `f[1]` of
+            # `function [2:1] f` as bit 1 of [1:0]: ivtest br_gh531)
             scope_asc.pop(tf.name, None)
+            if not getattr(tf, "return_type", None):
+                scope_asc.update(_ascending_decls([_ReturnVariable(tf.name, ret)], env, offsets))
         scopes.append((tf, local, scope_asc))
     if not asc and not any(scope_asc for _tf, _local, scope_asc in scopes):
         return module
@@ -209,6 +224,11 @@ def lower_ascending_ranges(module: Module, *, offsets: bool = False) -> Module:
     for tf, local, scope_asc in scopes:
         _rewrite(tf, _make_lower(scope_asc), seen)
         _redeclare(local, scope_asc)
+        ret = getattr(tf, "return_range", None)
+        if tf.name in scope_asc and ret is not None:
+            ret_var = _ReturnVariable(tf.name, ret)
+            _redeclare([ret_var], scope_asc)
+            tf.return_range = ret_var.width  # type: ignore[union-attr]
     _redeclare(module_decls, asc)
     return module
 
@@ -664,4 +684,123 @@ def lower_signed_indices(module: Module) -> Module:
         local_names = {d.name for d in local_decls}
         scope = (signed_names - local_names) | {d.name for d in local_decls if d.signed}
         _rewrite(tf, make_lower(scope), seen)
+    return module
+
+
+_DISCARD = "__vf_discard"
+
+
+def _select_bounds(lhs: Expression, widths: dict[str, int]) -> tuple[str, int, int] | None:
+    """``(name, msb, lsb)`` of a constant range or part select of a plain
+    vector in *widths*, in its ``[w-1:0]`` positions; None otherwise."""
+    if not isinstance(lhs, (RangeSelect, PartSelect)):
+        return None
+    name = _name(lhs.target)
+    if name is None or name not in widths:
+        return None
+    if isinstance(lhs, RangeSelect):
+        msb, lsb = _const_index(lhs.msb), _const_index(lhs.lsb)
+        return None if msb is None or lsb is None else (name, msb, lsb)
+    base, width = _const_index(lhs.base), _const_index(lhs.width)
+    if base is None or width is None or width < 1:
+        return None
+    return (name, base + width - 1, base) if lhs.direction == "+:" else (name, base, base - width + 1)
+
+
+def _clip_write(stmt: object, widths: dict[str, int]) -> bool | None:
+    """Clip *stmt*'s target in place when it is a constant select past its
+    vector's ends: True if no bit is left (the statement does nothing),
+    False if clipped, None if not such a write."""
+    lhs = getattr(stmt, "lhs", None)
+    bounds = _select_bounds(lhs, widths) if isinstance(lhs, (RangeSelect, PartSelect)) else None
+    if bounds is None or lhs is None or getattr(stmt, "op", None) is not None:
+        return None
+    name, msb, lsb = bounds
+    width = widths[name]
+    if lsb >= 0 and msb < width:
+        return None
+    lo, hi = max(lsb, 0), min(msb, width - 1)
+    if lo > hi:
+        return True
+    rhs: Expression = WidthCast(_index_literal(msb - lsb + 1), stmt.rhs)  # type: ignore[attr-defined]
+    if lo > lsb:
+        rhs = BinaryOp(">>", rhs, _index_literal(lo - lsb))
+    stmt.lhs = RangeSelect(lhs.target, _index_literal(hi), _index_literal(lo), loc=lhs.loc)  # type: ignore[attr-defined]
+    stmt.rhs = rhs  # type: ignore[attr-defined]
+    return False
+
+
+def _vector_widths(decls: list, env: dict[str, int]) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for decl in decls:
+        width = getattr(decl, "width", None)
+        if width is None or getattr(decl, "packed_dim_count", 0) > 1 or getattr(decl, "dimensions", None):
+            continue
+        msb, lsb = const_int(width.msb, env), const_int(width.lsb, env)
+        if msb is not None and lsb == 0 and msb >= 0:
+            out[decl.name] = msb + 1
+    return out
+
+
+# cm:7c2e90
+def clip_out_of_range_writes(module: Module) -> Module:
+    """Write only the bits inside the vector for a constant range or part
+    select reaching past either end of it (IEEE 1800-2017 11.5.1: such
+    bits are not written), in place: ``w[3:0] = e`` of ``reg [2:1] w``
+    (``w[2:-1]`` of ``[1:0]`` after `lower_ascending_ranges`) becomes
+    ``w[1:0] = 4'(e) >> 1``, the RHS still evaluated at the whole select's
+    width; a select entirely outside writes nothing, its RHS still
+    evaluated into a hidden 1-bit `__vf_discard` (an `always @*` stays
+    sensitive to it; a continuous assign is dropped). Runs after `lower_ascending_ranges`,
+    whose rebasing gives such selects negative bounds: every engine read
+    them as huge unsigned numbers (vm, vm-fast: a negative-width resize or
+    an overflow at setup; compiled: a negative shift count, or a mask
+    literal of thousands of digits; ivtest br_gh531)."""
+    from .elaborate import _build_param_env  # noqa: PLC0415
+
+    env = {k: v for k, v in _build_param_env(module).items() if isinstance(v, int)}
+    module_decls = [*module.ports, *module.nets, *module.variables]
+    widths = _vector_widths(module_decls, env)
+
+    def clip_in(root: object, scope: dict[str, int]) -> bool:
+        """Clip the writes below *root*; whether one was entirely outside
+        (now a write of `_DISCARD`)."""
+        discarded = False
+
+        def clip(stmt: object) -> object:
+            nonlocal discarded
+            if not isinstance(stmt, Statement) or not _clip_write(stmt, scope):
+                return stmt
+            discarded = True
+            return BlockingAssign(Identifier(_DISCARD), stmt.rhs, loc=stmt.loc)  # type: ignore[attr-defined]
+
+        if not scope:
+            return False
+        for node in list(iter_nodes(root, set())):
+            for klass in type(node).__mro__:
+                for slot in getattr(klass, "__slots__", ()):
+                    value = getattr(node, slot, None)
+                    if isinstance(value, Statement):
+                        setattr(node, slot, clip(value))
+                    elif isinstance(value, list):
+                        value[:] = [clip(s) for s in value]
+        return discarded
+
+    def discard_variable() -> Variable:
+        return Variable(_DISCARD, kind=VariableKind.REG)
+
+    clipped = [clip_in(block, widths) for block in (*module.always_blocks, *module.initial_blocks)]
+    if any(clipped) and all(v.name != _DISCARD for v in module.variables):
+        module.variables.append(discard_variable())
+    module.continuous_assigns[:] = [a for a in module.continuous_assigns if not _clip_write(a, widths)]
+    tfs: list[FunctionDecl | TaskDecl] = [*module.functions, *module.tasks]
+    for tf in tfs:
+        local = [*tf.ports, *getattr(tf, "locals", ()), *getattr(tf, "local_vars", ())]
+        scope = {k: v for k, v in widths.items() if k not in {d.name for d in local} and k != tf.name}
+        scope.update(_vector_widths(local, env))
+        ret = getattr(tf, "return_range", None)
+        if ret is not None:
+            scope.update(_vector_widths([_ReturnVariable(tf.name, ret)], env))
+        if clip_in(tf, scope) and all(v.name != _DISCARD for v in tf.locals):
+            tf.locals.append(discard_variable())
     return module

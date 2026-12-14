@@ -107,6 +107,7 @@ class _TfPortSpec:
     signed: bool | None = None  # None: the type's default
     data_type: str | None = None
     names: list[str] = field(default_factory=list)
+    defaults: dict[str, Expression] = field(default_factory=dict)  # (`int j = a + b`: IEEE 1800 13.5.3)
 
 
 def _extract_function_declaration(
@@ -544,6 +545,7 @@ def _extract_tf_direction_ports(
                 spec.data_type = "::".join([*ident.hierarchy, ident.name]) if ident.hierarchy else ident.name
             elif child.data == "list_of_port_identifiers":
                 spec.names.extend(callbacks.extract_identifiers(child))
+                spec.defaults.update(_port_defaults(child, source_file, callbacks))
             elif child.data == "task_port_type":
                 spec.data_type = _extract_task_port_type(child)
 
@@ -579,6 +581,7 @@ def _extract_sv_function_ports(
                 spec.data_type = "::".join([*ident.hierarchy, ident.name]) if ident.hierarchy else ident.name
             elif child.data == "list_of_port_identifiers":
                 spec.names.extend(callbacks.extract_identifiers(child))
+                spec.defaults.update(_port_defaults(child, source_file, callbacks))
             elif child.data == "task_port_type":
                 spec.data_type = _extract_task_port_type(child)
 
@@ -600,10 +603,27 @@ def _ports_from_spec(spec: _TfPortSpec, loc) -> list[Port]:
             data_type=spec.data_type,
             width=width,
             signed=signed,
+            default_value=spec.defaults.get(name),
             loc=loc,
         )
         for name in spec.names
     ]
+
+
+def _port_defaults(tree: Tree, source_file: str | None, callbacks: _FunctionTaskCallbacks) -> dict[str, Expression]:
+    """The default arguments in a ``list_of_port_identifiers`` (``j = a +
+    b``): they were dropped, so a call leaving the argument out read x on
+    every engine, and compiled's call had too few arguments (ivtest
+    sv_port_default12)."""
+    out: dict[str, Expression] = {}
+    for item in tree.children:
+        if not isinstance(item, Tree) or item.data != "port_id_with_dimensions":
+            continue
+        name = next((str(t) for t in item.children if isinstance(t, Token) and t.type == "PORT_IDENTIFIER"), None)
+        expr = next((c for c in item.children if isinstance(c, Tree) and c.data == "expression"), None)
+        if name is not None and expr is not None:
+            out[name] = callbacks.build_expression(expr, source_file)
+    return out
 
 
 def _extract_task_port_type(tree: Tree) -> str | None:

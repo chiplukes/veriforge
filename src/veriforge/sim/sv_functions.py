@@ -695,32 +695,49 @@ def _struct_field_lsbs(module: Module, env) -> dict[tuple[str, str], int]:
 
 def lower_named_arguments(module: Module) -> Module:
     """Rewrite every named-argument user-function call (``f(.rs(a), .b(1))``)
-    in *module* to positional order, from the function's declared ports, in
-    place -- so no engine sees argument names. A call naming an unknown port,
-    or leaving a port out, is an error (default argument values aren't
-    modeled)."""
-    functions = {f.name: f for f in module.functions}
+    in *module* to positional order, from the function's declared ports, and
+    give every function or task call leaving out a port with a default
+    (``integer j = a + b``, IEEE 1800-2017 13.5.3) a copy of that default,
+    in place -- so no engine sees argument names or missing arguments. (The
+    defaults were dropped: such a call read x on every engine, and compiled
+    generated a call with too few arguments; ivtest sv_port_default12.) A
+    call naming an unknown port, or leaving out one without a default, is
+    an error."""
+    from veriforge.model.statements import TaskEnable  # noqa: PLC0415
 
-    def lower(expr: Expression) -> Expression | None:
-        if not isinstance(expr, FunctionCall) or not expr.arg_names:
-            return None
-        func = functions.get(expr.name)
+    subprograms: dict[str, FunctionDecl | TaskDecl] = {t.name: t for t in module.tasks}
+    subprograms.update({f.name: f for f in module.functions})
+
+    def fill(name: str, ports: list, given: dict[str, Expression]) -> list[Expression]:
+        missing = [p.name for p in ports if p.name not in given and p.default_value is None]
+        if missing:
+            raise ValueError(f"call of {name!r}: no argument for {', '.join(missing)}")
+        return [given[p.name] if p.name in given else copy.deepcopy(p.default_value) for p in ports]
+
+    def with_defaults(sub: FunctionDecl | TaskDecl | None, arguments: list[Expression]) -> list[Expression]:
+        rest = sub.ports[len(arguments) :] if sub is not None else []
+        if not rest or any(p.default_value is None for p in rest):
+            return arguments
+        return [*arguments, *(copy.deepcopy(p.default_value) for p in rest if p.default_value is not None)]
+
+    # (This module's calls alone: a child's same-named function is its own.)
+    for node in list(iter_local_nodes(module)):
+        if isinstance(node, TaskEnable):
+            node.arguments = with_defaults(subprograms.get(node.task_name), node.arguments)
+        if not isinstance(node, FunctionCall) or node.is_system:
+            continue
+        func = subprograms.get(node.name)
+        if not node.arg_names:
+            node.arguments = with_defaults(func, node.arguments)
+            continue
         if func is None:
-            raise ValueError(f"named arguments in a call of unknown function {expr.name!r}")
-        by_name = dict(zip(expr.arg_names, expr.arguments, strict=True))
-        order = [p.name for p in func.ports]
-        unknown = sorted(set(by_name) - set(order))
-        missing = [n for n in order if n not in by_name]
-        if unknown or missing:
-            raise ValueError(
-                f"call of {expr.name!r}: "
-                + (f"no port {', '.join(unknown)}" if unknown else f"no argument for {', '.join(missing)}")
-            )
-        expr.arguments = [by_name[n] for n in order]
-        expr.arg_names = None
-        return None  # (rewritten in place)
-
-    _rewrite(module, lower, set())
+            raise ValueError(f"named arguments in a call of unknown function {node.name!r}")
+        by_name = dict(zip(node.arg_names, node.arguments, strict=True))
+        unknown = sorted(set(by_name) - {p.name for p in func.ports})
+        if unknown:
+            raise ValueError(f"call of {node.name!r}: no port {', '.join(unknown)}")
+        node.arguments = fill(node.name, func.ports, by_name)
+        node.arg_names = None
     return module
 
 
@@ -1488,16 +1505,22 @@ def reference_subprograms(module: Module) -> set[str]:
     """The user functions and tasks of *module* that call, directly or
     through another, a system function only the reference executor has
     (`executor.VALUE_SYSTEM_FUNCTIONS`: `$sscanf`, file I/O, the string
-    functions, ...)."""
+    functions, ...), or a recursion through a call statement: vm and
+    compiled inline a task or a void function called as a statement, so
+    `func1` calling `func2` calling `func1` never finished compiling
+    (RecursionError; ivtest br_gh418). (Recursion through calls in
+    expressions only is compiled's native re-entrant call.)"""
     from veriforge.model.statements import TaskEnable  # noqa: PLC0415
 
     from .executor import VALUE_SYSTEM_FUNCTIONS  # noqa: PLC0415
 
     calls: dict[str, set[str]] = {}
+    statement_calls: dict[str, set[str]] = {}
     marked: set[str] = set()
     subs: list[FunctionDecl | TaskDecl] = [*module.functions, *module.tasks]
     for sub in subs:
         callees: set[str] = set()
+        enabled: set[str] = set()
         for node in iter_nodes(sub.body, set()) if sub.body is not None else ():
             if isinstance(node, FunctionCall):
                 if node.name.lower() in VALUE_SYSTEM_FUNCTIONS:
@@ -1505,7 +1528,14 @@ def reference_subprograms(module: Module) -> set[str]:
                 callees.add(node.name)
             elif isinstance(node, TaskEnable):
                 callees.add(node.task_name)
+                enabled.add(node.task_name)
         calls[sub.name] = callees
+        statement_calls[sub.name] = enabled
+    reach = _reachable(calls)
+    for caller, enabled in statement_calls.items():
+        # (a call statement inside a cycle: its callee leads back to the caller)
+        if any(callee == caller or caller in reach.get(callee, ()) for callee in enabled):
+            marked.add(caller)
     changed = True
     while changed:
         changed = False
@@ -1514,6 +1544,21 @@ def reference_subprograms(module: Module) -> set[str]:
                 marked.add(name)
                 changed = True
     return marked
+
+
+def _reachable(calls: dict[str, set[str]]) -> dict[str, set[str]]:
+    """For each subprogram in *calls*, every one it reaches through calls."""
+    out: dict[str, set[str]] = {}
+    for name, callees in calls.items():
+        seen: set[str] = set()
+        todo = list(callees)
+        while todo:
+            callee = todo.pop()
+            if callee not in seen and callee in calls:
+                seen.add(callee)
+                todo.extend(calls[callee])
+        out[name] = seen
+    return out
 
 
 # cm:4b0e9c

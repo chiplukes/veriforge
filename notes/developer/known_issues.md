@@ -127,6 +127,15 @@ functions in generate blocks or imported from packages work on every engine
   ivtest recursive_func). Both stop at `semantics.MAX_CALL_DEPTH` (256)
   nested activations of one function: the call past it returns x, where
   Icarus recurses until the stack runs out.
+- A recursion through call statements (`func1();` calling `func2();`
+  calling `func1();`, or a task calling itself) runs its processes on the
+  reference executor on vm and compiled (`reference_subprograms`; ivtest
+  br_gh418), which inline such calls.
+- The constant evaluator (`elaborate._eval_const_expr`: parameters, ranges)
+  has no x: a constant function reading a bit outside its argument or
+  local (`i[0]` of `input [2:1] i`) makes the whole call x, where Icarus
+  gives x in those bits only (ivtest br_gh531: `C2 x`, gold `x01x`). Writes
+  outside are dropped, as at run time.
 - A package-qualified call, `pk::f(x)`, doesn't parse (`import pk::*;`
   then `f(x)` works).
 - A task that waits is inlined into each caller with module storage

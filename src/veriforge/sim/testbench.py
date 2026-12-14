@@ -38,7 +38,13 @@ from .elaborate import (
     _resolve_parameterized_widths,
     _resolve_typedef_widths,
 )
-from .ascending import flatten_unpacked_arrays, lower_ascending_ranges, lower_memory_bases, lower_signed_indices
+from .ascending import (
+    clip_out_of_range_writes,
+    flatten_unpacked_arrays,
+    lower_ascending_ranges,
+    lower_memory_bases,
+    lower_signed_indices,
+)
 from .packed import lower_packed_dimensions
 from .net_drivers import DriverConflict, resolve_net_drivers
 from .scheduler import Scheduler
@@ -383,6 +389,7 @@ class Simulator:  # cm:a5c8f4
         # engines' own lsb-base handling misread negative indices (`m[i][-1]` of
         # `reg [61:-2] m []`, compiled).
         lower_ascending_ranges(module, offsets=True)  # after lower_sv_functions: $left/$right
+        clip_out_of_range_writes(module)  # (after: needs the [w-1:0] positions)
         # (Recorded so `read("m[4]")` of `reg m [1:4]` still means address 4.)
         self._memory_lows: dict[str, list[int]] = {}
         self._memory_shapes: dict[str, list[int]] = {}

@@ -55,6 +55,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+from collections.abc import Iterable
 import logging
 import math
 import os
@@ -227,6 +228,35 @@ def _build_configuration() -> bytes:
     return json.dumps(options, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
+# A generated function with more C conditional expressions (`a if c else
+# b` lines) than this is compiled at -O1.
+_LIGHT_OPTIMIZATION_CONDITIONALS = 800
+
+
+def _needs_light_optimization(paths: Iterable[str]) -> bool:
+    """Whether a generated function has more than
+    `_LIGHT_OPTIMIZATION_CONDITIONALS` conditional-expression lines. gcc's
+    -O3 time and memory grow faster than linearly with them in one function:
+    ivtest br_gh330's two 256-way `?:` functions (1024 such lines each) ran
+    the C compiler out of memory (over 7 GB, more than 10 minutes); at -O1
+    they build in about 9 s. (Of about 3900 cached designs, corpora and
+    examples, the most in any other function was 536.)"""
+    for path in paths:
+        count = 0
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    if line.startswith(("cdef ", "cpdef ", "def ")):
+                        count = 0
+                    elif " if " in line and " else " in line:
+                        count += 1
+                        if count > _LIGHT_OPTIMIZATION_CONDITIONALS:
+                            return True
+        except OSError:
+            continue
+    return False
+
+
 def _cache_key(source: str) -> str:
     """Compute a cache key from source + environment + framework version."""
     return _cache_key_from_source_hash(hashlib.sha256(source.encode("utf-8")).hexdigest())
@@ -380,7 +410,7 @@ class CythonCompiler:  # cm:3d7f4a
                 except OSError:
                     pass
 
-            setup_source = self._generate_setup_py(keyed_name)
+            setup_source = self._generate_setup_py(keyed_name, build_dir=build_dir)
             setup_path = os.path.join(build_dir, "setup.py")
             with open(setup_path, "w", encoding="utf-8") as f:
                 f.write(setup_source)
@@ -477,7 +507,7 @@ class CythonCompiler:  # cm:3d7f4a
                 except OSError:
                     pass
 
-            setup_source = self._generate_setup_py(keyed_name)
+            setup_source = self._generate_setup_py(keyed_name, build_dir=build_dir)
             setup_path = os.path.join(build_dir, "setup.py")
             with open(setup_path, "w", encoding="utf-8") as f:
                 f.write(setup_source)
@@ -593,7 +623,7 @@ class CythonCompiler:  # cm:3d7f4a
                 "for large designs..."
             )
 
-            setup_source = self._generate_setup_py(keyed_name, extra_pyx_names)
+            setup_source = self._generate_setup_py(keyed_name, extra_pyx_names, build_dir=build_dir)
             setup_path = os.path.join(build_dir, "setup.py")
             with open(setup_path, "w", encoding="utf-8") as f:
                 f.write(setup_source)
@@ -618,7 +648,9 @@ class CythonCompiler:  # cm:3d7f4a
                 )
             return mod
 
-    def _generate_setup_py(self, module_name: str, extra_sources: list[str] | None = None) -> str:
+    def _generate_setup_py(
+        self, module_name: str, extra_sources: list[str] | None = None, *, build_dir: str | None = None
+    ) -> str:
         """Generate a minimal setup.py for building the extension.
 
         *extra_sources* (bare ``.pyx`` filenames, already sitting in the
@@ -635,6 +667,13 @@ class CythonCompiler:  # cm:3d7f4a
         """
         sources = [f"{module_name}.pyx", *(extra_sources or [])]
         sources_repr = ", ".join(f'"{s}"' for s in sources)
+        # (-O1 for a function the optimizer can't cope with: see
+        # `_needs_light_optimization`. The flag follows the source, so the
+        # cache key needs nothing more.)
+        light = build_dir is not None and _needs_light_optimization(
+            os.path.join(build_dir, source) for source in sources
+        )
+        extra_args = ', "-O1"' if light else ""
         build_helpers = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_build.py")
         # The build runs as two processes (see _run_build): `setup.py
         # cythonize` writes the .c files, then `setup.py build_ext` compiles
@@ -693,7 +732,7 @@ def _compile():
     spec.loader.exec_module(helpers)
     ParallelBuildExt = helpers.ParallelBuildExt
 
-    args = [] if sys.platform == "win32" else ["-g0"]
+    args = [] if sys.platform == "win32" else ["-g0"{extra_args}]
     c_sources = [source[: -len(".pyx")] + ".c" for source in _SOURCES]
     setup(
         cmdclass={{"build_ext": ParallelBuildExt}},

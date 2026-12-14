@@ -2758,23 +2758,23 @@ def _eval_const_expr(expr: Expression, env: dict[str, int | str]) -> int | str:
         return env[key]
     if isinstance(expr, BitSelect):
         target_val = _const_string_bits(_eval_const_expr(expr.target, env))
-        index_val = _const_position(expr.target, _eval_const_expr(expr.index, env), env)
+        index_val = _const_position(expr.target, _const_index(expr.index, env), env)
         if isinstance(target_val, int) and isinstance(index_val, int) and index_val >= 0:
             return (target_val >> index_val) & 1
         raise ValueError("Cannot evaluate BitSelect as constant expression")
     if isinstance(expr, RangeSelect):
         base = _const_string_bits(_eval_const_expr(expr.target, env))
         if isinstance(base, int):
-            msb = _const_position(expr.target, _eval_const_expr(expr.msb, env), env)
-            lsb = _const_position(expr.target, _eval_const_expr(expr.lsb, env), env)
-            if isinstance(msb, int) and isinstance(lsb, int):
+            msb = _const_position(expr.target, _const_index(expr.msb, env), env)
+            lsb = _const_position(expr.target, _const_index(expr.lsb, env), env)
+            if isinstance(msb, int) and isinstance(lsb, int) and lsb >= 0:
                 width = msb - lsb + 1
                 return (base >> lsb) & ((1 << width) - 1)
         raise ValueError("Cannot evaluate RangeSelect as constant expression")
     if isinstance(expr, PartSelect):
         target_val = _const_string_bits(_eval_const_expr(expr.target, env))
         if isinstance(target_val, int):
-            base_val = _eval_const_expr(expr.base, env)
+            base_val = _const_index(expr.base, env)
             width_val = _eval_const_expr(expr.width, env)
             if isinstance(base_val, int) and isinstance(width_val, int):
                 pos = _const_position(expr.target, base_val, env)
@@ -2843,12 +2843,17 @@ def _eval_const_expr(expr: Expression, env: dict[str, int | str]) -> int | str:
         if isinstance(user_funcs, dict) and expr.name in user_funcs:
             func = user_funcs[expr.name]
             arg_vals = [_eval_const_expr(a, env) for a in expr.arguments]
+            for port in func.ports[len(arg_vals) :]:
+                if port.default_value is None:
+                    break
+                arg_vals.append(_eval_const_expr(port.default_value, env))  # (`g(2)` of `integer b = W * 2`)
             # Merge outer env so module-level parameters are accessible inside the function body.
             # Function arguments and the return variable take precedence over the outer scope.
             local_env: dict[str, int | str] = {**env, "__functions__": user_funcs}
             local_env[func.name] = 0  # initialise return variable
             widths = _const_function_widths(func, env)
             local_env.update({f"$width:{name}": w for name, w in widths.items()})
+            local_env.update(_const_function_ranges(func, env))
             func_locals = [*func.locals, *func.static_storage]
             signed = [p.name for p in func.ports if p.signed] + [v.name for v in func_locals if v.signed]
             local_env.update({f"$signed:{name}": 1 for name in signed + ([func.name] if func.signed else [])})
@@ -2901,6 +2906,29 @@ def _const_function_widths(func: FunctionDecl, env: dict[str, int | str]) -> dic
             out[var.name] = w  # (an array's: its word width)
     if (w := _user_func_return_width(func.name, env)) is not None:
         out[func.name] = w
+    return out
+
+
+def _const_function_ranges(func: FunctionDecl, env: dict[str, int | str]) -> dict[str, int | str]:
+    """``$left:``/``$right:`` of a constant function's ranged ports, locals
+    and return variable, so a select maps through its declared range
+    (`_const_position`, as for a ranged parameter): ``f[1]`` of ``function
+    [2:1] f`` was bit 1 of the value, not bit 0 (ivtest br_gh531). A name
+    with no range of its own hides an outer parameter's."""
+    out: dict[str, int | str] = {}
+    decls = [*func.ports, *func.locals, *func.static_storage]
+    named = [(d.name, d.width) for d in decls if len(getattr(d, "dimensions", None) or []) == 0]
+    for name, rng in [*named, (func.name, func.return_range)]:
+        left = right = None
+        if rng is not None:
+            try:
+                left, right = _eval_const_expr(rng.msb, env), _eval_const_expr(rng.lsb, env)
+            except (ValueError, TypeError):
+                left = right = None
+        if isinstance(left, int) and isinstance(right, int):
+            out[f"$left:{name}"], out[f"$right:{name}"] = left, right
+        elif f"$left:{name}" in env:
+            out[f"$left:{name}"], out[f"$right:{name}"] = 0, 0  # (`index - 0`: as unranged)
     return out
 
 
@@ -3030,6 +3058,19 @@ def _const_array_word(expr: BitSelect, env: dict[str, int | str]) -> str | None:
     return f"{name}[{index}]" if isinstance(index, int) and lo <= index <= hi else ""
 
 
+def _const_index(expr: Expression, env: dict[str, int | str]) -> int | str:
+    """A select index's value: a signed sized literal is its own signed
+    value, as `semantics.const_int` (a rebased index below 0 is
+    `Literal(0xffffffff, width=32, signed=True)`, `sim/ascending.py`; it was
+    read as bit 4294967295 of a constant function's argument, so 0, not x).
+    (Not for every literal: a shift count, `>>> 3'sb110`, is unsigned.)"""
+    value = _eval_const_expr(expr, env)
+    if isinstance(expr, Literal) and expr.signed and expr.width and isinstance(value, int):
+        if 0 <= value and value >> (expr.width - 1):
+            value -= 1 << expr.width
+    return value
+
+
 def _const_position(target: Expression, index: int | str, env: dict[str, int | str]) -> int | str:
     """Where bit *index* of a ranged parameter (`$left:`/`$right:`, recorded
     when it is not ``[w-1:0]``) sits in its value (``parameter [4:1] p``:
@@ -3099,22 +3140,38 @@ def _const_store(lhs: Expression, val: int | str, env: dict[str, int | str], fun
     if not isinstance(target, Identifier) or not isinstance(val, int):
         raise ValueError(f"Cannot assign to {type(lhs).__name__} in constant function '{func_name}'")
     if isinstance(lhs, BitSelect):
-        lsb, width = _eval_const_expr(lhs.index, env), 1
+        index = _const_index(lhs.index, env)
+        if not isinstance(index, int):
+            raise ValueError(f"Cannot evaluate a bit-select target in function '{func_name}'")
+        lsb = msb = _const_position(target, index, env)
     elif isinstance(lhs, RangeSelect):
-        msb, low = _eval_const_expr(lhs.msb, env), _eval_const_expr(lhs.lsb, env)
-        if not isinstance(msb, int) or not isinstance(low, int):
+        left, right = _const_index(lhs.msb, env), _const_index(lhs.lsb, env)
+        if not isinstance(left, int) or not isinstance(right, int):
             raise ValueError(f"Cannot evaluate a range-select target in function '{func_name}'")
-        lsb, width = min(msb, low), abs(msb - low) + 1
+        left, right = _const_position(target, left, env), _const_position(target, right, env)
+        lsb, msb = min(left, right), max(left, right)  # type: ignore[type-var]
     elif isinstance(lhs, PartSelect):
-        base, width = _eval_const_expr(lhs.base, env), _eval_const_expr(lhs.width, env)
+        base, width = _const_index(lhs.base, env), _eval_const_expr(lhs.width, env)
         if not isinstance(base, int) or not isinstance(width, int):
             raise ValueError(f"Cannot evaluate a part-select target in function '{func_name}'")
-        lsb = base if lhs.direction == "+:" else base - width + 1
+        first = base if lhs.direction == "+:" else base - width + 1
+        ends = _const_position(target, first, env), _const_position(target, first + width - 1, env)
+        lsb, msb = min(ends), max(ends)  # type: ignore[type-var]
     else:
         raise ValueError(f"Cannot assign to {type(lhs).__name__} in constant function '{func_name}'")
     current = env.get(target.name, 0)
-    if env.get(f"$array:{target.name}") or not isinstance(current, int) or not isinstance(lsb, int) or lsb < 0:
+    if env.get(f"$array:{target.name}") or not isinstance(current, int) or not isinstance(lsb, int):
         raise ValueError(f"Cannot write a select of '{target.name}' in constant function '{func_name}'")
+    # (Only the bits inside the target are written: IEEE 1800-2017 11.5.1;
+    # positions through its declared range, `_const_function_ranges`.)
+    val >>= max(0, -lsb)
+    lsb = max(lsb, 0)
+    full = env.get(f"$width:{target.name}")
+    if isinstance(full, int):
+        msb = min(msb, full - 1)  # type: ignore[type-var]
+    width = msb - lsb + 1  # type: ignore[operator]
+    if width <= 0:
+        return
     mask = ((1 << width) - 1) << lsb
     _const_store(target, (current & ~mask) | ((val << lsb) & mask), env, func_name)
 
