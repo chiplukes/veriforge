@@ -402,8 +402,39 @@ found these; each needs its own fix:
   - specparams (specparam1/2); nested modules (sv_timeunit_prec3b/4b);
     package/compilation-unit time units (br1003b/c/d); display flags
     `%+d`, `%-0Nb`, `%0Nc` (pr2476430);
-  - not yet looked at: always3.1.6C, br_gh*, pr17xx-pr35xx and the rest of
-    the list (rerun `--corpus=ivtest` and filter the baseline's `gold`).
+  - retriaged 2026-12-14 (full40 baseline: 389 files fail their gold check
+    on every engine; reference run and diffed against the gold file or
+    Icarus). Families not listed above, by file count: gate primitives
+    (`and`/`buf`/`bufif1`/... instances fail with "Cannot resolve module",
+    73 files; scope undecided), switch-level primitives (51, out of scope),
+    UDPs (18); reals in constant expressions (`real parameter ... with a
+    non-constant value`, `case on a real expression`) plus `inf`/`-0`/`%G`/
+    `$itor`/`$bits(real)` (36); x and z sharing one representation (19:
+    z prints x, casez with x, `pr1701921`'s two drivers); `$simtime` (14);
+    display formatting details (14: `%d` width of a parameter, `%0s`, `%%` at
+    the end, warning text); the constant evaluator (10, above); automatic
+    tasks run concurrently share their locals and arguments (9:
+    automatic_task*, automatic_events*, br_gh165, real_events,
+    string_events, pr2169870); specify/specparam/path delays (7); code that
+    silently never runs (3: a hierarchical name into an unnamed generate
+    block, `@(genblk0001.counter.count)`; a task declaring its own
+    `parameter` and memory, pr2132552; a port declared as a part-select,
+    `module dummy(.B(A[2:1]))`, pr377); `always_comb`/`always_latch` not
+    sensitive to module variables read inside a called function (always_comb,
+    always_latch, br_gh277b); package names resolved in the importing module
+    (br_gh289b/c, sv_package5); module input port defaults (`input i =
+    8'd10`; sv_default_port_value1/2); a nested `@*` inside a statement
+    (nested_impl_event1/2); `always @*` with a delay inside (pr2470181a/b);
+    and single files: br_gh337 (a function that never assigns its 4-state
+    return gives 0, not x), localparam_query (`$left` of an unranged
+    parameter), array_packed, lh_memcat3 (NBA to `{b, mem[1], a}`),
+    pr1988310 (`gen.foo_task.x`), string12 (backslash-newline in a string),
+    pr2986528 (procedural signed `%` over 64 bits), br991a (t=0 start order),
+    writememb1/2 and writememh1/2 (`$writememb(f, array, 6, 1)` writes no
+    file, and the `$readmemb` of it raises instead of warning). Icarus-only
+    behavior (param-width, pr1742910: `__ICARUS_UNSIZED__` parameter widths)
+    and the corpus time cap (pr511, pr913, test_tliteral run past it) are not
+    defects.
 
 ## Reference notes (not defects)
 
