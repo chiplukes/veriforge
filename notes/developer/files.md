@@ -102,6 +102,7 @@ src/veriforge/
 │   ├── elaborate.py      # Generate elaboration, hierarchy flattening, enum/package/struct resolution, interface binding
 │   ├── ascending.py      # Range lowering: ascending [L:R] packed ranges -> descending (lower_ascending_ranges), memories rebased to start at 0 (lower_memory_bases), multi-dim unpacked arrays flattened (flatten_unpacked_arrays), sub-array assignments expanded per element
 │   ├── net_drivers.py    # Nets with several continuous drivers resolved for every engine; static conflicts (resolve_net_drivers)
+│   ├── gates.py          # Gate primitives (and/buf/bufif1/pullup/...) as continuous assignments (lower_gate_primitives)
 │   ├── packed.py         # Packed dimension selectors lowered to guarded word slices (lower_packed_dimensions)
 │   ├── readmem.py        # $readmemh/$readmemb file loading (1364-2005 rules: x/z digits, comments, start/end, @address in declared addresses), shared by executor and VM; $writememh/$writememb text (dump)
 │   ├── sv_functions.py   # SV query/bit functions ($size/$left/$countones/$countbits...), width casts, 2-state lowering, dynamic initializers, reference-process marking
@@ -325,6 +326,7 @@ tests/
 │   ├── test_vcd.py                # VCD output tests (19 tests)
 │   ├── test_vm.py                 # Bytecode VM engine tests (185 tests)
 │   ├── test_ivtest_gold_findings.py # Bugs ivtest's gold files found (empty args, $urandom, overrides, signed enums, $monitor)
+│   ├── test_gate_primitives.py    # Gate primitives on every engine: arrays, delays, tri-state, pulls, force/release, round trip
 │   ├── test_ivtest_wrong_values.py # ivtest silent wrong values (genblk names, scoped params, package binding, port defaults, nested @*, $writemem)
 │   ├── test_assertions.py         # Immediate assertions run (default $error, cover, x fails); concurrent ones are not checked
 │   ├── test_system_calls.py       # system_calls.SUPPORTED: each name has code in the simulator

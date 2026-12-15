@@ -53,6 +53,8 @@ from ..model.expressions import (
 from ..model.generate import GenerateBlock, GenerateCase, GenerateFor, GenerateIf, GenvarDecl
 from ..model.instances import WILDCARD_PORT, DefParam, Instance, PortConnection, expand_wildcard_connections
 from ..model.nets import Net, NetKind
+from .gates import lower_gate_primitives
+from .net_drivers import PORT_OUTPUT_ATTR
 from .value import Value
 from ..model.parameters import Parameter
 from ..model.ports import Port, PortDirection
@@ -795,6 +797,7 @@ def flatten_module(top: Module, design: Design | None = None) -> Module:  # cm:9
         # (as for an instance: a range calling a function, `reg [f(3)-1:0] v`,
         # was 1 bit wide in the top module on every engine)
         _resolve_parameterized_widths(top, only_calls=True)
+    top = lower_gate_primitives(top)  # (its generate blocks' gates are its instances now)
 
     has_interfaces = bool(getattr(top, "interface_instances", None))
     defparams = _route_defparams(top, top.instances, top.defparams)
@@ -873,6 +876,9 @@ def _inline_instances(
                 f"'{inst.instance_name}'. Call link_instances() first or "
                 f"pass a Design to flatten_module()."
             )
+        if not inst.instance_name:  # (only a gate or UDP instance may be unnamed)
+            where = f" at {inst.loc}" if inst.loc else ""
+            raise ValueError(f"an instance of module '{inst.module_name}'{where} has no name")
         if inst.instance_array is not None:
             # (`m u[1:0] (...)` flattened as one instance `u`; IEEE 1364 12.1.2.)
             elements = expand_instance_array(flat, inst, sub, own_defparams)
@@ -2159,7 +2165,9 @@ def _wire_port_connections(flat: Module, inst: Instance, sub: Module, prefix: st
         if port.direction in (PortDirection.OUTPUT, PortDirection.INOUT):
             # Child drives parent: assign parent_expr = child
             for child_expr, source_expr in pairs:
-                flat.continuous_assigns.append(ContinuousAssign(copy.deepcopy(source_expr), copy.deepcopy(child_expr)))
+                out_assign = ContinuousAssign(copy.deepcopy(source_expr), copy.deepcopy(child_expr))
+                out_assign.attributes[PORT_OUTPUT_ATTR] = None  # (see `resolve_net_drivers`)
+                flat.continuous_assigns.append(out_assign)
 
 
 def _expand_port_connection_pairs(

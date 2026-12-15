@@ -10,6 +10,7 @@ from lark import Token, Tree
 
 from ..model.expressions import BinaryOp, Expression, Identifier, Literal, Range
 from ..model.instances import WILDCARD_PORT, DefParam, Instance, ParameterBinding, PortConnection
+from ._assignments import _extract_delay3
 from ._tree_utils import _loc_from_tree
 
 BuildExpressionFn = Callable[[Tree, str | None], Expression]
@@ -359,9 +360,8 @@ def _extract_udp_instance_node(tree: Tree, module_name: str, ctx: _PrimitiveCont
         elif isinstance(child, Token) and "IDENTIFIER" in str(child.type) and not instance_name:
             instance_name = str(child)
 
-    if not instance_name:
-        return None
-
+    # (An unnamed one, `udp_t (q, a, b);`, is legal, IEEE 1364-2005 8.6: it
+    # was dropped.)
     loc = _loc_from_tree(tree, ctx.source_file)
     return Instance(
         module_name=module_name,
@@ -382,6 +382,8 @@ def _extract_gate_instantiation(
     instances: list[Instance] = []
     gate_type = ""
     ctx = _PrimitiveContext(source_file=source_file, callbacks=callbacks)
+    delay: list[Expression] | None = None
+    strength: list[str] | None = None
 
     for child in tree.children:
         if isinstance(child, Token) and child.type in ("KW_PULLUP", "KW_PULLDOWN"):
@@ -389,9 +391,17 @@ def _extract_gate_instantiation(
         elif isinstance(child, Tree):
             if child.data in _GATE_TYPE_RULES:
                 gate_type = _extract_gate_type(child)
+            elif child.data in ("delay2", "delay3"):
+                # (Dropped: `and #5 g (...)` had no delay, and the
+                # formatter wrote the gate without it.)
+                delay = _extract_delay3(child, source_file, callbacks.build_expression)
+            elif child.data in ("drive_strength", "pullup_strength", "pulldown_strength"):
+                strength = [str(t).lower() for t in child.scan_values(lambda v: isinstance(v, Token))]
             elif child.data in _GATE_INSTANCE_RULES:
                 inst = _extract_gate_instance_node(child, gate_type, ctx)
                 if inst:
+                    inst.delay = copy.deepcopy(delay) if delay else None
+                    inst.strength = list(strength) if strength else None
                     instances.append(inst)
 
     return instances

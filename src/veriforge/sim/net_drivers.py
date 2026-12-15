@@ -74,6 +74,18 @@ _BITS_PER_DIGIT = {"b": 1, "o": 3, "h": 4}
 _UNSIZED_WIDTH = 32
 _MAX_KNOWN_MASK = 256
 _LITERAL = re.compile(r"(\d*)'s?([bodh])([0-9a-fxz?]+)")
+PORT_OUTPUT_ATTR = "__vf_port_output"
+"""Marks flattening's ``assign parent = child.port;`` for an output port: a
+port connection makes one net of both sides (when the child's side can be
+z, `resolve_net_drivers` aliases them)."""
+GATE_OUTPUT_ATTR = "__vf_gate_output"
+"""Marks a gate primitive's ``assign`` (`lower_gate_primitives`): its unknown
+bits are a driven x even when it reads a variable -- a gate never passes a
+z through (``buf`` of z is x)."""
+PULL_SOURCES = {"__vf_pull0": 0, "__vf_pull1": 1}
+"""The right-hand sides of a ``pulldown``/``pullup`` (`lower_gate_primitives`'s
+``assign net = __vf_pull1;``): not drivers, the value of the net's bits while
+every driver is off."""
 
 
 @dataclass
@@ -113,7 +125,16 @@ def resolve_net_drivers(module: Module) -> list[DriverConflict]:  # cm:3b6f0d
     """Resolve every bit with several continuous drivers in *module* (flat,
     ranges ``[w-1:0]``), in place; return the static conflicts. See the
     module docstring."""
-    if len(module.continuous_assigns) < 2:  # noqa: PLR2004
+    pulls = [ca for ca in module.continuous_assigns if pull_value(ca) is not None]
+    if pulls:
+        module.continuous_assigns[:] = [ca for ca in module.continuous_assigns if pull_value(ca) is None]
+    # (A tri0/tri1 or pulled net resolves with one driver or none: undriven,
+    # it reads 0/1 -- it read x.)
+    if (
+        len(module.continuous_assigns) < 2  # noqa: PLR2004
+        and not pulls
+        and not any(n.kind in _PULL_KINDS for n in module.nets)
+    ):
         return []
     from .elaborate import _build_param_env, _build_struct_env, resolve_struct_access  # noqa: PLC0415
     from .sv_functions import _declarations, iter_nodes  # noqa: PLC0415
@@ -177,8 +198,12 @@ def resolve_net_drivers(module: Module) -> list[DriverConflict]:  # cm:3b6f0d
     drivers = [_driver(i, ca, bits_of, width_of, env) for i, ca in enumerate(module.continuous_assigns)]
     variables = {v.name for v in module.variables}
     for drv in drivers:
-        drv.from_variable = _reads_variables(drv.assign.rhs, variables, env)
+        drv.from_variable = GATE_OUTPUT_ATTR not in drv.assign.attributes and _reads_variables(
+            drv.assign.rhs, variables, env
+        )
     _mark_aliases(drivers)
+    pulled_bits = {bit for ca in pulls for bit in bits_of(ca.lhs) or [] if bit is not None}
+    _collapse_output_ports(drivers, kinds, pulled_bits)
 
     # Union-find over bits: an alias makes its two sides one net.
     parent: dict[Bit, Bit] = {}
@@ -210,7 +235,17 @@ def resolve_net_drivers(module: Module) -> list[DriverConflict]:  # cm:3b6f0d
     for root in class_drivers:
         members.setdefault(root, [root])
 
-    _, src_floating = _floating_classes(drivers, class_drivers, members, kinds, find, widths)
+    # Each pulled bit's net (class root): its value while undriven.
+    pulled: dict[Bit, str] = {}
+    for ca in pulls:
+        for bit in bits_of(ca.lhs) or []:
+            if bit is not None and bit[0] in widths:
+                root, value = find(bit), str(pull_value(ca))
+                pulled[root] = value if pulled.get(root, value) == value else "x"  # (pulled both ways)
+    for root in pulled:
+        members.setdefault(root, [root])
+
+    _, src_floating = _floating_classes(drivers, class_drivers, members, kinds, find, widths, pulled)
 
     def driver_is_z(index: int, k: int) -> bool:
         drv = drivers[index]
@@ -224,6 +259,7 @@ def resolve_net_drivers(module: Module) -> list[DriverConflict]:  # cm:3b6f0d
     # different widths, the extra bits are undriven.)
     seeds += [find(bit) for drv in drivers if drv.alias for bit in drv.targets or []]
     seeds += [find((name, i)) for name, w in widths.items() if kinds.get(name) in _PULL_KINDS for i in range(w)]
+    seeds += list(pulled)
     for root in seeds:
         members.setdefault(root, [root])
     conflicts: list[DriverConflict] = []
@@ -261,10 +297,11 @@ def resolve_net_drivers(module: Module) -> list[DriverConflict]:  # cm:3b6f0d
             out_assigns,
             new_nets,
             lambda e: _layout_name(e, struct_signals),
+            pulled,
         )
         conflicts.extend(_conflicts(component, drivers, class_drivers, members, kinds, driver_is_z))
 
-    if resolved:
+    if resolved or out_assigns:  # (a tri0/tri1 net with no driver replaces no assignment)
         module.continuous_assigns[:] = [
             ca for i, ca in enumerate(module.continuous_assigns) if i not in resolved
         ] + out_assigns
@@ -511,13 +548,57 @@ def _mark_aliases(drivers: list[_Driver]) -> None:
             by_first.setdefault((drv.targets[0], first_src), []).append(drv)
 
 
-def _floating_classes(drivers, class_drivers, members, kinds, find, widths) -> tuple[set[Bit], Callable]:
+def _collapse_output_ports(drivers: list[_Driver], kinds, pulled_bits: set[Bit]) -> None:
+    """An output port connection (`PORT_OUTPUT_ATTR`) whose child side can be
+    z -- a tri-state or z driver, a pull, or another such port -- aliases the
+    two nets, as a port collapses them: as a copy it drove the parent's net
+    with x while the child's driver was off, so a ``pulldown`` on the parent
+    net never showed (ivtest br_gh316a). Other connections stay copies."""
+    can_be_z: set[Bit] = set(pulled_bits)
+    pull_names = {name for name, kind in kinds.items() if kind in _PULL_KINDS}
+    for drv in drivers:
+        if drv.targets and (drv.enable is not None or any(drv.static_z)):
+            can_be_z.update(drv.targets)
+    candidates = [
+        drv
+        for drv in drivers
+        if not drv.alias
+        and PORT_OUTPUT_ATTR in drv.assign.attributes
+        and drv.targets
+        and len(drv.sources) == len(drv.targets)
+        and all(src is not None and kinds.get(src[0]) is not None for src in drv.sources)
+        and all(kinds.get(bit[0]) is not None for bit in drv.targets)
+    ]
+    changed = True
+    while changed:
+        changed = False
+        for drv in candidates:
+            if drv.alias:
+                continue
+            sources = [src for src in drv.sources if src is not None]
+            if any(src in can_be_z or src[0] in pull_names for src in sources) or any(
+                bit in can_be_z or bit[0] in pull_names for bit in drv.targets or []
+            ):
+                drv.alias = True
+                can_be_z.update(drv.targets or [])
+                can_be_z.update(sources)
+                changed = True
+
+
+def _floating_classes(  # noqa: PLR0913
+    drivers, class_drivers, members, kinds, find, widths, pulled
+) -> tuple[set[Bit], Callable]:
     """Nets (class roots) every driver of which is z, found to a fixed point:
-    a bit read from a floating net is z too. A variable's undriven bit is x."""
+    a bit read from a floating net is z too. A variable's undriven bit is x;
+    a pulled one's (``tri0``/``tri1``, ``pullup``) its pull."""
     floating: set[Bit] = set()
 
     def all_net(root: Bit) -> bool:
-        return all(kinds.get(name) is not None for name, _ in members.get(root, [root]))
+        if root in pulled:
+            return False
+        return all(
+            kinds.get(name) is not None and kinds.get(name) not in _PULL_KINDS for name, _ in members.get(root, [root])
+        )
 
     for root in members:
         if not class_drivers.get(root) and all_net(root):
@@ -660,8 +741,10 @@ def _generate(  # noqa: PLR0913
     out: list[ContinuousAssign],
     new_nets: list[Net | Variable],
     layout_name: Callable[[Expression], str | None],
+    pulled: dict[Bit, str],
 ) -> None:
-    """Assignments computing each net of *component* from all its drivers."""
+    """Assignments computing each net of *component* from all its drivers
+    (an undriven bit: its pull, *pulled* or the net kind's, else x)."""
 
     def net(name: str, width: int, type_name: str | None = None) -> Identifier:
         rng = Range(Literal(width - 1, width=32), Literal(0, width=32))
@@ -728,6 +811,11 @@ def _generate(  # noqa: PLR0913
                 else:
                     enables.setdefault(index, {})[b] = "1"
         kind = kinds.get(signal)
+        fill = [_undriven_digit(kind)] * width  # (LSB first)
+        for root in roots:
+            if root in pulled:
+                fill[reps[root][1]] = pulled[root]
+        fill_digits = "".join(reversed(fill))
         acc: tuple[Expression, Expression] | None = None
         for index in sorted(values):
             v, e = _place(width, values[index]), _place(width, enables.get(index, {}))
@@ -741,9 +829,9 @@ def _generate(  # noqa: PLR0913
             acc = _ident(name_v), _ident(name_e)
         resolved = fresh("nres")
         if acc is None:
-            final: Expression = _literal(_undriven_digit(kind) * width)
+            final: Expression = _literal(fill_digits)
         else:
-            final = _finish(acc[0], acc[1], width, kind)
+            final = _finish(acc[0], acc[1], fill_digits)
         out.append(ContinuousAssign(net(resolved, width), final))
         _assign_runs(out, signal, width, {reps[root][1]: (resolved, reps[root][1], width) for root in roots})
 
@@ -784,15 +872,20 @@ def _combine(va, ea, vb, eb, width: int, kind: NetKind | None) -> Expression:
     return BinaryOp("|", BinaryOp("|", only_a, only_b), shared)
 
 
-def _finish(v: Expression, e: Expression, width: int, kind: NetKind | None) -> Expression:
-    """The net's value: undriven bits x (``tri0``: 0, ``tri1``: 1)."""
-    pull = _PULL_KINDS.get(kind) if kind is not None else None
-    if pull == 0:
-        return BinaryOp("&", copy.deepcopy(v), copy.deepcopy(e))
-    fill = _literal(("1" if pull == 1 else "x") * width)
-    return BinaryOp(
-        "|", BinaryOp("&", copy.deepcopy(v), copy.deepcopy(e)), BinaryOp("&", fill, UnaryOp("~", copy.deepcopy(e)))
-    )
+def _finish(v: Expression, e: Expression, fill_digits: str) -> Expression:
+    """The net's value: undriven bits *fill_digits*' (MSB first: ``x``, or a
+    ``tri0``/``tri1`` net's or pulled bit's ``0``/``1``)."""
+    driven = BinaryOp("&", copy.deepcopy(v), copy.deepcopy(e))
+    if set(fill_digits) == {"0"}:
+        return driven
+    return BinaryOp("|", driven, BinaryOp("&", _literal(fill_digits), UnaryOp("~", copy.deepcopy(e))))
+
+
+def pull_value(ca: ContinuousAssign) -> int | None:  # cm:8c3d51
+    """0/1 for a pull's assignment (see `PULL_SOURCES`), else None. Every pass
+    before `resolve_net_drivers` must leave these alone: they aren't drivers."""
+    rhs = ca.rhs
+    return PULL_SOURCES.get(rhs.name) if isinstance(rhs, Identifier) and not rhs.hierarchy else None
 
 
 # ---------------------------------------------------------------------------

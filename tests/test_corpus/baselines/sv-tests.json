@@ -1759,7 +1759,7 @@
   "chapter-22/22.5.1--define-expansion_20": {
    "parse": null,
    "modules": {
-    "top": "error"
+    "top": "agree"
    }
   },
   "chapter-22/22.5.1--define-expansion_22": {
@@ -1835,7 +1835,7 @@
   "chapter-22/22.6--ifdef-behavioral": {
    "parse": null,
    "modules": {
-    "and_op": "error"
+    "and_op": "agree"
    }
   },
   "chapter-22/22.6--ifdef-chained-nested": {

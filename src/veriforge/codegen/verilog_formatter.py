@@ -76,6 +76,7 @@ from .verilog_emitter import (
     _packages_in_dependency_order,
     ASSERTION_DECLARATIONS,
     delay_text,
+    gate_strength_and_delay,
     emit_assertion_text,
     emit_expression,
     emit_interface,
@@ -883,13 +884,14 @@ class VerilogFormatter:
         return f"{ci}defparam {dp.path} = {self._expr(dp.value)};"
 
     def _instance(self, inst: Instance, ci: str) -> str:
-        parts = [f"{ci}{emit_name(inst.module_name)}"]
+        parts = [f"{ci}{emit_name(inst.module_name)}{gate_strength_and_delay(inst)}"]
 
         if inst.has_parameter_override:
             param_str = self._parameter_bindings(inst.parameter_bindings)
             parts.append(f" #({param_str})")
 
-        parts.append(f" {emit_name(inst.instance_name)}")
+        if inst.instance_name:  # (a gate's may be left out)
+            parts.append(f" {emit_name(inst.instance_name)}")
         if inst.instance_array:
             parts.append(f" {self._range(inst.instance_array)}")
 
@@ -906,7 +908,7 @@ class VerilogFormatter:
     def _instance_wrapped(self, inst: Instance, ci: str) -> str:
         """Emit an instance with port connections on separate lines."""
         inner = ci + self._ind
-        parts = [f"{ci}{emit_name(inst.module_name)}"]
+        parts = [f"{ci}{emit_name(inst.module_name)}{gate_strength_and_delay(inst)}"]
 
         if inst.has_parameter_override:
             pb_strs = self._parameter_binding_list(inst.parameter_bindings)
@@ -921,7 +923,8 @@ class VerilogFormatter:
             else:
                 parts.append(" #()")
 
-        parts.append(f" {emit_name(inst.instance_name)}")
+        if inst.instance_name:  # (a gate's may be left out)
+            parts.append(f" {emit_name(inst.instance_name)}")
         if inst.instance_array:
             parts.append(f" {self._range(inst.instance_array)}")
 

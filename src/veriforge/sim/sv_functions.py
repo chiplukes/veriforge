@@ -2448,10 +2448,32 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
     from veriforge.model.nets import NetKind  # noqa: PLC0415
     from veriforge.model.variables import Variable, VariableKind  # noqa: PLC0415
 
+    from .net_drivers import pull_value  # noqa: PLC0415
+
     statements = [n for n in module.walk() if isinstance(n, ProceduralContinuousAssign)]
     if not statements:
         return module
-    driven = {a.lhs.name for a in module.continuous_assigns if isinstance(a.lhs, Identifier) and not a.lhs.hierarchy}
+    # (A `pullup`'s `assign n = __vf_pull1;` isn't a driver: rewritten for a
+    # force, it reached the engines as an undeclared name; ivtest pr1598445.)
+    drivers = [a for a in module.continuous_assigns if pull_value(a) is None]
+    driven = {a.lhs.name for a in drivers if isinstance(a.lhs, Identifier) and not a.lhs.hierarchy}
+    # (A net driven through constant selects -- `assign v[3:2] = a;`, a gate
+    # array's `v[0] = b[0]` -- is driven too: `force v` then `release v`
+    # left the forced value; ivtest force1.)
+    unpacked = {n.name for n in module.nets if len(n.dimensions) > n.packed_dim_count}
+    select_drivers: dict[str, list[ContinuousAssign]] = {}
+    select_env = _build_param_env_ints(module) if drivers else {}
+    for assign in drivers:
+        base = getattr(assign.lhs, "target", None)
+        if (
+            isinstance(assign.lhs, (BitSelect, RangeSelect, PartSelect))
+            and isinstance(base, Identifier)
+            and not base.hierarchy
+            and base.name not in unpacked
+            and all(const_int(i, select_env) is not None for i in _select_indices(assign.lhs))
+        ):
+            select_drivers.setdefault(base.name, []).append(assign)
+    driven |= select_drivers.keys()
     variables: dict[str, object] = {v.name: v for v in module.variables}
     # (`logic q;` with no continuous driver is a variable, even as an output
     # port's type: sv-tests 10.6.1 fell back to the one-time assignment.)
@@ -2479,7 +2501,7 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
     # one-time assignment -- kept after `release` on reference and vm, never
     # seen on compiled; ivtest array_lval_select4a.)
     element_drivers: dict[str, list[ContinuousAssign]] = {}
-    for assign in module.continuous_assigns:
+    for assign in drivers:
         lhs = assign.lhs
         if isinstance(lhs, BitSelect) and isinstance(lhs.target, Identifier) and not lhs.target.hierarchy:
             array = next((n for n in module.nets if n.name == lhs.target.name and n.dimensions), None)
@@ -2670,7 +2692,7 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
             mask = ((1 << width) - 1) << low
             keep = Literal(((1 << full) - 1) & ~mask, width=full)
             placed = BinaryOp("<<", Identifier(holder), Literal(low, width=32))
-            for assign in module.continuous_assigns:
+            for assign in drivers:
                 if isinstance(assign.lhs, Identifier) and assign.lhs.name == net_name and not assign.lhs.hierarchy:
                     merged = BinaryOp("|", BinaryOp("&", assign.rhs, keep), placed)
                     assign.rhs = TernaryOp(eq(sel[name, "force"], 0, "!="), merged, assign.rhs)
@@ -2693,9 +2715,13 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
                 module.variables.append(
                     Variable(holder, kind=VariableKind.REG, width=copy.deepcopy(net.width), signed=net.signed)
                 )
-            for assign in module.continuous_assigns:
+            for assign in drivers:
                 if isinstance(assign.lhs, Identifier) and assign.lhs.name == name and not assign.lhs.hierarchy:
                     assign.rhs = TernaryOp(eq(sel[name, "force"], 0, "!="), Identifier(holder), assign.rhs)
+            for assign in select_drivers.get(name, []):  # (`v[3:2] = a`: the holder's same bits)
+                held_bits = copy.deepcopy(assign.lhs)
+                held_bits.target = Identifier(holder)  # type: ignore[attr-defined]
+                assign.rhs = TernaryOp(eq(sel[name, "force"], 0, "!="), held_bits, assign.rhs)
 
         def cases(kind: str, holder: str = holder, kinds: dict = kinds, name: str = name) -> Any:
             items = [
@@ -2733,6 +2759,23 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
 
 def _range(width: int) -> Range:
     return Range(Literal(width - 1, width=32), Literal(0, width=32))
+
+
+def _select_indices(lhs: Expression) -> list[Expression]:
+    """A bit, range or part select's index expressions."""
+    if isinstance(lhs, BitSelect):
+        return [lhs.index]
+    if isinstance(lhs, RangeSelect):
+        return [lhs.msb, lhs.lsb]
+    if isinstance(lhs, PartSelect):
+        return [lhs.base, lhs.width]
+    return []
+
+
+def _build_param_env_ints(module: Module) -> dict[str, int]:
+    from .elaborate import _build_param_env  # noqa: PLC0415
+
+    return {k: v for k, v in _build_param_env(module).items() if isinstance(v, int)}
 
 
 def _declared_range(decl: Any) -> Range | None:

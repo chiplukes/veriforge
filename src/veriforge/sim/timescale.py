@@ -46,6 +46,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING
 
 from veriforge.model.assignments import ContinuousAssign
+from veriforge.model.instances import Instance
 from veriforge.model.expressions import (
     BinaryOp,
     Expression,
@@ -148,7 +149,7 @@ def lower_timescales(module: Module, scale: TimeScale) -> Module:
     for node in nodes:
         if isinstance(node, DelayControl):
             node.delay = ticks(node.delay)
-        elif isinstance(node, ContinuousAssign) and node.delay:
+        elif isinstance(node, (ContinuousAssign, Instance)) and node.delay:  # (Instance: a gate's)
             node.delay = [ticks(d) for d in node.delay]
         elif isinstance(node, (SystemTaskCall, FunctionCall)):
             _scale_time_arguments(node, unit_ticks, replacements)  # (before `$time` itself is replaced)

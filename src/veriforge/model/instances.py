@@ -155,6 +155,7 @@ class Instance(VerilogNode):
 
     __slots__ = (
         "attributes",
+        "delay",
         "has_parameter_override",
         "instance_array",
         "instance_name",
@@ -162,6 +163,7 @@ class Instance(VerilogNode):
         "parameter_bindings",
         "port_connections",
         "resolved_module",
+        "strength",
     )
 
     def __init__(  # noqa: PLR0913
@@ -170,6 +172,8 @@ class Instance(VerilogNode):
         instance_name: str,
         *,
         instance_array: Range | None = None,
+        delay: list[Expression] | None = None,
+        strength: list[str] | None = None,
         has_parameter_override: bool = False,
         parameter_bindings: list[ParameterBinding] | None = None,
         port_connections: list[PortConnection] | None = None,
@@ -184,6 +188,11 @@ class Instance(VerilogNode):
         self.parameter_bindings = parameter_bindings or []
         self.port_connections = port_connections or []
         self.attributes = attributes or {}  # type: ignore[assignment]
+        # A gate primitive's `#(rise, fall, turnoff)` (one to three values)
+        # and drive strength keywords (`(strong0, weak1)`, `pullup (pull1)`):
+        # None for a module instance.
+        self.delay = delay or None
+        self.strength = strength or None
         self.resolved_module: Module | None = None  # Populated by Layer 3 analysis
 
     def __repr__(self) -> str:
@@ -196,6 +205,7 @@ class Instance(VerilogNode):
         nodes: list[VerilogNode] = []
         nodes.extend(self.parameter_bindings)
         nodes.extend(self.port_connections)
+        nodes.extend(self.delay or ())
         return nodes
 
     def to_dict(self) -> dict:
@@ -212,6 +222,10 @@ class Instance(VerilogNode):
             d["port_connections"] = [c.to_dict() for c in self.port_connections]
         if self.attributes:
             d["attributes"] = dict(self.attributes)
+        if self.delay:
+            d["delay"] = [e.to_dict() for e in self.delay]
+        if self.strength:
+            d["strength"] = list(self.strength)
         return d
 
 

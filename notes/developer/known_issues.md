@@ -319,12 +319,21 @@ found these; each needs its own fix:
   instance's `top.pass = 0` wrote nothing).
 - **Delays not modeled:** a net delay without a declaration assignment
   (`wire #4 w; assign w = a;` changes `w` at once; `wire #4 w = a;` and
-  `assign #4 w = a;` are delayed, `lower_assign_delays`). Gate primitives
-  (`and g(y, a, b);`, with or without `#d`) are not simulated at all: every
-  engine raises "Cannot resolve module 'and'". Deprioritized (2026-11-29):
-  rare outside netlists; the basic gates would lower onto continuous assigns
-  with delays, but instance arrays, strengths, `pullup`/`pulldown` and
-  switches would stay out.
+  `assign #4 w = a;` are delayed, `lower_assign_delays`).
+- **Gate primitives** (since 2026-12-15, `sim/gates.py`): `and`...`xnor`,
+  `buf`/`not`, `bufif0/1`/`notif0/1`, `pullup`/`pulldown`, with delays and
+  gate arrays, lower onto continuous assignments. Not modeled: drive
+  strengths (only `highz0`/`highz1` are; `(weak0, weak1)` drives like a
+  strong driver, so a pull-strength `assign` conflicts with a gate instead of
+  losing to it -- drive_strength1/3, pr2725700a-c, pr509b), `%v`
+  (pr544, pr1787394b), an x control of a tri-state gate (x, not L/H),
+  specify path delays (br_gh316a-c, br_gh356b, specify2/3, pr1587669), and
+  switch-level primitives (`nmos`, `tran`, ...: a clear error). A forced
+  pulled net keeps the last writer (pr1598445). A pull terminal may be wider
+  than one bit (Icarus rejects it).
+  Unnamed UDP instances (`passthrough (o, i);`) are kept since then and fail
+  with "Cannot resolve module" like named ones; pr3587570 had passed by
+  accident while the parser dropped them.
 - **A scalar continuous assignment changing to x takes the turn-off delay**,
   not the smallest one: with x and z in one encoding, `lower_assign_delays`
   can't tell a change to x from one to z, and takes it for z (the case
@@ -400,8 +409,9 @@ found these; each needs its own fix:
   - retriaged 2026-12-14 (full40 baseline: 389 files fail their gold check
     on every engine; reference run and diffed against the gold file or
     Icarus). Families not listed above, by file count: gate primitives
-    (`and`/`buf`/`bufif1`/... instances fail with "Cannot resolve module",
-    73 files; scope undecided), switch-level primitives (51, out of scope),
+    (73 files; supported since 2026-12-15, see above: 39 of the 125 files
+    using any primitive pass, the rest need strengths, specify or switches),
+    switch-level primitives (51, out of scope),
     UDPs (18); reals in constant expressions (`real parameter ... with a
     non-constant value`, `case on a real expression`) plus `inf`/`-0`/`%G`/
     `$itor`/`$bits(real)` (36); x and z sharing one representation (20:
@@ -515,7 +525,11 @@ a;` resolve as in Icarus (z then shows as x). A driver that reads variables only
 (`assign bus = drv;`) drives nothing on its unknown bits -- a variable's z is
 stored as x -- so there a genuine x loses to another driver's 0/1. Not seen: a z computed at run
 time through a variable, strengths, and nets with a procedural writer or a
-variable-index target (those keep the last writer).
+variable-index target (those keep the last writer). A `tri0`/`tri1` net or a
+`pullup`/`pulldown`ed bit reads 0/1 while undriven, with any number of
+drivers (it read x with one driver or none until 2026-12-15); an output port
+connection whose child side can be z makes one net of both sides, so a pull
+on the parent's net shows through it. A gate's x output is a driven x.
 
 ### Icarus: `**` with a negative exponent and 64-bit-or-wider operands
 

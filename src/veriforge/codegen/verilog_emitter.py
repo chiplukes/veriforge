@@ -948,6 +948,17 @@ def _emit_defparam(dp: DefParam, indent: str) -> str:
     return f"{indent}defparam {dp.path} = {emit_expression(dp.value)};"
 
 
+def gate_strength_and_delay(inst: Instance) -> str:
+    """A gate primitive's drive strength and delay, as written after its type
+    (`` (strong0, weak1) #(1, 2)``); empty for a module instance."""
+    text = ""
+    if inst.strength:
+        text += f" ({', '.join(inst.strength)})"
+    if inst.delay:
+        text += f" #({', '.join(emit_expression(d) for d in inst.delay)})"
+    return text
+
+
 def _emit_instance(inst: Instance, indent: str) -> str:
     """Emit a module instantiation statement.
 
@@ -956,7 +967,7 @@ def _emit_instance(inst: Instance, indent: str) -> str:
         counter #(.WIDTH(8)) u1 (.clk(clk));
         counter #(8) u1 (clk, rst);
     """
-    parts = [f"{indent}{emit_name(inst.module_name)}"]
+    parts = [f"{indent}{emit_name(inst.module_name)}{gate_strength_and_delay(inst)}"]
 
     positional = _style().positional_connections and _positional_order(inst) is not None
     child = inst.resolved_module
@@ -983,8 +994,9 @@ def _emit_instance(inst: Instance, indent: str) -> str:
             parts.append(_emit_parameter_bindings(inst.parameter_bindings))
         parts.append(")")
 
-    # Instance name and optional array range
-    parts.append(f" {emit_name(inst.instance_name)}")
+    # Instance name and optional array range (a gate's may be left out)
+    if inst.instance_name:
+        parts.append(f" {emit_name(inst.instance_name)}")
     if inst.instance_array:
         parts.append(f" {_emit_range(inst.instance_array)}")
 

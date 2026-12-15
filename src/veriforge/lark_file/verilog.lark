@@ -1406,7 +1406,9 @@ pass_enable_switch_instance: name_of_gate_instance? "(" inout_terminal "," inout
 // SYNTHESIZABLE: YES
 // EXAMPLE: g1(out)
 // SUPPORT: NO
-pull_gate_instance: name_of_gate_instance? "(" output_terminal ")"
+// (Several terminals, `pullup (a, b);`, as Icarus accepts: as a UDP instance
+// it was dropped.)
+pull_gate_instance: name_of_gate_instance? "(" output_terminal ( "," output_terminal )* ")"
 // BNF: name_of_gate_instance ::= gate_instance_identifier [ range ]
 // PRIORITY: LOW
 // SYNTHESIZABLE: YES

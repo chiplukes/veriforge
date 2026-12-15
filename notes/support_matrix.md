@@ -123,7 +123,8 @@ detailed DSL-specific notes.
 | Area | Status | Notes |
 | --- | --- | --- |
 | Specify timing execution | Out of scope | Specify blocks may be parsed and emitted opaquely, but timing semantics are not executed. |
-| Gate / UDP / config-library source text | Partial / parse-oriented | Not the main RTL-oriented execution target. |
+| Gate primitives (`and`, `buf`, `bufif1`, `pullup`, ...) | Simulated | Lowered to continuous assignments with delays and gate arrays; drive strengths (except `highz0/1`) and switch-level primitives are not modeled. |
+| UDP / config-library source text | Partial / parse-oriented | Not the main RTL-oriented execution target. |
 | Full strength and tristate resolution | Partial / low priority | Modern internal RTL often avoids this style. |
 | SV verification features: classes, covergroups, constraints/randomize, dynamic arrays, queues, bind, program blocks, clocking blocks, checkers | Out of scope | These are outside the current RTL-oriented subset. Parsing one gives an error naming the construct at its location (`UNSUPPORTED_CONSTRUCTS` in `src/veriforge/syntax_errors.py`). |
 | Checking concurrent assertions (SVA) | Out of scope | Assertions are parsed and written back so RTL that carries them (lowRISC `prim_assert`) works unchanged, but simulation does not evaluate them. |
