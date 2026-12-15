@@ -373,7 +373,8 @@ def _make_generate_for_instance() -> tuple[Module, Design]:
                     PortConnection(port_name="y", expression=Identifier("out0"), is_named=True),
                 ],
             ),
-        ]
+        ],
+        bare=True,
     )
     then_1 = GenerateBlock(
         items=[
@@ -385,7 +386,8 @@ def _make_generate_for_instance() -> tuple[Module, Design]:
                     PortConnection(port_name="y", expression=Identifier("out1"), is_named=True),
                 ],
             ),
-        ]
+        ],
+        bare=True,
     )
     body_items.append(
         GenerateIf(
@@ -397,7 +399,8 @@ def _make_generate_for_instance() -> tuple[Module, Design]:
                         BinaryOp("==", Identifier("i"), Literal(1)),
                         then_1,
                     ),
-                ]
+                ],
+                bare=True,
             ),
         )
     )
@@ -674,10 +677,10 @@ endmodule"""
         result = elaborate_generates(top)
         # 2 iterations, each produces 1 instance
         assert len(result.instances) == 2
-        # Instance names should be scoped
+        # Instance names should be scoped: the unnamed if blocks are genblk1,
+        # the `else if` sharing the outer if's name (IEEE 1800-2017 27.6)
         names = {inst.instance_name for inst in result.instances}
-        assert "gen[0].inv" in names
-        assert "gen[1].inv" in names
+        assert names == {"gen[0].genblk1.inv", "gen[1].genblk1.inv"}
 
     def test_nested_generate_for(self):
         """Nested generate-for (2D) produces correct number of assigns."""

@@ -34,7 +34,7 @@ from ..event_queue import (
 )
 from ..executor import StatementExecutor, StopExecution
 from ..scheduler import init_declaration_info
-from ...semantics import calls_user_function
+from ...semantics import calls_user_function, starts_with_event_control
 from ..trace import flush_dump, start_dump
 from ..value import Value
 from .compiler import Compiler, CompiledProcess, ProcessType
@@ -1278,8 +1278,10 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
             # (A reference-run `always @*`/`always_comb` -- `NeedsReference`
             # -- waits on its reads: before the initial blocks too, or it
             # missed their t=0 writes.)
-            waits = bool(block.sensitivity_list) or (
-                proc.reference_only and block.sensitivity_type is SensitivityType.COMBINATIONAL
+            waits = (
+                bool(block.sensitivity_list)
+                or starts_with_event_control(block.body)
+                or (proc.reference_only and block.sensitivity_type is SensitivityType.COMBINATIONAL)
             )
             if waits == event_controlled:
                 self._schedule_always_with_timing(proc)

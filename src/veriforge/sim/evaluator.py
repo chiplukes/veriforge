@@ -44,7 +44,14 @@ from .strings import STRING_FUNCTIONS as _STRING_FUNCTIONS
 from .strings import STRING_WIDTH as _STRING_WIDTH
 from .strings import eval_string_function as _eval_string_function
 from .strings import string_value as _string_value
-from veriforge.semantics import INTEGER_SYSTEM_FUNCTIONS, MAX_CALL_DEPTH, const_div, const_mod, literal_width
+from veriforge.semantics import (
+    INTEGER_SYSTEM_FUNCTIONS,
+    MAX_CALL_DEPTH,
+    const_div,
+    const_mod,
+    function_result_starts_unknown,
+    literal_width,
+)
 
 from .value import Value, _verilog_pow, signed_literal_width
 
@@ -1782,7 +1789,8 @@ class ExpressionEvaluator:  # cm:7e8b5d
             else:
                 local_signals[port.name] = Value.x(1)
         # Initialize the return variable (same name as the function)
-        local_signals[func.name] = Value(0, width=ret_width)
+        unknown = function_result_starts_unknown(func)
+        local_signals[func.name] = Value.x(ret_width) if unknown else Value(0, width=ret_width)
 
         local_ctx = EvalContext(local_signals)
         local_ctx.time = ctx.time

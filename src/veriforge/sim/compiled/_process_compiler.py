@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 from veriforge._env import get_env
 from veriforge.model.assignments import ContinuousAssign
 from veriforge.model.base import VerilogNode
-from veriforge.semantics import calls_user_function, for_loop_only_indices, has_impure_call
+from veriforge.semantics import calls_user_function, comb_function_reads, for_loop_only_indices, has_impure_call
 from veriforge.model.expressions import (
     AssignmentPattern,
     BinaryOp,
@@ -2045,6 +2045,7 @@ class _ProcessCompilerMixin:
                     # (Less a for loop's index read only in its loop: `for_loop_only_indices`.)
                     for name in for_loop_only_indices(block.body):
                         sensitivity.discard(self._signal_map.get(name, -1))
+                    sensitivity.update(self._signal_map[n] for n in comb_function_reads(block) if n in self._signal_map)
                 reads = set(sensitivity)
                 self._collect_stmt_writes_targets(block.body, sensitivity, blocking_only=True)
                 combo_self.append(reads - sensitivity)

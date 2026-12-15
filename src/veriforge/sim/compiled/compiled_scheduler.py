@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 from veriforge._env import get_env
 from veriforge.model.expressions import FunctionCall, Identifier
 from veriforge.model.statements import EventTrigger
+from veriforge.semantics import starts_with_event_control
 from veriforge.sim.evaluator import EvalContext, ExpressionEvaluator
 from veriforge.sim.severity import DisplayLog
 from veriforge.sim.event_queue import (
@@ -701,7 +702,9 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
 
         Called after the reference executor runs ``$readmemh`` or other
         memory-writing system tasks so the loaded data reaches the
-        compiled C arrays.
+        compiled C arrays. Only the words that differ: every write marks
+        the memory changed, so an `always @*` reading `mem[i]` ran after
+        each reference-run process (at t=0 for an `initial #5 ...`).
         """
         if self._ref_ctx is None:
             return
@@ -710,8 +713,15 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
             if entry is None:
                 continue
             mem_data, _elem_w = entry
+            elem_w, _depth = self._codegen.mem_info[mid]
+            word_mask = (1 << elem_w) - 1
             for addr, val in enumerate(mem_data):
-                elem_w, _depth = self._codegen.mem_info[mid]
+                cur_v, cur_m = self._sim.mem_read(mid, addr)
+                if (int(cur_v) & word_mask, int(cur_m) & word_mask) == (
+                    int(val.val) & word_mask,
+                    int(val.mask) & word_mask,
+                ):
+                    continue
                 if elem_w > 64:
                     self._sim.mem_write_wide(mid, addr, int(val.val), int(val.mask))
                 else:
@@ -1018,7 +1028,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
         """Start the always blocks with timing as coroutines: those with an
         event control (``always @(...)``), or those without (``always #5``)."""
         for i, block in enumerate(self._always_timing_blocks):
-            if bool(block.sensitivity_list) == event_controlled:
+            if (bool(block.sensitivity_list) or starts_with_event_control(block.body)) == event_controlled:
                 self._start_always_coro(_coroutine_body(block), i)
 
     # -- CoroutineMixin hooks --------------------------------------------------

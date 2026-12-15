@@ -314,8 +314,11 @@ def lower_memory_bases(module: Module, record: dict[str, list[int]] | None = Non
     return module
 
 
+_MEMORY_FILE_TASKS = ("$readmemh", "$readmemb", "$writememh", "$writememb")
+
+
 def _pass_readmem_bases(module: Module, decls: list, bases: dict[str, list[int]], env: dict[str, int]) -> None:
-    """Give each ``$readmemh/b`` of a rebased 1-D memory explicit start/end
+    """Give each ``$readmemh/b`` and ``$writememh/b`` of a rebased 1-D memory explicit start/end
     addresses (the defaults, when absent) and the memory's address base as
     the internal fifth argument (see sim/readmem.py): ``@address`` lines and
     start/end are declared addresses, which the loader maps to slots."""
@@ -336,7 +339,7 @@ def _pass_readmem_bases(module: Module, decls: list, bases: dict[str, list[int]]
     for container in containers:
         for item in container:
             for node in item.walk():
-                if not isinstance(node, SystemTaskCall) or node.task_name not in ("$readmemh", "$readmemb"):
+                if not isinstance(node, SystemTaskCall) or node.task_name not in _MEMORY_FILE_TASKS:
                     continue
                 args = node.arguments
                 name = _name(args[1]) if len(args) > 1 else None

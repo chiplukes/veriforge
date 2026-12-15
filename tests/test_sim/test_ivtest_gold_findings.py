@@ -1460,7 +1460,9 @@ def test_interface_arrays_and_parameters(engine):
 
 
 def test_elaboration_fatal_stops_elaboration():
-    with pytest.raises(ElaborationError, match=r"\$fatal .*: W 8 != 70 \(instance merge\)"):
+    # (`%m`: the unnamed generate `if` around the `$fatal` is a scope of its
+    # own, `genblk1`, IEEE 1800-2017 27.6.)
+    with pytest.raises(ElaborationError, match=r"\$fatal .*: W 8 != 70 \(instance merge\.genblk1\)"):
         _run(_INTERFACE_ARRAYS.replace("YW", "8"), "reference")
 
 

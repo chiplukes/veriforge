@@ -28,20 +28,27 @@ class GenerateBlock(VerilogNode):
     Represents either:
     - A single module_or_generate_item (unnamed)
     - begin [:name] ... end (optionally named)
+
+    *bare* marks the first form (no ``begin``/``end``): a conditional generate
+    construct that is a bare block's only item is directly nested in the
+    enclosing one (``else if``) and shares its ``genblk<n>`` name (IEEE
+    1800-2017 27.6).
     """
 
-    __slots__ = ("items", "name")
+    __slots__ = ("bare", "items", "name")
 
     def __init__(
         self,
         *,
         name: str | None = None,
         items: list[VerilogNode] | None = None,
+        bare: bool = False,
         loc: SourceLocation | None = None,
     ):
         super().__init__(loc=loc)
         self.name = name
         self.items: list[VerilogNode] = items or []
+        self.bare = bare
 
     def __repr__(self) -> str:
         name_str = f" {self.name!r}" if self.name else ""

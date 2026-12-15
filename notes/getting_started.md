@@ -40,7 +40,7 @@ Simulation supports:
 - 4-state logic values
 - event scheduling and delta cycles
 - blocking/non-blocking semantics
-- memory arrays and `$readmemh`/`$readmemb`
+- memory arrays, `$readmemh`/`$readmemb` and `$writememh`/`$writememb`
 - VCD waveform dumping (`VcdWriter`)
 - generate elaboration and hierarchy flattening
 - SystemVerilog constructs (enum, struct, package imports)

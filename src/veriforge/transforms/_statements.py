@@ -42,6 +42,7 @@ from ..model.statements import (
     BreakStatement,
     ContinueStatement,
 )
+from ..model.parameters import Parameter
 from ..model.variables import Variable
 from ._assertions import extract_procedural_assertion
 from ._tree_utils import _collect_real_number_text, _collect_text, _loc_from_tree
@@ -50,6 +51,7 @@ BuildExpressionFn = Callable[[Tree, str | None], Expression]
 BuildHierarchicalIdentifierFn = Callable[[Tree, str | None], Identifier]
 BuildLvalueFn = Callable[[Tree, str | None], Expression]
 ExtractBlockItemVariablesFn = Callable[[Tree, str | None], list[Variable]]
+ExtractBlockItemParametersFn = Callable[[Tree, str | None], list[Parameter]]
 ExtractNetAssignmentFn = Callable[[Tree, str | None], ContinuousAssign | None]
 TokenToExpressionFn = Callable[[Token, str | None], Expression]
 
@@ -71,6 +73,7 @@ class _StatementCallbacks:
     build_net_lvalue: BuildLvalueFn
     build_variable_lvalue: BuildLvalueFn
     extract_block_item_variables: ExtractBlockItemVariablesFn
+    extract_block_item_parameters: ExtractBlockItemParametersFn
     extract_net_assignment: ExtractNetAssignmentFn
     token_to_expression: TokenToExpressionFn
 
@@ -102,6 +105,11 @@ def _extract_always_construct(
     else:
         body_tree = stmt_tree
         body = _extract_statement_from_tree(body_tree, source_file, callbacks)
+        # A bare `always begin ... end` (a clock generator) has no event list,
+        # as `always #5 ...` hasn't: it was COMBINATIONAL, the same as
+        # `always @* begin ... end`, so a formatter wrote it as `always @(*)`
+        # and the engines told the two apart only by the timing in the body.
+        sensitivity_type = SensitivityType.UNKNOWN
 
     if body is None:
         return None
@@ -520,6 +528,7 @@ def _extract_seq_block(
     """Extract SeqBlock from seq_block tree."""
     name: str | None = None
     local_vars: list[Variable] = []
+    params: list[Parameter] = []
     statements: list[Statement] = []
     loc = _loc_from_tree(tree, source_file)
 
@@ -530,12 +539,13 @@ def _extract_seq_block(
         elif isinstance(child, Tree):
             if child.data == "block_item_declaration":
                 local_vars.extend(callbacks.extract_block_item_variables(child, source_file))
+                params.extend(callbacks.extract_block_item_parameters(child, source_file))
             elif child.data == "statement":
                 stmt = _extract_statement_from_tree(child, source_file, callbacks)
                 if stmt:
                     statements.append(stmt)
 
-    return SeqBlock(statements=statements, local_vars=local_vars, name=name, loc=loc)
+    return SeqBlock(statements=statements, local_vars=local_vars, params=params, name=name, loc=loc)
 
 
 def _extract_par_block(
@@ -546,6 +556,7 @@ def _extract_par_block(
     """Extract ParBlock from par_block tree."""
     name: str | None = None
     local_vars: list[Variable] = []
+    params: list[Parameter] = []
     statements: list[Statement] = []
     loc = _loc_from_tree(tree, source_file)
 
@@ -559,12 +570,13 @@ def _extract_par_block(
         elif isinstance(child, Tree):
             if child.data == "block_item_declaration":
                 local_vars.extend(callbacks.extract_block_item_variables(child, source_file))
+                params.extend(callbacks.extract_block_item_parameters(child, source_file))
             elif child.data == "statement":
                 stmt = _extract_statement_from_tree(child, source_file, callbacks)
                 if stmt:
                     statements.append(stmt)
 
-    return ParBlock(statements=statements, local_vars=local_vars, name=name, join=join, loc=loc)
+    return ParBlock(statements=statements, local_vars=local_vars, params=params, name=name, join=join, loc=loc)
 
 
 def _extract_immediate_assertion(

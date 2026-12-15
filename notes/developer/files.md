@@ -96,14 +96,14 @@ src/veriforge/
 │   ├── __init__.py       # Public API exports
 │   ├── value.py          # 4-state Value type (int-pair encoding, type_info slot)
 │   ├── evaluator.py      # ExpressionEvaluator + EvalContext (struct field read, memory array access)
-│   ├── executor.py       # StatementExecutor (blocking/NBA, struct field write, memory arrays, $readmemh, $dumpfile/$dumpvars)
+│   ├── executor.py       # StatementExecutor (blocking/NBA, struct field write, memory arrays, $readmemh/$writememh, $dumpfile/$dumpvars)
 │   ├── scheduler.py      # EventQueue, Process types, Scheduler (delta cycles, struct registration, memory registration, run_step)
 │   ├── event_queue.py    # TimedEvent + EventQueueMixin + CoroutineMixin + SignalDictBase (shared primitives for all engines)
 │   ├── elaborate.py      # Generate elaboration, hierarchy flattening, enum/package/struct resolution, interface binding
 │   ├── ascending.py      # Range lowering: ascending [L:R] packed ranges -> descending (lower_ascending_ranges), memories rebased to start at 0 (lower_memory_bases), multi-dim unpacked arrays flattened (flatten_unpacked_arrays), sub-array assignments expanded per element
 │   ├── net_drivers.py    # Nets with several continuous drivers resolved for every engine; static conflicts (resolve_net_drivers)
 │   ├── packed.py         # Packed dimension selectors lowered to guarded word slices (lower_packed_dimensions)
-│   ├── readmem.py        # $readmemh/$readmemb file loading (1364-2005 rules: x/z digits, comments, start/end, @address in declared addresses), shared by executor and VM
+│   ├── readmem.py        # $readmemh/$readmemb file loading (1364-2005 rules: x/z digits, comments, start/end, @address in declared addresses), shared by executor and VM; $writememh/$writememb text (dump)
 │   ├── sv_functions.py   # SV query/bit functions ($size/$left/$countones/$countbits...), width casts, 2-state lowering, dynamic initializers, reference-process marking
 │   ├── reals.py          # real/realtime lowering: 64-bit IEEE 754 bit patterns, $__vf_real operations incl. the real math functions (lower_reals, real_op)
 │   ├── display_format.py # $display-family formatting (Icarus conventions), %m scope names, display-arg lowering
@@ -325,6 +325,7 @@ tests/
 │   ├── test_vcd.py                # VCD output tests (19 tests)
 │   ├── test_vm.py                 # Bytecode VM engine tests (185 tests)
 │   ├── test_ivtest_gold_findings.py # Bugs ivtest's gold files found (empty args, $urandom, overrides, signed enums, $monitor)
+│   ├── test_ivtest_wrong_values.py # ivtest silent wrong values (genblk names, scoped params, package binding, port defaults, nested @*, $writemem)
 │   ├── test_assertions.py         # Immediate assertions run (default $error, cover, x fails); concurrent ones are not checked
 │   ├── test_system_calls.py       # system_calls.SUPPORTED: each name has code in the simulator
 │   ├── compiled/                  # Compiled Cython engine tests, feature-organized package (4627 tests)

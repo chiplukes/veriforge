@@ -19,6 +19,7 @@ import copy
 import logging
 import re
 from dataclasses import dataclass, field
+from typing import TypeVar
 from functools import lru_cache
 from collections.abc import Callable, Iterable, Mapping
 
@@ -49,7 +50,7 @@ from ..model.expressions import (
     UnaryOp,
     WidthCast,
 )
-from ..model.generate import GenerateCase, GenerateFor, GenerateIf, GenvarDecl
+from ..model.generate import GenerateBlock, GenerateCase, GenerateFor, GenerateIf, GenvarDecl
 from ..model.instances import WILDCARD_PORT, DefParam, Instance, PortConnection, expand_wildcard_connections
 from ..model.nets import Net, NetKind
 from .value import Value
@@ -72,7 +73,7 @@ from ..model.statements import (
 )
 from ..model.sv_types import TypedefDecl
 from ..model.variables import INTEGER_ATOM_WIDTHS, SIGNED_KINDS, Variable, VariableKind
-from ..semantics import const_div, const_mod, const_pow, const_shl
+from ..semantics import COMB_FUNCTION_READS_ATTR, const_div, const_mod, const_pow, const_shl
 
 SYNTH_LOCAL_LOOP_PREFIX = "__vt_local_for_"
 SYNTH_LOCAL_BLOCK_PREFIX = "__vt_local_blk_"
@@ -90,6 +91,7 @@ SYNTH_MEM_MARKER_PREFIX = "__mem_"
 # A FinalBlock's instance path in the flattened module (`m1.l1`; absent in
 # the top), recorded by _inline_logic for testbench.take_final_blocks.
 FINAL_SCOPE_ATTR = "__vf_final_scope"
+_T = TypeVar("_T")
 
 
 def check_signed_declarations(module: Module) -> None:
@@ -131,12 +133,13 @@ def check_signed_declarations(module: Module) -> None:
 
 
 def check_input_port_init(module: Module, design: Design | None = None) -> None:
-    """Warn about input ports that carry initial/default values.
+    """Warn about input ports that carry default values.
 
-    This is a synthesis error — FPGAs cannot initialize an externally-driven
-    port — but simulators silently ignore the initial value, so the bug can
-    go undetected until the design is synthesized.  Warn at WARNING level so
-    users see it during simulation without having to run ``veriforge lint``.
+    The default is the value an instance that leaves the port unconnected
+    drives it with (IEEE 1800-2017 23.2.2.4; ``_wire_port_connections``), not
+    an initial value: the top module's input is the testbench's to drive.
+    Warn at WARNING level so users see it during simulation without having to
+    run ``veriforge lint``.
     """
     import logging
 
@@ -150,7 +153,7 @@ def check_input_port_init(module: Module, design: Design | None = None) -> None:
         for port in mod.ports:
             if port.direction == PortDirection.INPUT and port.default_value is not None:
                 _log.warning(
-                    "Module '%s': input port '%s' has an initial value — not synthesizable; the simulator ignores it",
+                    "Module '%s': input port '%s' has a default value — used only where an instance leaves it unconnected",
                     mod.name,
                     port.name,
                 )
@@ -251,6 +254,114 @@ def expand_array_concat_operands(module: Module) -> None:
         expanded = _expand_parts(stream_concat.parts)
         if expanded is not None:
             stream_concat.parts = expanded
+
+
+# cm:b5f0d2
+def mark_comb_function_reads(module: Module) -> None:
+    """Record on each ``always_comb``/``always_latch`` block the module
+    signals the functions it calls read (``semantics.comb_function_reads``):
+    every name a called function, or one it calls in turn, reads that is a
+    module net or variable and not its own port, local or result."""
+    functions = {f.name: f for f in module.functions}
+    signals = {n.name for n in module.nets} | {v.name for v in module.variables}
+    cache: dict[str, set[str]] = {}
+
+    def reads_of(name: str, active: frozenset[str]) -> set[str]:
+        function = functions.get(name)
+        if function is None or name in active:
+            return set()
+        if name not in cache:
+            own = {function.name, *(p.name for p in function.ports), *(v.name for v in function.locals)}
+            own |= {v.name for v in function.static_storage}
+            found: set[str] = set()
+            for node in function.walk():
+                if isinstance(node, Identifier):
+                    path = ".".join([*node.hierarchy, node.name]) if node.hierarchy else node.name
+                    if path in signals and path not in own:
+                        found.add(path)
+                elif isinstance(node, FunctionCall) and not node.is_system:
+                    found |= reads_of(node.name, active | {name})
+            cache[name] = found
+        return cache[name]
+
+    for block in module.always_blocks:
+        if getattr(block, "keyword", "always") not in ("always_comb", "always_latch") or block.body is None:
+            continue
+        found = set()
+        for node in block.body.walk():
+            if isinstance(node, FunctionCall) and not node.is_system:
+                found |= reads_of(node.name, frozenset())
+        if found:
+            block.attributes[COMB_FUNCTION_READS_ATTR] = sorted(found)
+
+
+# cm:7d3e61
+def hoist_scoped_parameters(module: Module) -> None:
+    """Move the parameters a task, function or ``begin``/``fork`` block
+    declares to module parameters named ``<scope>.<name>`` (``tk.depth``,
+    ``blk.inner.Q``: what a hierarchical reference names), and rename their
+    uses in that scope; an unnamed block's scope is ``$unnamed<n>``.
+
+    (The parser used to drop them, so every use read x and a ``reg [W-1:0]``
+    sized by one was 1 bit wide -- silently, on every engine. ivtest pr2132552.)
+    """
+    counter = [0]
+    items: list[VerilogNode] = [*module.functions, *module.tasks, *module.always_blocks, *module.initial_blocks]
+    _hoist_scope_items(items, module.parameters, counter)
+    for gen in module.generate_blocks:
+        _hoist_generate_params(gen, counter)
+
+
+def _hoist_scope_items(items: list, dest: list, counter: list[int]) -> None:
+    """Hoist the parameters of the subprograms and processes among *items* into *dest*."""
+    for item in items:
+        root = item.body if isinstance(item, (AlwaysBlock, InitialBlock)) else item
+        if root is not None and any(isinstance(n, _PARAM_SCOPES) and n.params for n in root.walk()):
+            _hoist_params(dest, root, "", {}, counter)
+
+
+def _hoist_generate_params(gen: VerilogNode, counter: list[int]) -> None:
+    """In a generate construct's blocks, into the block's own items: its
+    elaboration names them per scope (``g[0].blk.Q``) and substitutes them."""
+    for block in gen.walk():
+        if isinstance(block, GenerateBlock):
+            subprograms = [i for i in block.items if isinstance(i, (FunctionDecl, TaskDecl, AlwaysBlock, InitialBlock))]
+            _hoist_scope_items(subprograms, block.items, counter)
+
+
+_PARAM_SCOPES = (FunctionDecl, TaskDecl, SeqBlock, ParBlock)
+
+
+def _hoist_params(dest: list, node: VerilogNode, scope: str, rename: dict[str, str], counter: list[int]) -> None:
+    if isinstance(node, Identifier):
+        if not node.hierarchy and node.name in rename:
+            node.name = rename[node.name]
+        return
+    if isinstance(node, _PARAM_SCOPES):
+        name = node.name
+        if name is None and node.params:
+            counter[0] += 1
+            name = f"$unnamed{counter[0]}"
+        if name is not None:
+            scope = f"{scope}.{name}" if scope else name
+        if isinstance(node, (FunctionDecl, TaskDecl)):
+            declared = {v.name for v in node.locals} | {p.name for p in node.ports}
+        else:
+            declared = {v.name for v in node.local_vars}
+        if node.params:
+            rename = dict(rename)
+            for param in node.params:  # (before the locals shadow anything: a value names no variable)
+                for child in param._child_nodes():
+                    _hoist_params(dest, child, scope, rename, counter)
+                hoisted = f"{scope}.{param.name}"
+                rename[param.name] = hoisted
+                param.name = hoisted
+                dest.append(param)
+            node.params = []
+        if declared & rename.keys():  # (shadowed by a local)
+            rename = {k: v for k, v in rename.items() if k not in declared}
+    for child in node._child_nodes():
+        _hoist_params(dest, child, scope, rename, counter)
 
 
 # cm:6b2a90
@@ -824,6 +935,11 @@ def _inline_instances(
             # Merge sub-hierarchy entries under the current prefix
             for sub_path, sub_mod in sub.hierarchy_map.items():
                 hierarchy_map[f"{prefix}.{sub_path}"] = sub_mod
+
+        defaults = _unconnected_input_defaults(inst, sub)
+        if defaults:
+            sub = copy.copy(sub)  # (the module may be shared)
+            sub.continuous_assigns = [*sub.continuous_assigns, *defaults]
 
         # Gather the set of signal names declared in the submodule
         sub_signals = _submodule_signal_names(sub)
@@ -1978,6 +2094,25 @@ def _apply_param_overrides(
         flat.parameters.append(p)
 
 
+def _unconnected_input_defaults(inst: Instance, sub: Module) -> list[ContinuousAssign]:
+    """``assign port = default;`` in the child, for each input *inst* leaves
+    unconnected (omitted, or ``()``) that has a default: an expression in the
+    child's scope (IEEE 1800-2017 23.2.2.4). (It was ignored, and the port
+    floated at z. ivtest sv_default_port_value1/2.)"""
+    if not any(p.direction == PortDirection.INPUT and p.default_value is not None for p in sub.ports):
+        return []
+    driven = set()
+    for i, conn in enumerate(inst.port_connections):
+        port = _resolve_port_for_conn(conn, sub, i)
+        if port is not None and conn.expression is not None:
+            driven.add(port.name)
+    return [
+        ContinuousAssign(Identifier(port.name), copy.deepcopy(port.default_value), loc=port.loc)
+        for port in sub.ports
+        if port.direction == PortDirection.INPUT and port.default_value is not None and port.name not in driven
+    ]
+
+
 def _wire_port_connections(flat: Module, inst: Instance, sub: Module, prefix: str) -> None:
     """Create continuous assigns that wire parent signals to child signals."""
     conns = inst.port_connections
@@ -2561,7 +2696,21 @@ def elaborate_generates(module: Module, param_values: dict[str, int] | None = No
     result.interface_instances = list(module.interface_instances)
 
     env = _build_param_env(result, param_values)
-    unnamed_ct = [0]
+    unnamed_ct = _GenScope(
+        _scope_declared_names(
+            [
+                *module.nets,
+                *module.variables,
+                *module.parameters,
+                *module.instances,
+                *module.functions,
+                *module.tasks,
+                *module.always_blocks,
+                *module.initial_blocks,
+                *module.generate_blocks,
+            ]
+        )
+    )
     for gen in module.generate_blocks:
         _elaborate_one(result, gen, env, unnamed_ct)
     # generate_blocks intentionally left empty on result
@@ -3282,6 +3431,10 @@ def _seed_bits_entries(env: dict[str, int | str], module: Module) -> None:
             env[f"$bits:{td.name}"] = sum(widths) if td.struct_type is not None else max(widths)  # type: ignore[type-var,arg-type]
 
 
+# (`time t;` as a member was 1 bit wide: ivtest array_packed.)
+_ATOM_FIELD_WIDTHS = {**INTEGER_ATOM_WIDTHS, "time": 64}
+
+
 def _field_bits(fld, env: dict[str, int | str]) -> int | None:
     """A packed struct/union member's width for `$bits` (with its outer
     packed ranges; an `int` member is 32 -- both were missed, as were unions:
@@ -3300,7 +3453,7 @@ def _field_bits(fld, env: dict[str, int | str]) -> int | None:
     dt = fld.data_type
     bits = env.get(f"$bits:{dt}")
     if not isinstance(bits, int):
-        bits = INTEGER_ATOM_WIDTHS.get(dt, 1)
+        bits = _ATOM_FIELD_WIDTHS.get(dt, 1)
     for r in fld.dimensions:  # (`word_t [1:0] f`)
         try:
             msb, lsb = _eval_const_expr(r.msb, env), _eval_const_expr(r.lsb, env)
@@ -3389,8 +3542,8 @@ def _resolved_field_width(field, type_widths: dict[str, int]) -> int:
         bare = data_type.rsplit("::", 1)[-1]
         if bare in type_widths:
             return type_widths[bare] * count
-    if data_type in INTEGER_ATOM_WIDTHS:  # (`int n;` was 1 bit wide)
-        return INTEGER_ATOM_WIDTHS[data_type] * count
+    if data_type in _ATOM_FIELD_WIDTHS:  # (`int n;` was 1 bit wide)
+        return _ATOM_FIELD_WIDTHS[data_type] * count
     return count
 
 
@@ -3843,6 +3996,7 @@ def resolve_sv_imports(module: Module, design: Design | None) -> None:  # noqa: 
     existing_params = {p.name for p in module.parameters}
     existing_typedefs = {td.name for td in getattr(module, "typedefs", [])}
     existing_subprograms = {sub.name for sub in [*module.functions, *module.tasks]}
+    own = _own_names(module, packages)
 
     for imp in imports:
         pkg = pkg_map.get(imp.package_name)
@@ -3853,26 +4007,19 @@ def resolve_sv_imports(module: Module, design: Design | None) -> None:  # noqa: 
         # read x, silently.
         for sub in [*getattr(pkg, "functions", []), *getattr(pkg, "tasks", [])]:
             if (imp.is_wildcard or sub.name == imp.item_name) and sub.name not in existing_subprograms:
-                (module.functions if isinstance(sub, FunctionDecl) else module.tasks).append(copy.deepcopy(sub))
+                sub = copy.deepcopy(sub)
+                local = {sub.name, *(d.name for d in [*sub.ports, *sub.locals])}
+                _bind_package_names(module, pkg, sub, own, existing_params, local)
+                (module.functions if isinstance(sub, FunctionDecl) else module.tasks).append(sub)
                 existing_subprograms.add(sub.name)
-        if imp.is_wildcard:
-            for p in pkg.parameters:
-                if p.name not in existing_params:
-                    module.parameters.append(p)
-                    existing_params.add(p.name)
-            for td in pkg.typedefs:
-                if td.name not in existing_typedefs:
-                    module.typedefs.append(td)
-                    existing_typedefs.add(td.name)
-        else:
-            for p in pkg.parameters:
-                if p.name == imp.item_name and p.name not in existing_params:
-                    module.parameters.append(p)
-                    existing_params.add(p.name)
-            for td in pkg.typedefs:
-                if td.name == imp.item_name and td.name not in existing_typedefs:
-                    module.typedefs.append(td)
-                    existing_typedefs.add(td.name)
+        for p in pkg.parameters:
+            if (imp.is_wildcard or p.name == imp.item_name) and p.name not in existing_params:
+                module.parameters.append(_bind_package_names(module, pkg, p, own, existing_params))
+                existing_params.add(p.name)
+        for td in pkg.typedefs:
+            if (imp.is_wildcard or td.name == imp.item_name) and td.name not in existing_typedefs:
+                module.typedefs.append(_bind_package_names(module, pkg, td, own, existing_params))
+                existing_typedefs.add(td.name)
 
     def _iter_qualified_type_refs() -> Iterable[tuple[str, str]]:
         def _yield_ref(type_name: str | None) -> Iterable[tuple[str, str]]:
@@ -3931,11 +4078,21 @@ def resolve_sv_imports(module: Module, design: Design | None) -> None:  # noqa: 
                 used.append(getattr(et, "base_type", None))
                 pending.extend((pkg_name, u) for u in used if isinstance(u, str) and "::" not in u)
 
-    _resolve_qualified_values(module, pkg_map, existing_params, existing_typedefs)
+    _resolve_qualified_values(module, pkg_map, existing_params, existing_typedefs, own)
+
+
+_PACKAGE_ATTR = "__vf_package"  # (a package parameter's copy bound by `_bind_package_names`)
+
+
+def _own_names(module: Module, packages: Iterable[object]) -> set[str]:
+    """The names *module* declares itself (not those imported from a package)."""
+    package_params = {id(p) for pkg in packages for p in pkg.parameters}  # type: ignore[attr-defined]
+    own = {p.name for p in module.parameters if id(p) not in package_params and _PACKAGE_ATTR not in p.attributes}
+    return own | {s.name for s in module.all_signals()} | {p.name for p in module.ports}
 
 
 def _resolve_qualified_values(
-    module: Module, pkg_map: dict, existing_params: set[str], existing_typedefs: set[str]
+    module: Module, pkg_map: dict, existing_params: set[str], existing_typedefs: set[str], own_names: set[str]
 ) -> None:
     """Package-qualified *values* in expressions (``p::W``, ``p::B`` of a
     package enum), with no ``import``: copy the parameter (or the enum
@@ -3971,11 +4128,16 @@ def _resolve_qualified_values(
             None,
         )
         if param is not None:
+            if name in own_names:
+                # (The module's own `name`: `p::name`, as the package's
+                # items naming it, reads `p.name`; it read x.)
+                bound = Identifier(name)
+                _bind_package_names(module, pkg, bound, own_names, existing_params)
+                ident.name, ident.hierarchy, ident.package_scoped = bound.name, None, False
+                continue
             if name not in existing_params:
-                module.parameters.append(param)
+                module.parameters.append(_bind_package_names(module, pkg, param, own_names, existing_params))
                 existing_params.add(name)
-            elif not any(p is param for p in module.parameters):
-                continue  # (the module's own `name`: keep the qualified reference)
         elif enum_td is not None:
             if enum_td.name not in existing_typedefs:
                 module.typedefs.append(enum_td)
@@ -3992,6 +4154,60 @@ def _resolve_qualified_values(
             continue
         ident.hierarchy = None
         ident.package_scoped = False
+
+
+def _bind_package_names(
+    module: Module,
+    pkg: object,
+    item: _T,
+    own: set[str],
+    existing_params: set[str],
+    local: frozenset[str] | set[str] = frozenset(),
+) -> _T:
+    """*item* (a package's parameter, typedef or subprogram copy) with the
+    package parameters it names bound to the package's: each copied into
+    *module* by its plain name, or, where *module* declares that name itself
+    (in *own*), as ``<package>.<name>`` (what ``p::name`` reads), *item* then
+    a copy naming that. (They bound to the module's own: br_gh289b's enum
+    ``{A = a}`` took the module's ``a``.) Copying in a parameter a subprogram
+    uses also gives an explicit import of the subprogram what it needs
+    (sv_package5: `import p1::foo;` and its `step`)."""
+    from .sv_functions import iter_nodes  # noqa: PLC0415
+
+    params = {p.name: p for p in pkg.parameters}  # type: ignore[attr-defined]
+
+    def free_names(root: object) -> list[Identifier]:
+        roots = [root, getattr(root, "width", None)]  # (a typedef's `_child_nodes` leaves the width out)
+        found: dict[int, Identifier] = {}
+        for each in roots:
+            for node in iter_nodes(each, set()) if each is not None else ():
+                if isinstance(node, Identifier) and not node.hierarchy and node.name in params:
+                    if node.name not in local:
+                        found[id(node)] = node
+        return list(found.values())
+
+    names = free_names(item)
+    if any(n.name in own for n in names) and not isinstance(item, (FunctionDecl, TaskDecl, Identifier)):
+        item = copy.deepcopy(item)  # (a subprogram is a copy already)
+        if isinstance(item, Parameter):
+            item.attributes[_PACKAGE_ATTR] = pkg.name  # type: ignore[attr-defined]
+        names = free_names(item)
+    for node in names:
+        name = node.name
+        if name not in own:
+            if name not in existing_params:  # (in the package's order: before *item*, which uses it)
+                existing_params.add(name)
+                module.parameters.append(_bind_package_names(module, pkg, params[name], own, existing_params))
+            continue
+        qualified = f"{pkg.name}.{name}"  # type: ignore[attr-defined]
+        if qualified not in existing_params:
+            existing_params.add(qualified)
+            param = _bind_package_names(module, pkg, copy.deepcopy(params[name]), own, existing_params)
+            param.name = qualified
+            param.attributes[_PACKAGE_ATTR] = pkg.name  # type: ignore[attr-defined]
+            module.parameters.append(param)
+        node.name = qualified
+    return item
 
 
 def _copy_package_typedef(
@@ -4183,8 +4399,8 @@ def _resolve_typedef_widths(module: Module) -> None:
                 fw = resolved_widths[dt]
             elif dt and f"$bits:{dt}" in env:
                 fw = env[f"$bits:{dt}"]
-            elif dt in INTEGER_ATOM_WIDTHS:  # (`int n;` was 1 bit wide)
-                fw = INTEGER_ATOM_WIDTHS[dt]
+            elif dt in _ATOM_FIELD_WIDTHS:  # (`int n;` was 1 bit wide)
+                fw = _ATOM_FIELD_WIDTHS[dt]
             else:
                 fw = 1  # (logic/bit/reg)
             count = 1
@@ -4276,17 +4492,67 @@ def _resolve_typedef_widths(module: Module) -> None:
                 var.signed = True
 
 
-def _next_genblk(unnamed_ct: list[int]) -> str:
-    """Return the next auto-generated block name (genblk1, genblk2, ...)."""
-    unnamed_ct[0] += 1
-    return f"genblk{unnamed_ct[0]}"
+class _GenScope:
+    """The generate constructs of one scope (a module or a generate block),
+    numbered from 1 in source order, and the names declared there: an unnamed
+    generate block is ``genblk<n>`` after its construct's number, with leading
+    zeros added while that clashes with a declared name (IEEE 1800-2017 27.6).
+
+    (Unnamed if/case blocks used to be flattened into the enclosing scope, and
+    only unnamed for loops were counted, so ``genblk1.u.q`` named nothing and
+    read x -- an ``@`` on it never woke, silently. ivtest unnamed_generate_block.)
+    """
+
+    __slots__ = ("count", "taken")
+
+    def __init__(self, taken: set[str]) -> None:
+        self.count = 0
+        self.taken = taken
+
+    def next_name(self) -> str:
+        """Number the next construct; return its unnamed blocks' name."""
+        self.count += 1
+        zeros = ""
+        while f"genblk{zeros}{self.count}" in self.taken:
+            zeros += "0"
+        return f"genblk{zeros}{self.count}"
+
+
+def _scope_declared_names(items: Iterable[object]) -> set[str]:
+    """The names *items* declare in their scope (signals, parameters,
+    instances, subprograms, named blocks, named generate blocks)."""
+    names: set[str] = set()
+    for item in items:
+        if isinstance(item, (Net, Variable, Parameter, FunctionDecl, TaskDecl)):
+            names.add(item.name)
+        elif isinstance(item, Instance):
+            names.add(item.instance_name)
+        elif isinstance(item, (AlwaysBlock, InitialBlock)):
+            names.update(n.name for n in item.walk() if isinstance(n, (SeqBlock, ParBlock)) and n.name)
+        elif isinstance(item, GenerateFor):
+            names.update([item.body.name] if item.body.name else [])
+        elif isinstance(item, GenerateIf):
+            names.update(b.name for b in (item.then_body, item.else_body) if b is not None and b.name)
+        elif isinstance(item, GenerateCase):
+            names.update(i.body.name for i in item.items if i.body is not None and i.body.name)
+    return names
+
+
+def _directly_nested(body: object) -> GenerateIf | GenerateCase | None:
+    """The if/case construct that is a bare unnamed block's only item (``else
+    if``): it shares the enclosing construct's number and adds no scope."""
+    items = getattr(body, "items", None)
+    if getattr(body, "bare", False) and not body.name and items and len(items) == 1:  # type: ignore[attr-defined]
+        if isinstance(items[0], (GenerateIf, GenerateCase)):
+            return items[0]
+    return None
 
 
 def _elaborate_one(
     module: Module,
     gen: GenerateFor | GenerateIf | GenerateCase | GenvarDecl,
     env: dict[str, int],
-    unnamed_ct: list[int],
+    unnamed_ct: _GenScope,
     parent_scope: str = "",
     ancestor_locals: dict[str, str] | None = None,
 ) -> None:
@@ -4297,11 +4563,9 @@ def _elaborate_one(
         run_elaboration_task(gen, env, f"{module.name}.{parent_scope}" if parent_scope else module.name)
         return
     if isinstance(gen, GenerateFor):
-        _elaborate_generate_for(module, gen, env, unnamed_ct, parent_scope, ancestor_locals)
-    elif isinstance(gen, GenerateIf):
-        _elaborate_generate_if(module, gen, env, unnamed_ct, parent_scope, ancestor_locals)
-    elif isinstance(gen, GenerateCase):
-        _elaborate_generate_case(module, gen, env, unnamed_ct, parent_scope, ancestor_locals)
+        _elaborate_generate_for(module, gen, env, unnamed_ct.next_name(), parent_scope, ancestor_locals)
+    elif isinstance(gen, (GenerateIf, GenerateCase)):
+        _elaborate_generate_cond(module, gen, env, unnamed_ct.next_name(), parent_scope, ancestor_locals)
 
 
 _FORMAT_SPEC = re.compile(r"%(0?\d*)([dDhHxXbBoOsStTmM%])")
@@ -4351,12 +4615,12 @@ def _elaborate_generate_for(
     module: Module,
     gen: GenerateFor,
     env: dict[str, int],
-    unnamed_ct: list[int],
+    genblk: str,
     parent_scope: str = "",
     ancestor_locals: dict[str, str] | None = None,
 ) -> None:
     """Unroll a generate-for loop and promote each iteration's items."""
-    block_name = gen.body.name if gen.body.name else _next_genblk(unnamed_ct)
+    block_name = gen.body.name or genblk
     env[gen.genvar] = _eval_const_expr(gen.init_value, env)
 
     for _ in range(65536):  # safety limit
@@ -4370,7 +4634,6 @@ def _elaborate_generate_for(
             gen.body,
             scope,
             env,
-            unnamed_ct,
             genvar_name=gen.genvar,
             genvar_val=current_val,
             ancestor_locals=ancestor_locals,
@@ -4380,58 +4643,40 @@ def _elaborate_generate_for(
     env.pop(gen.genvar, None)
 
 
-def _elaborate_generate_if(
+def _elaborate_generate_cond(
     module: Module,
-    gen: GenerateIf,
+    gen: GenerateIf | GenerateCase,
     env: dict[str, int],
-    unnamed_ct: list[int],
+    genblk: str,
     parent_scope: str = "",
     ancestor_locals: dict[str, str] | None = None,
 ) -> None:
-    """Select and promote the matching branch of a generate-if."""
-    cond_val = _eval_const_expr(gen.condition, env)
-    body = gen.then_body if cond_val else gen.else_body
-    if body:
-        scope_part = body.name or ""
-        if scope_part:
-            scope = f"{parent_scope}.{scope_part}" if parent_scope else scope_part
-        else:
-            scope = parent_scope
-        _promote_block_items(module, body, scope, env, unnamed_ct, ancestor_locals=ancestor_locals)
+    """Select and promote the matching branch of a generate-if or the matching
+    item of a generate-case; an unnamed one is the scope *genblk*."""
+    body = _select_generate_branch(gen, env)
+    if not body:
+        return
+    nested = _directly_nested(body)
+    if nested is not None:
+        _elaborate_generate_cond(module, nested, env, genblk, parent_scope, ancestor_locals)
+        return
+    scope_part = body.name or genblk
+    scope = f"{parent_scope}.{scope_part}" if parent_scope else scope_part
+    _promote_block_items(module, body, scope, env, ancestor_locals=ancestor_locals)
 
 
-def _elaborate_generate_case(
-    module: Module,
-    gen: GenerateCase,
-    env: dict[str, int],
-    unnamed_ct: list[int],
-    parent_scope: str = "",
-    ancestor_locals: dict[str, str] | None = None,
-) -> None:
-    """Select and promote the matching case item."""
+def _select_generate_branch(gen: GenerateIf | GenerateCase, env: dict[str, int]) -> object | None:
+    if isinstance(gen, GenerateIf):
+        return gen.then_body if _eval_const_expr(gen.condition, env) else gen.else_body
     expr_val = _eval_const_expr(gen.expression, env)
     default_item = None
     for item in gen.items:
         if item.is_default:
             default_item = item
             continue
-        for val_expr in item.values:
-            if _eval_const_expr(val_expr, env) == expr_val:
-                if item.body:
-                    scope_part = item.body.name or ""
-                    if scope_part:
-                        scope = f"{parent_scope}.{scope_part}" if parent_scope else scope_part
-                    else:
-                        scope = parent_scope
-                    _promote_block_items(module, item.body, scope, env, unnamed_ct, ancestor_locals=ancestor_locals)
-                return
-    if default_item and default_item.body:
-        scope_part = default_item.body.name or ""
-        if scope_part:
-            scope = f"{parent_scope}.{scope_part}" if parent_scope else scope_part
-        else:
-            scope = parent_scope
-        _promote_block_items(module, default_item.body, scope, env, unnamed_ct, ancestor_locals=ancestor_locals)
+        if any(_eval_const_expr(val_expr, env) == expr_val for val_expr in item.values):
+            return item.body
+    return default_item.body if default_item else None
 
 
 def _compute_genvar_update(gen: GenerateFor, env: dict[str, int]) -> int:  # noqa: PLR0911
@@ -4464,7 +4709,6 @@ def _promote_block_items(  # noqa: PLR0912, PLR0913
     block: object,
     scope: str,
     env: dict[str, int],
-    unnamed_ct: list[int],
     *,
     genvar_name: str | None = None,
     genvar_val: int | None = None,
@@ -4472,6 +4716,7 @@ def _promote_block_items(  # noqa: PLR0912, PLR0913
 ) -> None:
     """Deep-copy items from a GenerateBlock and add them to *module*."""
     items = copy.deepcopy(block.items)
+    unnamed_ct = _GenScope(_scope_declared_names(items))
 
     # Substitute genvar references with literal values
     if genvar_name is not None:
@@ -4497,7 +4742,12 @@ def _promote_block_items(  # noqa: PLR0912, PLR0913
             env[item.name] = value
             width = parameter_signal_width(item, env, value)
             signed = item.signed or (is_untyped_parameter(item) and value_signed(item.default_value, lambda n: False))
-            lit = Literal(value & ((1 << width) - 1), width=width, signed=signed, original_text=str(value))
+            masked = value & ((1 << width) - 1)
+            # (Sized: an unsized `original_text` was re-read as 32 bits, so a
+            # `localparam [7:0] Q` displayed 8 digits and `$bits(Q)` was 32.)
+            lit = Literal(
+                masked, width=width, signed=signed, original_text=f"{width}'{'s' if signed else ''}h{masked:x}"
+            )
             for other in items:
                 if other is not item:
                     _substitute_genvar(other, item.name, value, lit)
@@ -4512,6 +4762,14 @@ def _promote_block_items(  # noqa: PLR0912, PLR0913
                 local_signals.add(item.name)
             elif isinstance(item, Instance):
                 local_instances.add(item.instance_name)
+        from .display_format import _LOCAL_SUBPROGRAM_NAME_ATTR, mark_instance_scope  # noqa: PLC0415
+
+        for item in items:
+            if isinstance(item, (FunctionDecl, TaskDecl)):
+                item.attributes.setdefault(_LOCAL_SUBPROGRAM_NAME_ATTR, item.name)
+            if isinstance(item, (FunctionDecl, TaskDecl, AlwaysBlock, InitialBlock)):
+                # (`%m` in the block printed the module's scope, without `g[0]`.)
+                mark_instance_scope(item, scope)
         _scope_block_subprograms(items, scope)
 
     for item in items:

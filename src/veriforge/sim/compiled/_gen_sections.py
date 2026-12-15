@@ -27,7 +27,7 @@ from veriforge.sim.compiled._codegen_utils import (
 )
 from veriforge.model.expressions import BitSelect, Concatenation, Expression, Identifier, PartSelect, RangeSelect
 from veriforge.model.ports import PortDirection
-from veriforge.semantics import MAX_CALL_DEPTH
+from veriforge.semantics import MAX_CALL_DEPTH, function_result_starts_unknown
 from veriforge.model.statements import BlockingAssign
 from veriforge.sim.compiled._gen_narrow_accessors import _gen_narrow_accessor_code
 from veriforge.sim.compiled._gen_narrow_stage import _gen_narrow_stage_code
@@ -1601,12 +1601,16 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
                 parts.append("        return 0")
                 parts.append(f"    {depth} += 1")
 
-            # Initialize return value to 0
+            # Initialize the return value: x, or 0 for a 2-state type
+            unknown = function_result_starts_unknown(func)
             parts.append(f"    c.val[{ret_sid}] = 0")
-            parts.append(f"    c.mask[{ret_sid}] = 0")
+            parts.append(
+                f"    c.mask[{ret_sid}] = wmask({min(ret_w, _WORD_BITS)})" if unknown else f"    c.mask[{ret_sid}] = 0"
+            )
             for wi in range((ret_w + 63) // 64 if ret_w > _WORD_BITS else 0):
+                bits = min(_WORD_BITS, ret_w - wi * _WORD_BITS)
                 parts.append(f"    c.wide_val[c.wide_offset[{ret_sid}] + {wi}] = 0")
-                parts.append(f"    c.wide_mask[c.wide_offset[{ret_sid}] + {wi}] = 0")
+                parts.append(f"    c.wide_mask[c.wide_offset[{ret_sid}] + {wi}] = {f'wmask({bits})' if unknown else 0}")
 
             # Store args to local port signals
             for i, port in enumerate(func.ports):

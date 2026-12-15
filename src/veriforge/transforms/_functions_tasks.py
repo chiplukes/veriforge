@@ -11,6 +11,7 @@ from lark import Token, Tree
 from ..model.expressions import Expression, Identifier, Literal, Range
 from ..model.functions import FunctionDecl, TaskDecl
 from ..model.ports import Port, PortDirection
+from ..model.parameters import Parameter
 from ..model.statements import BlockingAssign, SeqBlock, Statement
 from ..model.sv_types import TypedefDecl
 from ..model.variables import INTEGER_ATOM_WIDTHS, Variable, VariableKind
@@ -74,6 +75,7 @@ class _FunctionTaskCallbacks:
     unwrap_statement: UnwrapStatementFn
     # `enum {A, B} e;` as a local: (its type, its variables)
     extract_anonymous_type: Callable[[Tree, str | None], tuple[TypedefDecl | None, list[Variable]]]
+    extract_block_item_parameters: Callable[[Tree, str | None], list[Parameter]]
 
 
 @dataclass
@@ -87,6 +89,7 @@ class _FunctionContext:
     signed: bool = False
     ports: list[Port] = field(default_factory=list)
     local_vars: list[Variable] = field(default_factory=list)
+    params: list[Parameter] = field(default_factory=list)
     body_statements: list[Statement] = field(default_factory=list)
 
 
@@ -147,6 +150,7 @@ def _extract_function_declaration(
         is_static=ctx.is_static,
         ports=ctx.ports,
         local_vars=ctx.local_vars,
+        params=ctx.params,
         body=body,
         loc=loc,
     )
@@ -212,6 +216,7 @@ def _extend_block_items(
 ) -> None:
     # (Their initializers become statements at the end, once the lifetime is known.)
     ctx.local_vars.extend(_extract_block_item_variables(child, source_file, callbacks))
+    ctx.params.extend(callbacks.extract_block_item_parameters(child, source_file))
 
 
 # cm:5c71e2
@@ -645,6 +650,7 @@ def _extract_task_declaration(
     is_static = False
     ports: list[Port] = []
     local_vars: list[Variable] = []
+    params: list[Parameter] = []
     statements: list[Statement] = []
     loc = _loc_from_tree(tree, source_file)
 
@@ -675,6 +681,7 @@ def _extract_task_declaration(
                 )
                 for block in blocks:
                     local_vars.extend(_extract_block_item_variables(block, source_file, callbacks))
+                    params.extend(callbacks.extract_block_item_parameters(block, source_file))
             elif child.data == "statement_or_null":
                 stmt = callbacks.extract_statement(child, source_file)
                 if stmt is not None:
@@ -693,6 +700,7 @@ def _extract_task_declaration(
         is_static=is_static,
         ports=ports,
         local_vars=local_vars,
+        params=params,
         body=body,
         loc=loc,
     )

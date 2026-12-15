@@ -98,8 +98,9 @@ def lower_sv_functions(module: Module) -> Module:
 
     if not _mentions(module):
         return module
-    env = {k: v for k, v in _build_param_env(module).items() if isinstance(v, int)}
-    decls = _declarations(module, env)
+    full_env = _build_param_env(module)
+    env = {k: v for k, v in full_env.items() if isinstance(v, int)}
+    decls = {**_parameter_declarations(module, full_env), **_declarations(module, env)}
     atoms = {*INTEGER_ATOM_WIDTHS, "time"}
     all_decls: list[Port | Net | Variable] = [*module.ports, *module.nets, *module.variables]
     scalars = {
@@ -1067,6 +1068,26 @@ def _declarations(
     return out
 
 
+def _parameter_declarations(module: Module, env: dict) -> dict[str, tuple[list[tuple[int, int]], int, int]]:
+    """As `_declarations`, for *module*'s (unarrayed) parameters: the declared
+    range, or else the value's (an untyped ``localparam p = 16'b...`` is
+    ``[15:0]``). (`$left(p)` and the other queries read x on every engine.
+    ivtest localparam_query.)"""
+    from .elaborate import parameter_signal_width  # noqa: PLC0415
+
+    out: dict[str, tuple[list[tuple[int, int]], int, int]] = {}
+    for param in module.parameters:
+        if param.dimensions or param.name not in env:
+            continue
+        left = right = None
+        if param.width is not None:
+            left, right = const_int(param.width.msb, env), const_int(param.width.lsb, env)
+        if left is None or right is None:
+            left, right = parameter_signal_width(param, env, env[param.name]) - 1, 0
+        out[param.name] = ([(left, right)], 0, abs(left - right) + 1)
+    return out
+
+
 def _arg_name(arg: Expression) -> str | None:
     if isinstance(arg, Identifier):
         return ".".join([*arg.hierarchy, arg.name]) if arg.hierarchy else arg.name
@@ -1615,7 +1636,25 @@ def materialize_task_locals(module: Module) -> Module:
                 elif isinstance(node, EventTrigger) and node.event in renames:
                     # (`-> e` of a task's own event used to trigger nothing.)
                     node.event = renames[node.event]
+    _resolve_task_storage_references(module)
     return module
+
+
+def _resolve_task_storage_references(module: Module) -> None:
+    """A hierarchical name of a task's variable or port from outside it
+    (``tk.x``, ``gen.foo_task.x``), as its module storage ``__task_<t>__<x>``
+    (here or `timed_tasks.inline_timed_tasks`). (It named nothing and read x
+    on every engine. ivtest pr1988310.)"""
+    storage = {v.name for v in module.variables if v.name.startswith("__task_")}
+    if not storage:
+        return
+    for node in iter_nodes(module, set()):
+        if not isinstance(node, Identifier):
+            continue
+        path = ".".join([*node.hierarchy, node.name]) if node.hierarchy else node.name
+        scope, dot, name = path.rpartition(".")
+        if dot and f"__task_{scope}__{name}" in storage:
+            node.name, node.hierarchy = f"__task_{scope}__{name}", None
 
 
 # SystemVerilog 2-state types (IEEE 1800 6.11): start at 0, and x/z bits

@@ -58,7 +58,9 @@ from veriforge.model.statements import (
 from ...semantics import const_int as _const_int
 from ...semantics import (
     INTEGER_SYSTEM_FUNCTIONS,
+    comb_function_reads,
     for_loop_only_indices,
+    function_result_starts_unknown,
     has_impure_call,
     literal_width,
     signed_memory_names,
@@ -2174,8 +2176,9 @@ class Compiler:  # cm:8c1e4a
             if layout is not None:
                 self._struct_signal_types[local_name] = layout
 
-        # Initialize return value to 0
-        zero_cid = self._add_const(Value(0, width=ret_width))
+        # Initialize the return value: x, or 0 for a 2-state type
+        initial = Value.x(ret_width) if function_result_starts_unknown(func) else Value(0, width=ret_width)
+        zero_cid = self._add_const(initial)
         program.append(instr(Op.LOAD_CONST, zero_cid))
         program.append(instr(Op.STORE_SIG, ret_sid, ret_width))
 
@@ -3723,6 +3726,7 @@ class Compiler:  # cm:8c1e4a
             self._collect_stmt_signals(block.body, signals)
             for name in for_loop_only_indices(block.body):
                 signals.discard(self.signal_map.get(name, -1))
+            signals.update(self.signal_map[n] for n in comb_function_reads(block) if n in self.signal_map)
             return signals, edges
 
         # Explicit sensitivity list (a level-only one too: see the reference

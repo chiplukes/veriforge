@@ -772,6 +772,44 @@ def calls_user_function(expr: VerilogNode) -> bool:
     return any(isinstance(node, FunctionCall) and not node.name.startswith("$") for node in expr.walk())
 
 
+COMB_FUNCTION_READS_ATTR = "__vf_comb_function_reads"
+
+_ZERO_RESULT_KINDS = frozenset(("int", "bit", "byte", "shortint", "longint", "real", "realtime", "shortreal", "string"))
+
+
+def function_result_starts_unknown(func: VerilogNode) -> bool:
+    """Whether a call of *func* starts its result variable at x (a 4-state
+    return type, `reg`/`logic`/`integer`/`time`) rather than 0 (a 2-state or
+    real one; a typedef'd return type keeps 0). Every engine started it at 0,
+    so a function that never assigned its result returned 0 (Icarus: x;
+    ivtest br_gh337)."""
+    return getattr(func, "return_type", None) is None and getattr(func, "return_kind", None) not in _ZERO_RESULT_KINDS
+
+
+def starts_with_event_control(stmt: VerilogNode | None) -> bool:
+    """True if *stmt* first waits on an event control (``begin @(a) ...``):
+    an ``always`` with such a body starts at time 0 before the initial
+    blocks, as an ``always @(a)`` does, and so sees their writes. (Started
+    after them, as ``always #10`` is, it missed an initial block's ``a = 1``
+    on every engine; Icarus wakes.)"""
+    from .model.statements import EventControl, SeqBlock  # noqa: PLC0415
+
+    while isinstance(stmt, SeqBlock) and stmt.statements:
+        stmt = stmt.statements[0]
+    return isinstance(stmt, EventControl)
+
+
+# cm:c4a9e7
+def comb_function_reads(block: VerilogNode) -> set[str]:
+    """The module signals that the functions an ``always_comb`` or
+    ``always_latch`` block calls read, directly or through other functions:
+    part of its implicit sensitivity (IEEE 1800-2017 9.2.2.2), unlike an
+    ``always @*``'s. Recorded by elaboration (``mark_comb_function_reads``).
+    (The block used to miss their changes: ivtest br_gh277b's ``d = y(a)``
+    with ``y`` reading ``b`` and ``c`` stayed x.)"""
+    return set(block.attributes.get(COMB_FUNCTION_READS_ATTR) or ())
+
+
 # cm:5e81d4
 def for_loop_only_indices(stmt: VerilogNode | None) -> set[str]:
     """The variables *stmt* reads only as the index of a ``for`` loop that

@@ -250,6 +250,7 @@ def _function_task_callbacks() -> _FunctionTaskCallbacks:
         extract_anonymous_type=lambda node, source_file: _anonymous_type_declaration(
             node, source_file, _design_builder_callbacks()
         ),
+        extract_block_item_parameters=_extract_block_item_parameters,
     )
 
 
@@ -268,6 +269,7 @@ def _statement_callbacks() -> _StatementCallbacks:
         build_net_lvalue=_build_net_lvalue,
         build_variable_lvalue=_build_variable_lvalue,
         extract_block_item_variables=_extract_block_item_variables,
+        extract_block_item_parameters=_extract_block_item_parameters,
         extract_net_assignment=_extract_net_assignment,
         token_to_expression=_token_to_expression,
     )
@@ -408,6 +410,14 @@ def _extract_package_item(  # noqa: PLR0913
 def _extract_parameters(tree: Tree, source_file: str | None, is_local: bool) -> list[Parameter]:
     """Extract parameters from a parameter port list or declaration."""
     return _extract_parameters_from_tree(tree, source_file, is_local, _build_constant_expression)
+
+
+def _extract_block_item_parameters(tree: Tree, source_file: str | None) -> list[Parameter]:
+    """The parameters a block_item_declaration (in a task, function or begin/fork block) declares."""
+    for child in tree.children:
+        if isinstance(child, Tree) and child.data in ("local_parameter_declaration", "parameter_declaration"):
+            return _extract_parameters(child, source_file, child.data == "local_parameter_declaration")
+    return []
 
 
 def _extract_parameter_type(tree: Tree, source_file: str | None) -> tuple[str | None, Range | None, bool]:

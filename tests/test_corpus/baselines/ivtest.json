@@ -653,10 +653,10 @@
     "top": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/always_comb_trig": {
@@ -709,10 +709,10 @@
     "top": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/always_latch_trig": {
@@ -778,12 +778,12 @@
   "ivltests/array4": {
    "parse": null,
    "modules": {
-    "test": "engine-error"
+    "test": "agree"
    },
    "gold": {
     "reference": true,
-    "vm": false,
-    "vm-fast": false,
+    "vm": true,
+    "vm-fast": true,
     "compiled": true
    }
   },
@@ -895,10 +895,10 @@
     "test": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/array_packed_2d": {
@@ -940,12 +940,12 @@
   "ivltests/array_size": {
    "parse": null,
    "modules": {
-    "test": "engine-error"
+    "test": "agree"
    },
    "gold": {
     "reference": true,
-    "vm": false,
-    "vm-fast": false,
+    "vm": true,
+    "vm-fast": true,
     "compiled": true
    }
   },
@@ -1777,12 +1777,12 @@
   "ivltests/br1000": {
    "parse": null,
    "modules": {
-    "loop": "mismatch"
+    "loop": "agree"
    },
    "gold": {
     "reference": true,
-    "vm": false,
-    "vm-fast": false,
+    "vm": true,
+    "vm-fast": true,
     "compiled": true
    }
   },
@@ -3166,10 +3166,10 @@
     "tb": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/br_gh28": {
@@ -3275,10 +3275,10 @@
     "a": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/br_gh289c": {
@@ -3287,10 +3287,10 @@
     "a": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/br_gh289d": {
@@ -3419,10 +3419,10 @@
     "test": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/br_gh345": {
@@ -8672,10 +8672,10 @@
     "main": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/lh_varindx": {
@@ -8744,10 +8744,10 @@
     "lparam_query": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/localparam_type": {
@@ -9489,10 +9489,10 @@
     "test": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/nested_impl_event2": {
@@ -9501,10 +9501,10 @@
     "test": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/non-polymorphic-abs": {
@@ -10164,24 +10164,24 @@
   "ivltests/pow_reg_signed": {
    "parse": null,
    "modules": {
-    "test": "engine-error"
+    "test": "agree"
    },
    "gold": {
     "reference": true,
-    "vm": false,
-    "vm-fast": false,
+    "vm": true,
+    "vm-fast": true,
     "compiled": true
    }
   },
   "ivltests/pow_reg_unsigned": {
    "parse": null,
    "modules": {
-    "test": "engine-error"
+    "test": "agree"
    },
    "gold": {
     "reference": true,
-    "vm": false,
-    "vm-fast": false,
+    "vm": true,
+    "vm-fast": true,
     "compiled": true
    }
   },
@@ -13410,10 +13410,10 @@
     "top": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/pr1990029": {
@@ -13742,10 +13742,10 @@
     "main": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/pr2109179": {
@@ -13854,10 +13854,10 @@
     "pr2132552": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/pr2136787": {
@@ -14795,10 +14795,10 @@
     "main": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/pr2470181b": {
@@ -19041,12 +19041,12 @@
   "ivltests/recursive_func": {
    "parse": null,
    "modules": {
-    "recursive_func": "engine-error"
+    "recursive_func": "agree"
    },
    "gold": {
     "reference": true,
-    "vm": false,
-    "vm-fast": false,
+    "vm": true,
+    "vm-fast": true,
     "compiled": true
    }
   },
@@ -20886,10 +20886,10 @@
     "top": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/string2": {
@@ -21419,10 +21419,10 @@
     "tb": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/sv_default_port_value2": {
@@ -21432,10 +21432,10 @@
     "tb": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/sv_end_label": {
@@ -21597,10 +21597,10 @@
     "main": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/sv_packed_port1": {
@@ -23707,10 +23707,10 @@
     "unnamed_generate_block": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/unp_array_typedef": {
@@ -24250,49 +24250,49 @@
   "ivltests/writememb1": {
    "parse": null,
    "modules": {
-    "main": "error"
+    "main": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/writememb2": {
    "parse": null,
    "modules": {
-    "main": "error"
+    "main": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/writememh1": {
    "parse": null,
    "modules": {
-    "main": "error"
+    "main": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/writememh2": {
    "parse": null,
    "modules": {
-    "main": "error"
+    "main": "agree"
    },
    "gold": {
-    "reference": false,
-    "vm": false,
-    "vm-fast": false,
-    "compiled": false
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
    }
   },
   "ivltests/xnor_test": {

@@ -205,7 +205,8 @@ def _extract_generate_block(
 
     name = _extract_generate_block_name(tree)
     items = _extract_generate_block_items(tree, source_file, callbacks)
-    return GenerateBlock(name=name, items=items, loc=_loc_from_tree(tree, source_file))
+    bare = not any(isinstance(child, Token) and child.type == "KW_BEGIN" for child in tree.children)
+    return GenerateBlock(name=name, items=items, bare=bare, loc=_loc_from_tree(tree, source_file))
 
 
 def _extract_generate_block_name(tree: Tree) -> str | None:

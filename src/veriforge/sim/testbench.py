@@ -22,6 +22,8 @@ from veriforge.model.ports import PortDirection
 
 from .elaborate import (
     FINAL_SCOPE_ATTR,
+    hoist_scoped_parameters,
+    mark_comb_function_reads,
     resolve_builtin_type_parameters,
     expand_typedef_aliases,
     _resolve_top_references,
@@ -54,7 +56,7 @@ from .enum_methods import lower_enum_methods
 from .struct_members import lower_struct_member_types
 from ..model.expressions import time_value_text
 from .timescale import TimeScale, design_time_format, design_timescale, lower_time_formats, lower_timescales
-from .event_conditions import lower_event_conditions, lower_mixed_sensitivity
+from .event_conditions import lower_event_conditions, lower_implicit_event_controls, lower_mixed_sensitivity
 from .jumps import lower_assertions, lower_jumps, lower_unique_priority
 from .timed_tasks import inline_timed_tasks
 from .expr_assign import lower_expression_assignments
@@ -311,6 +313,7 @@ class Simulator:  # cm:a5c8f4
         self._timescale = design_timescale(design.modules if design is not None else [module], module)
         design_time_format(design.modules if design is not None else [module], self._timescale)
         for each in design.modules if design is not None else [module]:
+            hoist_scoped_parameters(each)  # (first: a task's `parameter W` is a module parameter for the rest)
             lower_logical_implications(each)  # (`->`, `<->`: `||`, `==` for every later pass)
             lower_assertions(each)  # (immediate ones as plain ifs, before any pass rebuilds an if)
             lower_unique_priority(each)  # (a violation's $warning, before scope names are substituted)
@@ -367,6 +370,8 @@ class Simulator:  # cm:a5c8f4
         lower_procedural_assign(module)
         lower_disable(module)  # (before lower_fork_join: a branch's disable stays inside its branch)
         materialize_process_locals(module)  # (before lower_fork_join: a branch moved out of its block keeps its locals)
+        mark_comb_function_reads(module)  # (after materialize_process_locals: a function's static locals are known)
+        lower_implicit_event_controls(module)  # (after materialize_process_locals: block locals are module signals)
         lower_fork_join(module)  # (after lower_random: its branches' calls are hoisted already)
         lower_array_slices(module)  # (before lower_memory_bases: declared indices)
         lower_struct_param_fields(module)

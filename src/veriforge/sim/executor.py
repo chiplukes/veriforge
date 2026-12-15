@@ -51,6 +51,7 @@ from .evaluator import (
     ExpressionEvaluator,
     _expr_self_width,
     _expr_signed,
+    _string_arg,
     _resolve_struct_write_target,
     _write_whole_memory,
 )
@@ -1335,7 +1336,9 @@ class StatementExecutor:  # cm:c2f9a1
             name = part.target.name
             if part.target.hierarchy:
                 name = ".".join(part.target.hierarchy) + "." + name
-            if _resolve_struct_write_target(name, ctx) is not None:
+            if _resolve_struct_write_target(name, ctx) is not None or name in ctx._memory_names:
+                # (A memory word, `{b, mem[1], a} <= v`, is its own NBA: taken
+                # for a bit of a signal `mem`, it was never written. lh_memcat3.)
                 self._write_target(part, part_val, ctx, immediate=False)
                 return
             idx_val = self.evaluator.eval(part.index, ctx)
@@ -1468,6 +1471,10 @@ class StatementExecutor:  # cm:c2f9a1
 
         if name in ("$readmemh", "$readmemb"):
             self._exec_readmem(task, ctx, is_hex=(name == "$readmemh"))
+            return
+
+        if name in ("$writememh", "$writememb"):
+            self._exec_writemem(task, ctx, is_hex=(name == "$writememh"))
             return
 
         if name == "$dumpfile":
@@ -1704,6 +1711,36 @@ class StatementExecutor:  # cm:c2f9a1
         # Flag memory as dirty so combo blocks re-trigger
         if loaded and ctx._originals is not None and mem_name not in ctx._originals:
             ctx._originals[mem_name] = Value(0)
+
+    def _exec_writemem(self, task: SystemTaskCall, ctx: EvalContext, *, is_hex: bool) -> None:
+        """Execute $writememh or $writememb: write a memory array's words to a file (`readmem.dump`)."""
+        args = task.arguments
+        filename = _string_arg(args[0], self.evaluator.eval(args[0], ctx)) if args else ""
+        mem_expr = task.arguments[1] if len(task.arguments) > 1 else None
+        if not filename or not isinstance(mem_expr, Identifier):
+            raise ValueError(f"{task.task_name}: needs a file name and a memory")
+        mem_name = ".".join([*mem_expr.hierarchy, mem_expr.name]) if mem_expr.hierarchy else mem_expr.name
+        if mem_name not in ctx._memory_names:
+            raise ValueError(f"{task.task_name}: {mem_name!r} is not a memory")
+        mem_data, elem_w = ctx._memories[mem_name]
+
+        def address_arg(index: int) -> int | None:
+            if len(task.arguments) <= index:
+                return None
+            value = self.evaluator.eval(task.arguments[index], ctx)
+            return None if value.mask else value.val
+
+        words = [(word.val, word.mask) if word is not None else (0, (1 << elem_w) - 1) for word in mem_data]
+        text = readmem.dump(
+            words,
+            is_hex=is_hex,
+            width=elem_w,
+            base=address_arg(readmem.BASE_ARG) or 0,
+            start=address_arg(2),
+            end=address_arg(3),
+        )
+        with open(filename, "w") as f:
+            f.write(text)
 
     def _exec_dumpfile(self, task: SystemTaskCall, ctx: EvalContext) -> None:
         """Execute $dumpfile: record the VCD output filename."""

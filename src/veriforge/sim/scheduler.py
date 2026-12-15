@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import heapq
 from enum import Enum, auto
-from collections.abc import Collection, Generator
+from collections.abc import Collection, Generator, Iterable
 from typing import TYPE_CHECKING
 
 from veriforge.model.assignments import ContinuousAssign
@@ -40,7 +40,13 @@ from veriforge.model.expressions import (
 from veriforge.model.statements import SensitivityEdge
 
 from ..semantics import const_int as _const_int
-from ..semantics import calls_user_function, for_loop_only_indices, iter_lhs_indices
+from ..semantics import (
+    calls_user_function,
+    comb_function_reads,
+    for_loop_only_indices,
+    iter_lhs_indices,
+    starts_with_event_control,
+)
 from ..semantics import range_width as _range_width
 from ..semantics import var_width as _var_width
 from .evaluator import EvalContext, ExpressionEvaluator, _expr_signed
@@ -289,7 +295,7 @@ class Scheduler:  # cm:9a7f2c
         # Processes waiting for event controls (@(posedge clk), etc.)
         # Each entry: (process, edge_dict, values) where edge_dict maps signal →
         # edge_type and values holds each signal's value when the process suspended.
-        self._event_waiting: list[tuple[Process, dict[str, str], dict[str, Value]]] = []
+        self._event_waiting: list[tuple[Process, dict[str, str], dict[str, object]]] = []
         # Processes another one disabled a block of, to resume by throwing
         # `DisableBlock(block)` into them (`_apply_disables`).
         self._disabled: dict[Process, str] = {}
@@ -512,6 +518,7 @@ class Scheduler:  # cm:9a7f2c
         for block in module.always_blocks:
             timing = _has_timing(block.body)
             event_controlled = timing and bool(block.sensitivity_list)
+            starts_waiting = event_controlled or (timing and starts_with_event_control(block.body))
             if event_controlled:
                 # (`always @(posedge clk) begin #1; ... end`: a coroutine
                 # waiting on its own event control -- see timed_always_body.)
@@ -521,7 +528,7 @@ class Scheduler:  # cm:9a7f2c
             self._always_procs.append(proc)
             if timing and not block.sensitivity_list:
                 # always #5 clk = ~clk — timing-controlled, no sensitivity
-                (self._event_timing_procs if event_controlled else self._timing_procs).append(proc)
+                (self._event_timing_procs if starts_waiting else self._timing_procs).append(proc)
             elif block.sensitivity_type == SensitivityType.COMBINATIONAL:
                 # A flattened child's instance prefix (`u8` of `u8.w6`) isn't
                 # a signal; every write in that instance dirties it, which
@@ -1088,8 +1095,7 @@ class Scheduler:  # cm:9a7f2c
                 # (Compared with the values now, not the step's start: a change
                 # made before this process armed `@r` in the same step used to
                 # wake it -- `r = 0; go = 1;` then `wait (go); @r`.)
-                signals = self.ctx._signals
-                values = {name: signals[name] for name in edge_dict if name in signals}
+                values = self._wait_values(edge_dict)
                 self._event_waiting.append((proc, edge_dict, values))
             else:
                 # Empty event list — reschedule next delta
@@ -1417,8 +1423,7 @@ class Scheduler:  # cm:9a7f2c
 
     def _check_event_waiting(self) -> None:
         """Check event-waiting processes and schedule those whose edges fired."""
-        still_waiting: list[tuple[Process, dict[str, str], dict[str, Value]]] = []
-        signals = self.ctx._signals
+        still_waiting: list[tuple[Process, dict[str, str], dict[str, object]]] = []
         for proc, edge_dict, values in self._event_waiting:
             if self._event_edge_fired(edge_dict, values):
                 # Schedule to run at current time (next time step)
@@ -1426,16 +1431,35 @@ class Scheduler:  # cm:9a7f2c
             else:
                 # (The rest compare against now from here on: `clk` 1 -> 0 -> 1
                 # over two steps is a posedge in the second.)
-                values.update((name, signals[name]) for name in values if name in signals)
+                values.update(self._wait_values(values))
                 still_waiting.append((proc, edge_dict, values))
         self._event_waiting = still_waiting
 
-    def _event_edge_fired(self, edge_dict: dict[str, str], values: dict[str, Value]) -> bool:
+    def _wait_values(self, names: Iterable[str]) -> dict[str, object]:
+        """The values an event wait on *names* compares against: a signal's
+        `Value`, a whole memory's words (as `(val, mask)` pairs: `@(mem)`,
+        which a nested `@*` reading `mem[i]` lowers to, never woke)."""
+        signals, memories = self.ctx._signals, self.ctx._memories
+        out: dict[str, object] = {}
+        for name in names:
+            if name in signals:
+                out[name] = signals[name]
+            elif name in memories:
+                out[name] = tuple((w.val, w.mask) for w in memories[name][0])
+        return out
+
+    def _event_edge_fired(self, edge_dict: dict[str, str], values: dict[str, object]) -> bool:
         """Check if any edge in an event edge dict fired since *values* were read."""
+        memories = self.ctx._memories
         for sig_name, edge_type in edge_dict.items():
             old = values.get(sig_name)
             if old is None:
                 continue
+            if isinstance(old, tuple):  # (a whole memory: any word's change)
+                if old != tuple((w.val, w.mask) for w in memories[sig_name][0]):
+                    return True
+                continue
+            assert isinstance(old, Value)
             new = self.ctx.read_signal(sig_name)
             old_bit = old.val & 1
             old_x = (old.mask & 1) != 0
@@ -1971,6 +1995,7 @@ def _always_sensitivity(block: AlwaysBlock) -> tuple[set[str], dict[str, str]]:
         # loop's index read only in its loop (`for_loop_only_indices`).
         _collect_stmt_reads(block.body, signals)
         signals -= for_loop_only_indices(block.body)
+        signals |= comb_function_reads(block)  # (always_comb: what its functions read)
         return signals, edges
 
     # Explicit sensitivity list. (A level-only one, `@(a or b)`, is

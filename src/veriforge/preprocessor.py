@@ -333,9 +333,12 @@ def _process_source(source: str, ctx: _PreprocessContext) -> str:  # noqa: PLR09
         start = i + 1
 
         # Handle line continuations in `define
-        # (backslash at end of line joins with next)
+        # (backslash at end of line joins with next). Only a directive's: in
+        # source text the backslash belongs to the token (a string literal's
+        # `\` before the newline continues the string, IEEE 1800-2017 5.9;
+        # dropped here, the string kept the newline. ivtest string12.)
         full_line = line
-        while full_line.rstrip().endswith("\\") and i + 1 < len(lines):
+        while line.lstrip().startswith("`") and full_line.rstrip().endswith("\\") and i + 1 < len(lines):
             i += 1
             full_line = full_line.rstrip()[:-1] + "\n" + lines[i]
 

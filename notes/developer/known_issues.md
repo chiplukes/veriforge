@@ -312,11 +312,6 @@ simulation unless noted:
 output (`--corpus=ivtest`, `gold` in `tests/test_corpus/baselines/ivtest.json`)
 found these; each needs its own fix:
 
-- **A timed `always @*` body** (`always @* begin #1 b = a; end`) runs
-  alone, repeating after its delay: the model can't tell `@*` from a plain
-  `always` (both are `COMBINATIONAL` with an empty list), so
-  `timed_always_body` can't give it its event control back. An explicit
-  list (`@(posedge clk)`, `@(a or b)`) is fine since 2026-11-27.
 - **x and z share one encoding**, so `case` matches `4'b1x0z` against
   `4'b1x0x` and `casez` treats x as don't-care too.
 - **`` `unconnected_drive pull0/pull1 ``** is not modeled: a floating input
@@ -409,29 +404,25 @@ found these; each needs its own fix:
     73 files; scope undecided), switch-level primitives (51, out of scope),
     UDPs (18); reals in constant expressions (`real parameter ... with a
     non-constant value`, `case on a real expression`) plus `inf`/`-0`/`%G`/
-    `$itor`/`$bits(real)` (36); x and z sharing one representation (19:
+    `$itor`/`$bits(real)` (36); x and z sharing one representation (20:
     z prints x, casez with x, `pr1701921`'s two drivers); `$simtime` (14);
     display formatting details (14: `%d` width of a parameter, `%0s`, `%%` at
     the end, warning text); the constant evaluator (10, above); automatic
     tasks run concurrently share their locals and arguments (9:
     automatic_task*, automatic_events*, br_gh165, real_events,
-    string_events, pr2169870); specify/specparam/path delays (7); code that
-    silently never runs (3: a hierarchical name into an unnamed generate
-    block, `@(genblk0001.counter.count)`; a task declaring its own
-    `parameter` and memory, pr2132552; a port declared as a part-select,
-    `module dummy(.B(A[2:1]))`, pr377); `always_comb`/`always_latch` not
-    sensitive to module variables read inside a called function (always_comb,
-    always_latch, br_gh277b); package names resolved in the importing module
-    (br_gh289b/c, sv_package5); module input port defaults (`input i =
-    8'd10`; sv_default_port_value1/2); a nested `@*` inside a statement
-    (nested_impl_event1/2); `always @*` with a delay inside (pr2470181a/b);
-    and single files: br_gh337 (a function that never assigns its 4-state
-    return gives 0, not x), localparam_query (`$left` of an unranged
-    parameter), array_packed, lh_memcat3 (NBA to `{b, mem[1], a}`),
-    pr1988310 (`gen.foo_task.x`), string12 (backslash-newline in a string),
-    pr2986528 (procedural signed `%` over 64 bits), br991a (t=0 start order),
-    writememb1/2 and writememh1/2 (`$writememb(f, array, 6, 1)` writes no
-    file, and the `$readmemb` of it raises instead of warning). Icarus-only
+    string_events, pr2169870); specify/specparam/path delays (7); a port
+    declared as a part-select, `module dummy(.B(A[2:1]))`, which drops the
+    port expression (pr377); the time-0 start order (br991a: Icarus starts
+    processes in source order); and pr2986528, an `always @*` reading only
+    constant-driven wires, which Icarus wakes at time 0 (the start-up note
+    below: not replicated). The pr2470181b difference left is x/z. Fixed
+    2026-12-14 (`tests/test_sim/test_ivtest_wrong_values.py`): unnamed
+    generate block names, block/task/function parameters, package names
+    bound in the importing module, input port defaults, `always_comb` reads
+    inside called functions, a nested `@*` and a timed `always @*`, a
+    4-state function result starting at x, `localparam_query`,
+    `array_packed` (a packed struct's `time` member), lh_memcat3,
+    pr1988310, string12 and `$writememh`/`$writememb`. Icarus-only
     behavior (param-width, pr1742910: `__ICARUS_UNSIZED__` parameter widths)
     and the corpus time cap (pr511, pr913, test_tliteral run past it) are not
     defects.

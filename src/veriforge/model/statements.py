@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from .base import SourceLocation, VerilogNode
 from .expressions import Expression
+from .parameters import Parameter
 from .variables import Variable
 
 
@@ -472,19 +473,21 @@ class RepeatLoop(Statement):
 class SeqBlock(Statement):
     """begin ... end"""
 
-    __slots__ = ("local_vars", "name", "statements")
+    __slots__ = ("local_vars", "name", "params", "statements")
 
     def __init__(
         self,
         statements: list[Statement] | None = None,
         *,
         local_vars: list[Variable] | None = None,
+        params: list[Parameter] | None = None,
         name: str | None = None,
         loc: SourceLocation | None = None,
     ):
         super().__init__(loc=loc)
         self.name = name
         self.local_vars = local_vars or []
+        self.params: list[Parameter] = params or []  # (its `parameter`/`localparam` declarations)
         self.statements = statements or []
 
     def __repr__(self) -> str:
@@ -493,13 +496,15 @@ class SeqBlock(Statement):
         return f"SeqBlock({len(self.statements)} stmts{locals_part}{name_part})"
 
     def _child_nodes(self) -> list[VerilogNode]:
-        return [*self.local_vars, *self.statements]
+        return [*self.params, *self.local_vars, *self.statements]
 
     def to_dict(self) -> dict:
         d = super().to_dict()
         d["type"] = "SeqBlock"
         if self.name:
             d["name"] = self.name
+        if self.params:
+            d["params"] = [p.to_dict() for p in self.params]
         if self.local_vars:
             d["locals"] = [v.to_dict() for v in self.local_vars]
         d["statements"] = [s.to_dict() for s in self.statements]
@@ -509,13 +514,14 @@ class SeqBlock(Statement):
 class ParBlock(Statement):
     """fork ... join (``join`` is "join", "join_any" or "join_none")"""
 
-    __slots__ = ("join", "local_vars", "name", "statements")
+    __slots__ = ("join", "local_vars", "name", "params", "statements")
 
     def __init__(
         self,
         statements: list[Statement] | None = None,
         *,
         local_vars: list[Variable] | None = None,
+        params: list[Parameter] | None = None,
         name: str | None = None,
         join: str = "join",
         loc: SourceLocation | None = None,
@@ -524,6 +530,7 @@ class ParBlock(Statement):
         self.name = name
         self.join = join
         self.local_vars = local_vars or []
+        self.params: list[Parameter] = params or []  # (its `parameter`/`localparam` declarations)
         self.statements = statements or []
 
     def __repr__(self) -> str:
@@ -532,7 +539,7 @@ class ParBlock(Statement):
         return f"ParBlock({len(self.statements)} stmts{locals_part}{name_part})"
 
     def _child_nodes(self) -> list[VerilogNode]:
-        return [*self.local_vars, *self.statements]
+        return [*self.params, *self.local_vars, *self.statements]
 
     def to_dict(self) -> dict:
         d = super().to_dict()
@@ -541,6 +548,8 @@ class ParBlock(Statement):
             d["name"] = self.name
         if self.join != "join":
             d["join"] = self.join
+        if self.params:
+            d["params"] = [p.to_dict() for p in self.params]
         if self.local_vars:
             d["locals"] = [v.to_dict() for v in self.local_vars]
         d["statements"] = [s.to_dict() for s in self.statements]

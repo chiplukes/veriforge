@@ -1,6 +1,7 @@
 """``$readmemh`` / ``$readmemb`` file loading (IEEE 1364-2005 17.2.8), shared by
 the reference executor and the VM interpreter (compiled runs these tasks
-through the reference executor).
+through the reference executor), and ``$writememh`` / ``$writememb``
+(`dump`; every engine runs them on the reference executor).
 
 Both used to parse the file themselves and both:
 
@@ -86,3 +87,44 @@ def load(
         val, mask = _word(token, is_hex, width)
         store(addr - base, val, mask)
         addr += step
+
+
+# cm:2b8f4a
+def dump(
+    words: list[tuple[int, int]],
+    *,
+    is_hex: bool,
+    width: int,
+    base: int = 0,
+    start: int | None = None,
+    end: int | None = None,
+) -> str:
+    """The text ``$writememh``/``$writememb`` writes for a memory's *words*
+    ((value, x mask) by slot; slot ``k`` holds address ``base + k``), as
+    Icarus does: a ``// 0x00000000`` line, then one word per line from
+    *start* to *end* (either direction; the lowest to the highest address by
+    default, a *start* alone up to the highest), each digit ``x`` if all its
+    bits are x and ``X`` if some are. (The tasks used to do nothing: no file
+    was written, and a ``$readmem`` of it raised. ivtest writememb1.)"""
+    low, high = base, base + len(words) - 1
+    first = low if start is None else start
+    last = high if end is None else end
+    step = 1 if last >= first else -1
+    lines = ["// 0x00000000"]
+    for addr in range(first, last + step, step):
+        if low <= addr <= high:
+            lines.append(_word_text(*words[addr - base], is_hex=is_hex, width=width))
+    return "\n".join(lines) + "\n"
+
+
+def _word_text(val: int, mask: int, *, is_hex: bool, width: int) -> str:
+    bits = 4 if is_hex else 1
+    digits = []
+    for shift in range((width - 1) // bits * bits, -1, -bits):
+        full = ((1 << min(bits, width - shift)) - 1) << shift
+        unknown = mask & full
+        if not unknown:
+            digits.append(format((val & full) >> shift, "x"))
+        else:
+            digits.append("x" if unknown == full else "X")
+    return "".join(digits)

@@ -562,6 +562,11 @@ def _build_constant_expression(
     """Build an Expression from a constant_expression or constant_mintypmax_expression tree."""
     if tree.data == "constant_expression":
         return _build_const_expr_inner(tree, source_file, callbacks)
+    if tree.data == "expression":
+        # (A port's default, `input [W-1:0] i = {W{1'b1}} ^ W`, is an
+        # `expression` node: the fallback walk below kept only its last
+        # operand, `W`.)
+        return _build_expression(tree, source_file, callbacks)
 
     for child in _mintypmax_typical(tree):
         expr = _build_constant_expression_child(child, source_file, callbacks)
