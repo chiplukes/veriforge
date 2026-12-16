@@ -174,17 +174,19 @@ def _lower_one(out: Module, inst: Instance, prim: Primitive, terminals: list[Exp
             update = SeqBlock([_next_state(prim, k, inputs, previous, state), _assign(before, Identifier(wire))])
             changed = BinaryOp("!==", Identifier(wire), Identifier(before))
             body.append(IfStatement(changed, update, loc=inst.loc))
-        # The output copies the state with a nonblocking assignment: processes
-        # woken by the same edge see the old output, as in Icarus, whatever
-        # order the engine wakes them in (udp_lfsr's testbench samples the
-        # flops at `@(posedge cp)`; its flops feed each other). And the
-        # initial value reaches it from a process: from x at time 0, a change
-        # an `always @(q)` sees (br_ml20190806a).
+        # The output copies the state (blocking: a chain of them ripples in
+        # the active region, before the NBA region -- ivtest udp_sched; it was
+        # a nonblocking copy, one NBA region per stage, until the event-wait
+        # regions let a process woken by the same edge read the old output,
+        # as in Icarus: udp_lfsr). And the initial value reaches it from a
+        # process: from x at time 0, a change an `always @(q)` sees
+        # (br_ml20190806a) -- the current state, whichever of the two
+        # processes runs first at time 0.
         shown = f"{base}_o"
         out.variables.append(Variable(shown, loc=inst.loc))
-        body.append(NonblockingAssign(Identifier(shown), Identifier(state)))
+        body.append(BlockingAssign(Identifier(shown), Identifier(state)))
         if initial is not None:
-            start = NonblockingAssign(Identifier(shown), Identifier(state))
+            start = BlockingAssign(Identifier(shown), Identifier(state))
             out.initial_blocks = [*out.initial_blocks, InitialBlock(start, loc=inst.loc)]
         rhs: Expression = Identifier(shown)
         sensitivity = [SensitivityEdge("level", Identifier(w)) for w in inputs]

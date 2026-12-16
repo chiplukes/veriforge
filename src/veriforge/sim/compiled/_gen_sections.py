@@ -246,9 +246,11 @@ def _gen_dirty_helpers(write_log: bool = False, owner: bool = False, stamp: bool
 
 
 def _emit_sens_check_lines(
-    sorted_sids: list[int], indent: str, also_dirty: bool = False, own: tuple[frozenset[int], int] | None = None
+    sorted_sids: list[int], indent: str, also_dirty: bool | None = False, own: tuple[frozenset[int], int] | None = None
 ) -> list[str]:
     """Return a Cython sensitivity check ending in an ``if`` body opener.
+    *also_dirty*: test ``dirty`` (``c.dbit``) besides ``trigger``; None: only
+    ``dirty``.
 
     A line-wrapped ``or`` expression is still one left-deep Cython AST. Split
     large sensitivity sets into separate shallow statements instead, while
@@ -262,6 +264,8 @@ def _emit_sens_check_lines(
         if own is not None and s in own[0]:
             r = own[1]
             return f"(trigger[{s}] and towner[{s}] != {r}) or (c.dbit[{s}] and c.downer[{s}] != {r})"
+        if also_dirty is None:
+            return f"c.dbit[{s}]"
         return f"trigger[{s}] or c.dbit[{s}]" if also_dirty else f"trigger[{s}]"
 
     if len(sorted_sids) <= _MAX_INLINE_SENS:
@@ -693,6 +697,28 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
             f"{indent}    if _cont_settle_stable:",
             f"{indent}        break",
         ]
+
+    def _settle_dirty_conts_lines(self) -> list[str]:
+        """``settle_dirty_conts()``: run, in dependency order, each continuous
+        assign an input of which is dirty, the marks kept (the next
+        ``step()``'s triggers) -- as vm's `_propagate_continuous`. Not the
+        ones reading nothing but a time function (``_boot_only_conts``:
+        evaluated at time 0 only, ivtest delayed_sfunc). The compiled
+        scheduler's step regions settle them before a coroutine that
+        suspends reads them (`CompiledScheduler._step_deltas`)."""
+        ranked = self._delta_ranked_processes()
+        n_conts = len(ranked) - len(self._combo_processes)
+        boot_only = self._delta_boot_only_ranks()
+        body: list[str] = []
+        for rank, (call, sens, _pure) in enumerate(ranked[:n_conts]):
+            if not sens or rank in boot_only:
+                continue
+            body.extend(_emit_sens_check_lines(sorted(sens), "        ", also_dirty=None))
+            body.append(f"            {call}")
+        head = ["    cpdef void settle_dirty_conts(self):"]
+        if not body:
+            return [*head, "        pass"]
+        return [*head, "        cdef SimCtx *c = &self.ctx", "        cdef int _sens_hit = 0", *body]
 
     def _negedge_block_lines(self, sn: int) -> list[str]:
         """batch_run's clk-fall step.  When nothing can react to a falling
@@ -1354,6 +1380,18 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
             "    int       wcount",
             "    long long wepoch",
             "    int       nba_pending",
+            # NBA hold (`set_nba_hold`): delta_loop settles without applying
+            # NBAs -- nba_held keeps them pending for the next unheld call --
+            # and keeps the fired clocked processes (sdone_keep, seq_keep) so
+            # that call doesn't fire them again.
+            "    int       nba_hold",
+            "    int       nba_held",
+            # `set_seq_only`: the call fires the clocked processes, then returns.
+            "    int       seq_only",
+            # `set_nba_only`: the call applies the pending NBAs, then returns.
+            "    int       nba_only",
+            "    int       seq_keep",
+            f"    unsigned long long sdone_keep[{max((len(self._seq_processes) + 63) // 64, 1)}]",
             "    unsigned long long wide_val[N_WIDE_WORDS]",
             "    unsigned long long wide_mask[N_WIDE_WORDS]",
             "    unsigned long long wide_snap_val[N_WIDE_WORDS]",
@@ -2308,9 +2346,81 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
                     f"    cdef unsigned long long _sdone[{words}]",
                     f"    memset(_sfire, 0, {words} * sizeof(unsigned long long))",
                     f"    memset(_sdone, 0, {words} * sizeof(unsigned long long))",
+                    # (After a held call: its clocked processes fired already.)
+                    "    if c.seq_keep:",
+                    f"        memcpy(_sdone, c.sdone_keep, {words} * sizeof(unsigned long long))",
                 ]
             )
+        # (The NBAs a held call left: applied by this one.)
+        lines.extend(
+            [
+                "    if c.nba_held and not c.nba_hold:",
+                "        c.nba_pending = 1",
+                "        c.nba_held = 0",
+            ]
+        )
         return lines
+
+    def _delta_exit_lines(self) -> list[str]:
+        """A held call keeps its fired clocked processes for the next one
+        (see the ``nba_hold`` ctx field)."""
+        if not self._seq_processes:
+            return ["    c.seq_keep = c.nba_hold"]
+        words = (len(self._seq_processes) + 63) // 64
+        return [
+            "    if c.nba_hold:",
+            f"        memcpy(c.sdone_keep, _sdone, {words} * sizeof(unsigned long long))",
+            "    c.seq_keep = c.nba_hold",
+        ]
+
+    def _delta_seq_only_lines(self, loop: str, taken: str, sid: str, owner: str | None) -> list[str]:
+        """``seq_only`` (`set_seq_only`, a held call): fire the clocked
+        processes this iteration's sids trigger, then return, those sids
+        dirty again for the next call -- whose combinational blocks and
+        continuous assigns then see them, with the clocked processes' writes.
+        The scheduler resumes the coroutines whose event fired in between: a
+        coroutine woken by a clock edge runs after the native clocked
+        processes of that edge (ivtest pr1603313) but before the logic they
+        feed (a sequential UDP's output, `udps.py`: udp_lfsr), as in the
+        reference engine's delta loop, which runs both kinds of process in
+        one delta, continuous assigns after it.
+        *loop* iterates the taken sids, *taken* tests one, *sid* names it;
+        *owner*: its ``downer`` before the take (owner tracking)."""
+        restore = [
+            f"            if {taken} and not c.dbit[{sid}]:",
+            f"                c.dbit[{sid}] = 1",
+            *([f"                c.downer[{sid}] = {owner}"] if owner else []),
+            f"                c.dlist[c.dcount] = {sid}",
+            "                c.dcount += 1",
+        ]
+        return [
+            "        if c.seq_only:",
+            f"            {loop}",
+            *["    " + line for line in restore],
+            *["        " + line for line in self._delta_exit_lines()],
+            "            return it",
+        ]
+
+    def _delta_nba_only_lines(self) -> list[str]:
+        """``nba_only`` (`set_nba_only`): return once the NBAs are applied,
+        their marks pending for the next call; the fired clocked processes
+        kept, as for a held call (the step's next region doesn't fire them
+        again)."""
+        exit_lines = self._delta_exit_lines()
+        return [
+            "        if c.nba_only:",
+            *["        " + line.replace("c.nba_hold", "1") for line in exit_lines],
+            "            return it",
+        ]
+
+    def _delta_seq_only_idle_lines(self) -> list[str]:
+        """A ``seq_only`` call with nothing pending returns at once (not the
+        cold start a call with nothing dirty otherwise is)."""
+        return [
+            "        if c.seq_only and not changed and not c.boot:",
+            *["        " + line for line in self._delta_exit_lines()],
+            "            return it",
+        ]
 
     def _delta_conv_snapshot_lines(self) -> list[str]:
         # Value-level convergence: once past DELTA_CONV_CHECK_START iterations,
@@ -2397,6 +2507,10 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
         block (`always @* q <= d;`, `initial q <= 0;`) was never committed in
         a design without one, so it read x forever (vm and reference commit it)."""
         lines = [
+            # (Held: kept pending for the next unheld call, see `set_nba_hold`.)
+            "        if c.nba_hold and c.nba_pending:",
+            "            c.nba_held = 1",
+            "            c.nba_pending = 0",
             "        if c.nba_pending:",
             "            for _k in range(c.nba_count):",
             "                i = c.nba_list[_k]",
@@ -2541,9 +2655,10 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
             "",
             # On the very first iteration, if nothing was externally dirtied
             # we still need to run all assigns once (bootstrap).
+            *self._delta_seq_only_idle_lines(),
             "        _bootit = 0",
             "        _firstboot = it == 0 and c.boot",
-            "        if it == 0 and (c.boot or not changed):",
+            "        if it == 0 and (c.boot or not (changed or c.nba_only)):",
             "            _bootit = 1",
             "            c.boot = 0",
             "            changed = 1",
@@ -2554,7 +2669,9 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
             "",
             *self._delta_conv_snapshot_lines(),
             *self._delta_seq_fire_lines(),
+            *self._delta_seq_only_lines("for i in range(N_SIGS):", "trigger[i]", "i", "towner[i]" if owner else None),
             *self._delta_nba_apply_lines(),
+            *self._delta_nba_only_lines(),
         ]
         # Each cont/combo, in rank order, gated on its sensitivity set: fires
         # if an input was dirtied last iteration (trigger) or earlier this
@@ -2626,6 +2743,7 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
                 "    memset(c.dbit, 0, N_SIGS * sizeof(int))",
                 *(["    memset(c.downer, 0xFF, N_SIGS * sizeof(int))"] if owner else []),
                 "    c.dcount = 0",
+                *self._delta_exit_lines(),
                 "    return it",
             ]
         )
@@ -2791,9 +2909,10 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
             "        changed = _tcount > 0",
             # Cold start: nothing dirty on the very first iteration -> every
             # process is pending (same as the scan engine's trigger-everything).
+            *self._delta_seq_only_idle_lines(),
             "        _bootstrap = 0",
             "        _firstboot = it == 0 and c.boot",
-            "        if it == 0 and (c.boot or not changed):",
+            "        if it == 0 and (c.boot or not (changed or c.nba_only)):",
             "            _bootstrap = 1",
             "            c.boot = 0",
             "            changed = 1",
@@ -2803,7 +2922,9 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
             "",
             *self._delta_conv_snapshot_lines(),
             *self._delta_seq_fire_lines(),
+            *self._delta_seq_only_lines("for _k in range(_tcount):", "1", "_tlist[_k]", None),
             *self._delta_nba_apply_lines(),
+            *self._delta_nba_only_lines(),
         ]
         if n_ranks > 0:
             lines.extend(
@@ -2951,6 +3072,7 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
                 "    for _k in range(c.dcount):",
                 "        c.dbit[c.dlist[_k]] = 0",
                 "    c.dcount = 0",
+                *self._delta_exit_lines(),
                 "    return it",
             ]
         )
@@ -3027,6 +3149,11 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
             ]
         )
         lines.append("        self.ctx.nba_pending = 0")
+        lines.append("        self.ctx.nba_hold = 0")
+        lines.append("        self.ctx.nba_held = 0")
+        lines.append("        self.ctx.seq_only = 0")
+        lines.append("        self.ctx.nba_only = 0")
+        lines.append("        self.ctx.seq_keep = 0")
         lines.append("        self.ctx.sim_time = 0")
         lines.append("        self.ctx.out_count = 0")
         lines.append("        if self.ctx.out_buf == NULL:")
@@ -3233,6 +3360,8 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
                     if self._processes
                     else ["        pass"]
                 ),
+                "",
+                *self._settle_dirty_conts_lines(),
             ]
         )
         lines.extend(
@@ -3375,6 +3504,31 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
                 "            raise RuntimeError(f'Memory {self.ctx.snap_stale_mid} changed without updating its"
                 " incremental snapshot tracking (dirty flag or slot journal): snapshot went stale"
                 " (VERIFORGE_CHECK_MEM_SNAPSHOT)')",
+                "",
+                "    cpdef void set_nba_hold(self, int hold):",
+                "        # step() settles without applying NBAs while held; the next",
+                "        # unheld step() applies them (the scheduler resumes coroutines",
+                "        # whose event fired in between, before the NBA region).",
+                "        self.ctx.nba_hold = hold",
+                "",
+                "    cpdef void set_seq_only(self, int only):",
+                "        # step() fires only the clocked processes the pending changes",
+                "        # trigger, leaving the changes pending for the next step() (see",
+                "        # `_delta_seq_only_lines`).",
+                "        self.ctx.seq_only = only",
+                "",
+                "    cpdef void set_nba_only(self, int only):",
+                "        # step() applies the NBAs held calls left -- the NBA region --",
+                "        # and returns, their changes pending for the next step().",
+                "        self.ctx.nba_only = only",
+                "",
+                "    cpdef int pending_changes(self):",
+                "        return self.ctx.dcount",
+                "",
+                "    cpdef void end_held_step(self):",
+                "        # (After held calls: the next step() is a new time step's.)",
+                "        self.ctx.nba_hold = 0",
+                "        self.ctx.seq_keep = 0",
                 "",
                 "    cpdef int step(self):",
                 "        cdef int deltas",

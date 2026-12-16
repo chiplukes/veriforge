@@ -938,7 +938,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
             # Execute events. (A `$finish` stops only its own process: the
             # step's other events, delta cycles and NBAs still run, and the
             # loop then stops -- see `_finish_requested`.)
-            if self._coro_run_step_events(events):
+            if self._coro_run_step_events(events, keep_nba=True):
                 self._finish_requested = True
             stopped = self._run_deltas_from_events()
 
@@ -1024,7 +1024,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
         events = self._pop_events_at(next_time)
 
         # Execute events (see `_run_event_loop`: a `$finish` completes the step).
-        if self._coro_run_step_events(events):
+        if self._coro_run_step_events(events, keep_nba=True):
             self._finish_requested = True
         stopped = self._run_deltas_from_events()
 
@@ -1043,56 +1043,156 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
         self._coro_postponed(final=stopped)
         return not stopped
 
-    def _run_deltas_from_events(self) -> bool:  # noqa: PLR0912
+    def _run_deltas_from_events(self) -> bool:
         """Run a time step's delta cycles after its events: the C delta loop,
         or the Python one, from the signals the events changed
         (`interpreter.dirty`, the interpreter's queued NBAs). True if
-        ``$finish`` stopped them."""
+        ``$finish`` stopped them.
+
+        With a coroutine waiting at an ``@(...)``/``wait``, the step runs in
+        regions, as reference and Icarus do: the native clocked processes
+        the changes trigger fire first (`_run_seq_pass`), then each
+        coroutine whose event fired resumes (`_coro_take_fired`), with
+        held passes settling the native logic in between, all before the
+        NBA region -- ``initial @(posedge clk) $display(q)`` reads the ``q``
+        an ``always @(posedge clk) q <= d;`` had before the edge, and the
+        sequential UDP outputs that edge changes (ivtest udp_lfsr). The NBA
+        region then applies the coroutines' NBAs (held since the step's
+        events, `_coro_run_step_events`) and the native ones together, and
+        its changes start the next region -- so a coroutine an NBA wakes
+        resumes within the step too (`#5 cp <= ~cp;` clocking udp_lfsr).
+        (It used to resume after the step, reading the edge's NBA results;
+        and a coroutine's `dclk <= 1` was applied before the native processes
+        its events woke ran: udp_sched.)"""
+        if not self._coro_waits:
+            self._coro_commit_held_nba()
+            stopped = self._run_delta_pass(self._take_event_changes())
+            self._record_impure_assign_inputs()
+            return stopped
         stopped = False
-        # Signals changed by events
+        changed = self._take_event_changes(nba=False)
+        try:
+            for _ in range(self.delta_limit):
+                finish, changed = self._run_seq_pass(changed)
+                stopped |= finish
+                for n in range(self.delta_limit):
+                    events = self._coro_take_fired()
+                    if events:
+                        if self._coro_run_step_events(events, keep_nba=True):
+                            self._finish_requested = True
+                        changed |= self._take_event_changes(nba=False)
+                    elif n:
+                        break
+                    stopped |= self._run_delta_pass(changed, hold=True)
+                    changed = set()
+                # The NBA region.
+                self._coro_commit_held_nba()
+                changed = self._take_event_changes() | self._apply_held_nbas()
+                if not changed:
+                    break
+                if not self._coro_waits:
+                    stopped |= self._run_delta_pass(changed)
+                    break
+            else:
+                raise RuntimeError(f"Delta cycle limit ({self.delta_limit}) exceeded at t={self.time}")
+        finally:
+            self._coro_commit_held_nba()
+        self._record_impure_assign_inputs()
+        return stopped
+
+    def _apply_held_nbas(self) -> set[int]:
+        """Apply the NBAs held passes (`_run_delta_pass` *hold*) left queued;
+        the sids they changed, with their continuous fan-out."""
+        cy = self._cy_ctx
+        if cy is not None and cy._procs_setup:
+            return set(cy.run_delta_loop([], self.delta_limit, nba_only=True))
+        changed = self._apply_nbas()
+        if changed:
+            self._propagate_continuous(changed)
+            changed |= self.interpreter.dirty
+            self.interpreter.dirty.clear()
+        return changed
+
+    def _take_event_changes(self, *, nba: bool = True) -> set[int]:
+        """The sids changed since the last delta pass: the interpreter's
+        dirty set, with (*nba*) the NBAs an `initial` block/timing coroutine
+        queued via the pure-Python interpreter applied -- the fast path never
+        calls `_apply_nbas()` (see `_drain_interpreter_nba_queues`)."""
         changed = set(self.interpreter.dirty)
         self.interpreter.dirty.clear()
+        if nba:
+            changed |= self._drain_interpreter_nba_queues()
+        return changed
 
-        # Flush any NBA an `initial` block/timing coroutine queued via the
-        # pure-Python interpreter BEFORE picking a path below -- the fast path
-        # never calls `_apply_nbas()` (see `_drain_interpreter_nba_queues`).
-        changed |= self._drain_interpreter_nba_queues()
-
-        # ── Fast path: C delta loop ──
-        if self._cy_ctx is not None and self._cy_ctx._procs_setup and changed:
+    def _run_seq_pass(self, changed: set[int]) -> tuple[bool, set[int]]:
+        """Fire the clocked processes *changed* triggers, NBAs held; whether
+        ``$finish`` stopped them, and the changes still to settle (*changed*,
+        their continuous fan-out and the processes' writes)."""
+        cy = self._cy_ctx
+        if cy is not None and cy._procs_setup:
+            if not changed:
+                return False, changed
             try:
-                self._cy_ctx.run_delta_loop(list(changed), self.delta_limit)
+                pending = cy.run_delta_loop(list(changed), self.delta_limit, seq_only=True)
             except _CyStop:
                 self._drain_cy_display()
                 self._event_queue.clear()
-                stopped = True
+                return True, set()
             self._drain_cy_display()
-        elif changed:
-            # ── Fallback: Python delta loop ──
-            self._propagate_continuous(changed)
-            changed.update(self.interpreter.dirty)
+            return False, set(pending)
+        if not changed:
+            return False, changed
+        self._propagate_continuous(changed)
+        changed.update(self.interpreter.dirty)
+        self.interpreter.dirty.clear()
+        self._run_process_list(self._collect_triggered(changed, changed, seq_only=True))
+        return False, changed | self._take_event_changes(nba=False)
 
-            nba_dirty: set[int] = set(changed)  # (event/drive changes: not a process's own)
-            delta = 0
-            while True:
-                delta += 1
-                if delta > self.delta_limit:
-                    raise RuntimeError(f"Delta cycle limit ({self.delta_limit}) exceeded at t={self.time}")
+    def _run_delta_pass(self, changed: set[int], *, hold: bool = False, held: bool = False) -> bool:
+        """The delta loop from *changed*; True if ``$finish`` stopped it.
+        *hold*: settle without applying NBAs (they stay queued); *held*: a
+        held pass ran before, its NBAs are applied first."""
+        stopped = False
+        cy = self._cy_ctx
+        # ── Fast path: C delta loop ──
+        if cy is not None and cy._procs_setup:
+            if changed or held:
+                try:
+                    cy.run_delta_loop(list(changed), self.delta_limit, hold_nba=hold)
+                except _CyStop:
+                    self._drain_cy_display()
+                    self._event_queue.clear()
+                    stopped = True
+                self._drain_cy_display()
+            return stopped
+        if held:
+            changed = changed | self._apply_nbas()
+        if not changed:
+            return stopped
+        # ── Fallback: Python delta loop ──
+        self._propagate_continuous(changed)
+        changed.update(self.interpreter.dirty)
 
-                triggered = self._collect_triggered(changed, nba_dirty)
-                if not triggered:
-                    break
+        nba_dirty: set[int] = set(changed)  # (event/drive changes: not a process's own)
+        delta = 0
+        while True:
+            delta += 1
+            if delta > self.delta_limit:
+                raise RuntimeError(f"Delta cycle limit ({self.delta_limit}) exceeded at t={self.time}")
 
-                self._run_process_list(triggered)
-                nba_dirty = self._apply_nbas()
-                changed = set(self.interpreter.dirty)
-                changed.update(nba_dirty)
+            triggered = self._collect_triggered(changed, nba_dirty)
+            if not triggered:
+                break
 
-                if changed:
-                    self.interpreter.dirty.clear()
-                    self._propagate_continuous(changed)
-                    changed.update(self.interpreter.dirty)
-        self._record_impure_assign_inputs()
+            self._run_process_list(triggered)
+            nba_dirty = set() if hold else self._apply_nbas()
+            changed = set(self.interpreter.dirty)
+            changed.update(nba_dirty)
+
+            if changed:
+                self.interpreter.dirty.clear()
+                self._propagate_continuous(changed)
+                changed.update(self.interpreter.dirty)
         return stopped
 
     def _fire_time_step_callback(self) -> None:
@@ -1872,7 +1972,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
         return changed
 
     def _collect_triggered(
-        self, changed: set[int], others: Collection[int] = (), *, combo_only: bool = False
+        self, changed: set[int], others: Collection[int] = (), *, combo_only: bool = False, seq_only: bool = False
     ) -> list[CompiledProcess]:
         """Collect processes that should re-execute due to signal changes.
 
@@ -1890,7 +1990,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
 
         # Combinational: use inverted index for O(|changed|) lookup
         seen: set[int] = set()
-        sig_to_combo = self._sig_to_combo
+        sig_to_combo = {} if seq_only else self._sig_to_combo
         for sid in changed:
             procs = sig_to_combo.get(sid)
             if procs is not None:

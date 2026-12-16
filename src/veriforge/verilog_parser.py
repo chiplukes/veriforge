@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -131,3 +132,12 @@ _FILTERED_TERMINAL_TEXT = {
 
 verilog_parser = VerilogParser
 """Alias preserved for backward compatibility with external callers."""
+
+
+@functools.cache
+def expression_parser() -> VerilogParser:
+    """A shared parser for one expression (``start="expression"``): building
+    one compiles the grammar, seconds each -- once per struct-array field
+    access when lowering a design (`sv_functions._struct_array_field`), it
+    took minutes on the pulp AXI crossbars."""
+    return VerilogParser(start="expression")

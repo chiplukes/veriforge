@@ -740,6 +740,70 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
             self.display_output.extend(self._ref_executor.display_output)
             self._ref_executor.display_output.clear()
 
+    def _step_deltas(self) -> bool:
+        """Run a time step's delta loop after its events; True if a coroutine
+        it resumed ran ``$finish``. With a coroutine waiting at an
+        ``@(...)``/``wait``, the step runs in regions, as on vm
+        (`VMScheduler._run_deltas_from_events`): the native clocked
+        processes the changes trigger fire first (`set_seq_only`), then each
+        coroutine whose event fired resumes (`_coro_take_fired`), with held
+        calls (`set_nba_hold`) settling the native logic in between, all
+        before the NBA region -- ``initial @(posedge clk) $display(q)``
+        reads the ``q`` an ``always @(posedge clk) q <= d;`` had before the
+        edge, and the sequential UDP outputs that edge changes. The NBA
+        region (`set_nba_only`, then the coroutines' NBAs, held since the
+        step's events: `_coro_run_step_events`) starts the next region."""
+        sim = self._sim
+        if not self._coro_waits:
+            self._coro_commit_held_nba()
+            sim.step()
+            return False
+        finish = False
+        sim.set_nba_hold(1)
+        try:
+            for _ in range(self.delta_limit):
+                # (The continuous assigns the changes feed first, as vm's
+                # `_run_seq_pass`: a coroutine that then suspends reads them
+                # settled -- `@(negedge r[1])` waits on
+                # `assign __vf_ev0 = r[1];`, `lower_event_expressions`.
+                # ivtest automatic_events.)
+                sim.settle_dirty_conts()
+                sim.set_seq_only(1)
+                try:
+                    sim.step()
+                finally:
+                    sim.set_seq_only(0)
+                for n in range(self.delta_limit):
+                    events = self._coro_take_fired()
+                    if events:
+                        self._drain_compiled_output()  # (the native output so far first)
+                        if self._coro_run_step_events(events, keep_nba=True):
+                            finish = True
+                    elif n:
+                        break
+                    sim.step()
+                # The NBA region.
+                sim.set_nba_hold(0)
+                sim.set_nba_only(1)
+                try:
+                    sim.step()
+                finally:
+                    sim.set_nba_only(0)
+                    sim.set_nba_hold(1)
+                self._coro_commit_held_nba()
+                if not sim.pending_changes():
+                    break
+                if not self._coro_waits:
+                    sim.set_nba_hold(0)
+                    sim.step()
+                    break
+            else:
+                raise RuntimeError(f"Delta cycle limit ({self.delta_limit}) exceeded at t={self._time}")
+        finally:
+            sim.end_held_step()
+            self._coro_commit_held_nba()
+        return finish
+
     def _drain_compiled_output(self) -> None:
         """Drain $write/$display output from the compiled engine's buffer."""
         raw = self._sim.drain_output()
@@ -1168,7 +1232,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
             # (A `$finish` stops only its own process: the step's other events
             # and the delta loop below still run.)
             # (The step's NBAs after all of its events.)
-            if self._coro_run_step_events(self._pop_events_at(self._time)):
+            if self._coro_run_step_events(self._pop_events_at(self._time), keep_nba=True):
                 self._stopped = True
 
             # The events' drive_signal() calls (e.g. the clock toggle) took
@@ -1181,6 +1245,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
 
             if self._stopped:
                 # $finish: run final delta loop and VCD snapshot
+                self._coro_commit_held_nba()
                 self._sim.step()
                 self._drain_compiled_output()
                 if self._on_time_step is not None:
@@ -1189,9 +1254,10 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
                 break
 
             # Run delta loop after events
-            self._sim.step()
+            if self._step_deltas():
+                self._stopped = True
             self._drain_compiled_output()
-            if self._sim.is_finished():
+            if self._sim.is_finished() or self._stopped:
                 self._stopped = True
                 if self._on_time_step is not None:
                     self._on_time_step(self)
@@ -1242,7 +1308,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
         # Process all events at this time
         # (A `$finish` stops only its own process: the step's other events
         # and the delta loop still run, then the simulation stops.)
-        if self._coro_run_step_events(self._pop_events_at(self._time)):
+        if self._coro_run_step_events(self._pop_events_at(self._time), keep_nba=True):
             self._finish_requested = True
 
         # Consume the snapshot: clear flag before the delta loop runs
@@ -1256,7 +1322,8 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
             self._sim.refresh_data_snapshot()
 
         # Run delta loop
-        self._sim.step()
+        if self._step_deltas():
+            self._finish_requested = True
         self._drain_compiled_output()
         if self._sim.is_finished() or self._finish_requested:
             self._stopped = True

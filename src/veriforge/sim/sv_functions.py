@@ -627,7 +627,7 @@ def _struct_array_field(expr: Identifier, layouts, field_lsbs) -> tuple[Expressi
     """(element select, field offset, width, field's declared lsb) of a
     ``base[index].field...`` access with an expression index, else None."""
     from veriforge.transforms.tree_to_model import _build_expression  # noqa: PLC0415
-    from veriforge.verilog_parser import verilog_parser  # noqa: PLC0415
+    from veriforge.verilog_parser import expression_parser  # noqa: PLC0415
 
     parts = _split_path(".".join([*(expr.hierarchy or ()), expr.name]))
     for k, part in enumerate(parts[:-1]):
@@ -650,7 +650,7 @@ def _struct_array_field(expr: Identifier, layouts, field_lsbs) -> tuple[Expressi
         element: Expression = Identifier(base)
         for text in bracket_texts("[" + index_text + "]"):  # (`m[i][j].f`: each index)
             try:
-                index = _build_expression(verilog_parser(start="expression").build_tree(text), None)
+                index = _build_expression(expression_parser().build_tree(text), None)
             except Exception:  # noqa: BLE001  (not an expression: leave the access as it was)
                 return None
             element = BitSelect(element, index)

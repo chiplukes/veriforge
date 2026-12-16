@@ -126,11 +126,21 @@ class CoroutineMixin:  # cm:f1d5b8
             self._coro_waits[(kind, proc_id)] = ({n: edges[n] for n in prev}, prev)  # type: ignore[attr-defined]
 
     def _coro_poll_waits(self) -> bool:
-        """Schedule (at the current time) each waiting coroutine whose event
-        fired since it suspended; True if any did."""
+        """Schedule (at the current time, the next step) each waiting
+        coroutine whose event fired since it suspended; True if any did."""
+        fired = self._coro_take_fired()
+        for event in fired:
+            self._schedule_event(self.time, event)  # type: ignore[attr-defined]
+        return bool(fired)
+
+    def _coro_take_fired(self) -> list[tuple[str, int]]:
+        """The resume events of the waiting coroutines whose event fired since
+        they suspended, no longer waiting. (The scheduler runs them before
+        the step's NBA region, see `_run_deltas_from_events`, or in the next
+        step, `_coro_poll_waits`.)"""
         waits = self._coro_waits  # type: ignore[attr-defined]
         if not waits:
-            return False
+            return []
         fired = [key for key, (edges, prev) in waits.items() if self._coro_wait_fired(edges, prev)]
         # (The rest compare against now from here on: `clk` 1 -> 0 -> 1 over
         # two steps is a posedge in the second.)
@@ -141,8 +151,7 @@ class CoroutineMixin:  # cm:f1d5b8
                     prev[name] = cur
         for key in fired:
             del waits[key]
-            self._schedule_event(self.time, (f"{key[0]}_coro", key[1]))  # type: ignore[attr-defined]
-        return bool(fired)
+        return [(f"{key[0]}_coro", key[1]) for key in fired]
 
     def _coro_wait_fired(self, edges: dict[str, str], prev: dict[str, tuple[int, int]]) -> bool:
         for name, edge in edges.items():
@@ -189,18 +198,22 @@ class CoroutineMixin:  # cm:f1d5b8
             return
         self._ref_executor.apply_nba(self._ref_ctx)
 
-    def _coro_run_step_events(self, events: list[object]) -> bool:
+    def _coro_run_step_events(self, events: list[object], *, keep_nba: bool = False) -> bool:
         """Run a time step's *events* with their NBAs held until all of them
-        ran (`_coro_hold_nba`); True if one ran ``$finish``. (The coroutines
-        they wake resume after the step's delta loop: an ``always
-        @(posedge clk)`` coroutine reads the edge's NBA results, ivtest
-        pr2994193 -- see known_issues.md.)"""
+        ran (`_coro_hold_nba`); True if one ran ``$finish``. *keep_nba*: hold
+        them still, with any held already, for the step's NBA region (the
+        caller's `_coro_commit_held_nba`): a coroutine's `dclk <= 1` used to
+        be applied before the native processes its events woke ran, so an
+        `@(dclk)` resumed before the logic they feed settled (ivtest
+        udp_sched)."""
         finish = False
-        self._coro_hold_nba()
+        if getattr(self, "_coro_held_nba", None) is None:
+            self._coro_hold_nba()
         for event in events:
             if self._execute_event(event):  # type: ignore[attr-defined]
                 finish = True
-        self._coro_commit_held_nba()
+        if not keep_nba:
+            self._coro_commit_held_nba()
         return finish
 
     def _coro_hold_nba(self) -> None:

@@ -38,19 +38,37 @@ simulation, so all four engines run them the same way (Icarus-checked,
   (`q <= @(posedge c) v`) the queued updates wait for successive events.
 - `force`/`assign` of a variable-index select or a concatenation, and
   `force` of a net with no continuous driver, still assign once.
-- An `@(...)`/`wait` in a vm/compiled timed process sees changes at the end
-  of a time step (`_coro_poll_waits`), after the step's delta loop and NBAs,
-  not between delta cycles: a glitch that returns within one step is missed,
-  and an `always @(posedge clk)` running as a coroutine (for a `$fscanf`, a
-  `$dumpvars`) reads its edge's NBA results -- `q <= q + 1`'s new value --
-  where reference and Icarus read the old one (ivtest pr2994193). Resuming
-  such coroutines before the native processes instead changed the outcome
-  of same-edge races (a blocking `left = ONE;` at the edge seen through
-  `assign expl = left[5:3] - 3;` by another `always @(posedge clk)`, pr1603313;
-  lowered fork branches, automatic_events); a fix needs them between the
-  native active region and the NBA region. Within a time step such a
-  process also runs before or after the compiled processes, not in source
-  order.
+- A process waiting at an `@(...)`/`wait` inside its body resumes before the
+  NBA region of the change that fires it on every engine (since 2026-12-15,
+  `test_event_wait_timing.py`; it used to resume after the step's delta loop
+  and NBAs, reading `q <= ...` results of the same edge, ivtest udp_lfsr,
+  pr2994193). Reference runs it with the processes the change triggers
+  (`Scheduler._run_deltas`); vm and compiled, when a coroutine waits, run
+  the step in regions: the continuous assigns (compiled
+  `settle_dirty_conts`, ivtest automatic_events), the native clocked
+  processes the changes trigger
+  (`run_delta_loop(seq_only=True)`, `set_seq_only`), then the coroutines
+  whose event fired (`_coro_take_fired`), with held passes settling the
+  native logic in between (`hold_nba`, `set_nba_hold`), then the NBA region
+  (`nba_only`, `set_nba_only`, and the coroutines' own NBAs, which used to
+  be applied before the native processes their step's events woke: ivtest
+  udp_sched), whose changes start the next region -- a coroutine an NBA
+  wakes resumes in the step too (udp_lfsr's `#5 cp <= ~cp;`).
+  So among the processes an edge wakes, the edge-triggered `always` blocks
+  run before the waiting processes, and the waiting ones before the logic
+  the first feed (a sequential UDP's output) settles (Icarus wakes them in
+  its own order: a testbench's `@(posedge clk) d = 1;` racing a flop that
+  reads `d` can differ). On vm and compiled a coroutine woken by a change a
+  held pass makes resumes after that pass settles (reference: in the next
+  delta), and a change that returns within the step's last plain pass
+  (no coroutine waiting at its start) is still missed.
+- **vm and compiled apply a native process's NBAs while a blocking chain of
+  the same step still runs**: their delta loops apply the NBAs each delta
+  (compiled: after the clocked processes, before the combinational ones),
+  not once the active region is empty (IEEE 1364-2005 11.4), so an `always
+  @(dclk)` woken by `dclk <= 1` can read a UDP/`always @*` chain that
+  hasn't finished (reference waits since 2026-12-16, `Scheduler._run_deltas`;
+  a coroutine waiting at `@(dclk)` waits on every engine).
 
 ### SystemVerilog `string` variables, associative arrays and `type()`
 
@@ -335,19 +353,13 @@ found these; each needs its own fix:
   combinational and sequential tables lower onto an assignment or an
   `always` block; 22 of the 24 ivtest UDP files with a gold check pass (the
   others need `$deposit` and specify path delays). A sequential UDP's output
-  is a nonblocking copy of its state: a process woken by the same edge
-  reads the old output, as in Icarus, but the output changes in the NBA
-  region, later than Icarus's update: a `#0` after the edge still reads the
-  old output. Inputs that change at once are taken
+  follows its state through a continuous assignment, so a process woken by
+  the same edge reads the old output, as in Icarus (the event-wait regions
+  above), and a chain of them ripples before the NBA region (udp_sched; it
+  was a nonblocking copy until 2026-12-16, one NBA region per stage).
+  Inputs that change at once are taken
   one at a time in port order (Icarus: in its own event order). Drive
-  strengths aren't modeled. udp_lfsr (not in the regress list) still fails
-  because of the next item.
-- **A process waiting at an `@(...)` inside its body** (`always begin
-  @(posedge cp) old = q; ... end`, `initial @(posedge cp) ...`) resumes
-  after the NBA region on every engine, the reference one included: it reads
-  `q <= ...` results of the same edge where Icarus reads the old values. An
-  `always @(posedge cp)` header waits correctly. See the vm/compiled
-  coroutine item above (`_coro_poll_waits`); not yet fixed.
+  strengths aren't modeled.
 - **A scalar continuous assignment changing to x takes the turn-off delay**,
   not the smallest one: with x and z in one encoding, `lower_assign_delays`
   can't tell a change to x from one to z, and takes it for z (the case

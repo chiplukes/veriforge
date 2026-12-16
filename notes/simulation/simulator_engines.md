@@ -294,6 +294,21 @@ Each coroutine resume requires:
 3. Sync changed values back from Python → C arrays
 4. Re-insert into the Python event queue
 
+A coroutine waiting at an `@(...)`/`wait` resumes before the NBA region of
+the change that fires it: when one waits, the scheduler runs the time step in
+regions (`_run_deltas_from_events`, `_step_deltas`). Each region settles
+the continuous assigns (compiled `settle_dirty_conts`: a coroutine that
+suspends then reads an `@(negedge r[1])` net, `assign __vf_ev0 = r[1];`,
+settled), fires the native clocked processes the changes trigger (vm
+`run_delta_loop(seq_only=True)`, compiled `set_seq_only`), resumes the
+coroutines whose event fired, settling the native logic with NBAs held in
+between (`hold_nba`, `set_nba_hold`), then applies the native NBAs
+(`nba_only`, `set_nba_only`) and the coroutines' (held since the step's
+events: `_coro_run_step_events(keep_nba=True)`); their changes start the
+next region. Without a waiting coroutine a step is one plain delta loop.
+Reference wakes them inside its delta loop (`Scheduler._run_deltas`), whose
+NBA region waits for the active region to empty.
+
 This costs ~200μs per resume. For a clock generator
 (`initial while(1) #5 CLK = !CLK`), that's one resume per clock edge —
 **100,000 Python round-trips for 500K time units**. The compiled engine's

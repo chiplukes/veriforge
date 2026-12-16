@@ -156,10 +156,10 @@ def _flatten_select(select: BitSelect, field: StructField, env: dict, unit: int 
 
 def _index_expression(text: str) -> Expression | None:
     from veriforge.transforms.tree_to_model import _build_expression  # noqa: PLC0415
-    from veriforge.verilog_parser import verilog_parser  # noqa: PLC0415
+    from veriforge.verilog_parser import expression_parser  # noqa: PLC0415
 
     try:
-        return _build_expression(verilog_parser(start="expression").build_tree(text), None)
+        return _build_expression(expression_parser().build_tree(text), None)
     except Exception:  # noqa: BLE001  (not an expression)
         return None
 

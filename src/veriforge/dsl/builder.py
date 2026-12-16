@@ -2768,9 +2768,9 @@ def unsigned(a: Signal | Expr | int) -> Expr:
 @functools.lru_cache(maxsize=4096)
 def _parse_literal_text(text: str) -> Expression:
     from ..transforms.tree_to_model import _build_expression  # noqa: PLC0415
-    from ..verilog_parser import verilog_parser  # noqa: PLC0415
+    from ..verilog_parser import expression_parser  # noqa: PLC0415
 
-    node = _build_expression(verilog_parser(start="expression").build_tree(text), None)
+    node = _build_expression(expression_parser().build_tree(text), None)
     if not isinstance(node, Literal):
         raise ValueError(f"lit(): {text!r} is not a single Verilog number literal")
     return node

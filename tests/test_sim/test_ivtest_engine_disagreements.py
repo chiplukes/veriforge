@@ -634,27 +634,16 @@ def _coroutine_edges(engine: str, tmp_path) -> list[str]:
 def test_coroutine_always_blocks_see_t0_edges(engine, tmp_path):
     # (Icarus doesn't wake `@(negedge clk)` for the initial block's x->0:
     # the t=0 start-order race, known_issues.md. Otherwise as Icarus.)
-    # (The first edges only: the rest depend on `q`, read after its NBA on
-    # vm and compiled -- see the next test.)
     lines = _coroutine_edges(engine, tmp_path)
     assert lines[0] == "neg 0 7"
     assert lines[1].startswith("pos 5 ") and lines[1].endswith(" 8")
 
 
-@pytest.mark.parametrize(
-    "engine",
-    [
-        pytest.param(engine, marks=pytest.mark.xfail(strict=True, reason="coroutine resumed after the edge's NBAs"))
-        if engine != "reference"
-        else engine
-        for engine in ENGINES
-    ],
-)
+@pytest.mark.parametrize("engine", ENGINES)
 def test_coroutine_always_blocks_read_pre_nba_values(engine, tmp_path):
-    # An `always @(posedge clk)` coroutine resumes after the step's delta
-    # loop on vm and compiled, so it reads `q <= q + 1`'s new value (ivtest
-    # pr2994193; known_issues.md). Resuming it before the native processes
-    # changed the outcome of same-edge races (pr1603313). As Icarus.
+    # An `always @(posedge clk)` coroutine resumes before the edge's NBA
+    # region, so it reads `q`'s old value (ivtest pr2994193), while the
+    # edge-triggered native processes still run first (pr1603313). As Icarus.
     assert [line.split()[2] for line in _coroutine_edges(engine, tmp_path) if line.startswith("pos")] == [
         "000000000000000000",
         "010000000000000000",

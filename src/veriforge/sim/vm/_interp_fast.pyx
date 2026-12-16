@@ -610,6 +610,19 @@ cdef struct DeltaCtx:
     int       *mem_base        # base offset into mem_val/mem_mask for each mem_id
     int        mem_count        # number of memories
     WideCtx    wctx             # wide signal pool pointers (zero-init = no wide signals)
+    # NBA hold (`run_delta_loop(hold_nba=True)`): the loop settles without
+    # applying NBAs, which stay queued for the next call; held_nba_count /
+    # held_nba_mem_count carry the narrow and memory queue lengths in and out.
+    int        nba_hold
+    int        held_nba_count
+    int        held_nba_mem_count
+    # seq_only (with nba_hold): fire only the clocked processes the changed
+    # set triggers, then return, the changed set kept (p_changed_count) with
+    # their writes for the next call -- see run_delta_loop.
+    int        seq_only
+    # nba_only: apply the queued (held) NBAs, propagate them through the
+    # continuous assigns, and return, the changed set kept as for seq_only.
+    int        nba_only
 
 
 # ── Wide arithmetic helpers (require GIL; called via `with gil:`) ────
@@ -4628,6 +4641,10 @@ cdef int _run_delta_loop_core(DeltaCtx *dc, int *p_changed_count) noexcept nogil
             p_changed_count[0] = 0
             return status
 
+    # (NBAs a held call left queued: applied by this one's first delta.)
+    total_nba_count = dc.held_nba_count
+    total_nba_mem_count = dc.held_nba_mem_count
+
     # ── Phase 1: delta cycle iterations ──────────────────────────
     while True:
         delta += 1
@@ -4650,7 +4667,7 @@ cdef int _run_delta_loop_core(DeltaCtx *dc, int *p_changed_count) noexcept nogil
                 pid = dc.sens_procs[j]
                 # (Not a combinational proc's own change: IEEE 1364-2005
                 # 9.7.5 -- it isn't waiting at @* while it runs.)
-                if dc.proc_is_combo[pid] and not dc.trig_flag[pid] and dc.own_pid[sid] != pid:
+                if dc.proc_is_combo[pid] and not dc.seq_only and not dc.trig_flag[pid] and dc.own_pid[sid] != pid:
                     dc.trig_flag[pid] = 1
                     dc.triggered_buf[triggered_count] = pid
                     triggered_count += 1
@@ -4684,22 +4701,32 @@ cdef int _run_delta_loop_core(DeltaCtx *dc, int *p_changed_count) noexcept nogil
                         dc.triggered_buf[triggered_count] = pid
                         triggered_count += 1
 
-        if triggered_count == 0:
+        if triggered_count == 0 and dc.seq_only:
+            break
+        if triggered_count == 0 and (
+            dc.nba_hold
+            or (
+                total_nba_count == 0
+                and total_nba_mem_count == 0
+                and (dc.wctx.nba_count == NULL or dc.wctx.nba_count[0] == 0)
+                and (dc.wctx.nba_part_count == NULL or dc.wctx.nba_part_count[0] == 0)
+            )
+        ):
             break
 
         # Clear triggered flags (reusable next delta)
         for i in range(triggered_count):
             dc.trig_flag[dc.triggered_buf[i]] = 0
 
-        # Clear old changed set
-        for i in range(changed_count):
-            dc.is_changed[dc.changed_buf[i]] = 0
-            dc.own_pid[dc.changed_buf[i]] = -1
-        changed_count = 0
+        # Clear old changed set (seq_only: kept, for the next call)
+        if not dc.seq_only:
+            for i in range(changed_count):
+                dc.is_changed[dc.changed_buf[i]] = 0
+                dc.own_pid[dc.changed_buf[i]] = -1
+            changed_count = 0
 
         # ── Execute all triggered procs ──
-        total_nba_count = 0
-        total_nba_mem_count = 0
+        # (NBAs accumulate in nba_buf/nba_mem_buf until applied below.)
         for i in range(triggered_count):
             pid = dc.triggered_buf[i]
             off = dc.prog_offset[pid]
@@ -4755,6 +4782,17 @@ cdef int _run_delta_loop_core(DeltaCtx *dc, int *p_changed_count) noexcept nogil
                         return status
                 elif dc.own_pid[sid] != pid:
                     dc.own_pid[sid] = -1
+
+        if dc.seq_only:
+            break
+        if dc.nba_hold:
+            # (Held: only the blocking changes settle -- see DeltaCtx.nba_hold.)
+            if changed_count > 0 and dc.cont_count > 0:
+                status = _propagate_cont_assigns(dc, &changed_count)
+                if status != 0:
+                    p_changed_count[0] = 0
+                    return status
+            continue
 
         # ── Apply NBAs ──
         for i in range(total_nba_count):
@@ -4856,6 +4894,8 @@ cdef int _run_delta_loop_core(DeltaCtx *dc, int *p_changed_count) noexcept nogil
                     if status != 0:
                         p_changed_count[0] = 0
                         return status
+        total_nba_count = 0
+        total_nba_mem_count = 0
 
         # ── Run dirty continuous assigns (multi-pass worklist) ──
         if changed_count > 0 and dc.cont_count > 0:
@@ -4863,7 +4903,15 @@ cdef int _run_delta_loop_core(DeltaCtx *dc, int *p_changed_count) noexcept nogil
             if status != 0:
                 p_changed_count[0] = 0
                 return status
+        if dc.nba_only:
+            break
 
+    dc.held_nba_count = total_nba_count
+    dc.held_nba_mem_count = total_nba_mem_count
+    if dc.seq_only or dc.nba_only:
+        # (The caller takes the changed set: run_delta_loop.)
+        p_changed_count[0] = changed_count
+        return finished
     # Clean up flags
     for i in range(changed_count):
         dc.is_changed[dc.changed_buf[i]] = 0
@@ -5316,6 +5364,9 @@ cdef class CyContext:
     cdef int               *wide_nba_sids     # [wide_nba_cap]
     cdef int                wide_nba_count
     cdef int                wide_nba_cap
+    cdef int                held_nba_count      # NBAs a held delta loop left queued (see DeltaCtx.nba_hold)
+    cdef int                held_nba_mem_count
+    cdef bint               nba_held            # the last delta loop was held (wide NBA queues kept too)
     # Wide partial NBA buffer (NBA_BIT / NBA_RANGE on wide signals)
     cdef int               *wide_part_nba_sids  # [WIDE_PART_NBA_MAX]
     cdef int               *wide_part_nba_lsb   # [WIDE_PART_NBA_MAX]
@@ -5407,6 +5458,9 @@ cdef class CyContext:
         self.wide_nba_sids = NULL
         self.wide_nba_count = 0
         self.wide_nba_cap = 0
+        self.held_nba_count = 0
+        self.held_nba_mem_count = 0
+        self.nba_held = False
         self.wide_part_nba_sids = NULL
         self.wide_part_nba_lsb = NULL
         self.wide_part_nba_n = NULL
@@ -6424,17 +6478,43 @@ cdef class CyContext:
         dc.mem_depth = self.mem_depth
         dc.mem_base = self.mem_base
         dc.mem_count = self.mem_count
-        self.wide_nba_count = 0           # reset before delta loop
-        self.wide_part_nba_count = 0      # reset before delta loop
+        dc.nba_hold = 0
+        dc.seq_only = 0
+        dc.nba_only = 0
+        dc.held_nba_count = 0
+        dc.held_nba_mem_count = 0
+        if not self.nba_held:
+            # (Unless a held delta loop left them queued: see run_delta_loop.)
+            self.wide_nba_count = 0           # reset before delta loop
+            self.wide_part_nba_count = 0      # reset before delta loop
         dc.wctx = self.wctx_c   # copied by value; nba_count/nba_part_count ptrs stay valid
 
 
-    def run_delta_loop(self, list changed_sids, int delta_limit, bint all_combos_first=False):
+    def run_delta_loop(
+        self, list changed_sids, int delta_limit, bint all_combos_first=False, bint hold_nba=False,
+        bint seq_only=False, bint nba_only=False,
+    ):
         """Run the full delta cycle loop in C.
 
         Args:
             changed_sids: list of signal IDs changed by events.
             delta_limit:  max delta iterations before raising.
+            hold_nba:     settle without applying NBAs, leaving them queued
+                          for the next call (which applies them first): the
+                          scheduler resumes coroutines whose event fired
+                          between the two, before the NBA region.
+            seq_only:     (with hold_nba) only fire the clocked processes
+                          *changed_sids* trigger, and return the changed
+                          sids -- those and their writes -- for the next
+                          call: a coroutine woken by a clock edge resumes in
+                          between, after the edge's native clocked processes
+                          but before the logic they feed (as reference).
+            nba_only:     apply the NBAs a held call left (the NBA region),
+                          propagate them through the continuous assigns,
+                          and return the changed sids, for a seq_only call.
+
+        Returns:
+            The changed sids (a list) when *seq_only* or *nba_only*, else None.
 
         Raises:
             CyStopSimulation: on $finish.
@@ -6445,9 +6525,15 @@ cdef class CyContext:
         cdef int i, status, sid
         cdef int new_cap
         cdef int *new_buf
+        cdef list pending = None
 
         self._fill_delta_ctx(&dc, delta_limit)
         dc.all_combos_first = all_combos_first
+        dc.nba_hold = hold_nba or seq_only
+        dc.seq_only = seq_only
+        dc.nba_only = nba_only
+        dc.held_nba_count = self.held_nba_count
+        dc.held_nba_mem_count = self.held_nba_mem_count
 
         # Populate the initial changed set. Grow changed_buf up front if the
         # caller handed us more entries than it currently holds -- mirrors
@@ -6479,8 +6565,19 @@ cdef class CyContext:
         # __dealloc__ -- would read/free through a stale pointer.
         self.changed_buf = dc.changed_buf
         self.changed_cap = dc.changed_cap
+        self.held_nba_count = dc.held_nba_count if status >= 0 else 0
+        self.held_nba_mem_count = dc.held_nba_mem_count if status >= 0 else 0
+        self.nba_held = (hold_nba or seq_only) and status >= 0
 
+        if seq_only or nba_only:
+            pending = []
+            for i in range(changed_count):
+                sid = dc.changed_buf[i]
+                pending.append(sid)
+                self.is_changed[sid] = 0
+                self.own_pid[sid] = -1
         self._check_delta_status(status, delta_limit)
+        return pending
 
     cdef void _check_delta_status(self, int status, int delta_limit) except *:
         if status == 1:

@@ -789,24 +789,7 @@ class Scheduler:  # cm:9a7f2c
 
         if triggered:
             # Run triggered processes and full delta cycle loop
-            active_dirty = self._run_active_region(triggered)
-            delta = 0
-            while active_dirty or self.executor.nba_queue:
-                delta += 1
-                if delta > self.delta_limit:
-                    raise RuntimeError(f"Delta cycle limit ({self.delta_limit}) exceeded during drive processing")
-                nba_dirty = self.executor.apply_nba(self.ctx)
-                nba_changed = len(nba_dirty) > 0
-                if nba_changed:
-                    for _ in range(self.delta_limit):
-                        if not self._run_dirty_continuous_assigns(nba_dirty):
-                            break
-                combined = active_dirty | nba_dirty
-                rerun = self._collect_triggered(combined, nba_dirty)
-                if rerun or nba_changed:
-                    active_dirty = self._run_active_region(rerun)
-                else:
-                    active_dirty = set()
+            self._run_deltas(self._run_active_region(triggered), "during drive processing")
 
         # Wake up event-waiting processes (coroutine @(posedge clk))
         if self._event_waiting:
@@ -857,31 +840,7 @@ class Scheduler:  # cm:9a7f2c
             procs.sort(key=lambda p: hasattr(p, "sig_name") and hasattr(p, "value"))
         active_dirty = self._run_active_region(procs)
 
-        # Delta cycle loop: apply NBAs, re-evaluate until stable
-        delta = 0
-        while active_dirty or self.executor.nba_queue:
-            delta += 1
-            if delta > self.delta_limit:
-                raise RuntimeError(f"Delta cycle limit ({self.delta_limit}) exceeded at t={self.time}")
-
-            # Apply NBAs
-            nba_dirty = self.executor.apply_nba(self.ctx)
-            nba_changed = len(nba_dirty) > 0
-
-            # Re-run continuous assigns after NBA — signals may have changed
-            if nba_changed:
-                for _ in range(self.delta_limit):
-                    if not self._run_dirty_continuous_assigns(nba_dirty):
-                        break
-
-            # Re-evaluate triggered processes — only those sensitive to
-            # signals that actually changed (IEEE 1364-2005 always @*).
-            combined_dirty = active_dirty | nba_dirty
-            triggered = self._collect_triggered(combined_dirty, nba_dirty)
-            if triggered or nba_changed:
-                active_dirty = self._run_active_region(triggered)
-            else:
-                active_dirty = set()
+        self._run_deltas(active_dirty, f"at t={self.time}")
 
         # Wake up event-waiting processes (@(posedge clk), etc.)
         if self._event_waiting:
@@ -1422,18 +1381,60 @@ class Scheduler:  # cm:9a7f2c
         return dict(self.ctx._signals)
 
     def _check_event_waiting(self) -> None:
-        """Check event-waiting processes and schedule those whose edges fired."""
+        """Schedule (at this time, the next step) the event-waiting processes
+        whose edges fired after the step's delta loop (a time-step callback's
+        drives)."""
+        for proc in self._wake_event_waiting():
+            self.event_queue.schedule(self.time, proc)
+
+    def _run_deltas(self, active_dirty: set[str], where: str, *, wake: bool = True) -> None:
+        """Settle a time step after its active region changed *active_dirty*.
+
+        The NBA region runs only once the active region is empty (IEEE
+        1364-2005 11.4): while blocking changes still trigger processes -- a
+        UDP or `always` chain, a `-> ev`, an event-waiting process woken
+        (*wake*: _wake_event_waiting) -- the NBAs stay queued. They used to be
+        applied every delta, so a chain's later stages, and a process woken
+        by an NBA, ran after them (ivtest udp_sched)."""
+        delta = 0
+        while active_dirty or self.executor.nba_queue:
+            delta += 1
+            if delta > self.delta_limit:
+                raise RuntimeError(f"Delta cycle limit ({self.delta_limit}) exceeded {where}")
+            triggered = self._collect_triggered(active_dirty) if active_dirty else []
+            if wake and self._event_waiting:
+                triggered += self._wake_event_waiting()
+            if not triggered:
+                nba_dirty = self.executor.apply_nba(self.ctx)
+                if not nba_dirty:
+                    break
+                for _ in range(self.delta_limit):
+                    if not self._run_dirty_continuous_assigns(nba_dirty):
+                        break
+                triggered = self._collect_triggered(nba_dirty, nba_dirty)
+                if wake and self._event_waiting:
+                    triggered += self._wake_event_waiting()
+            active_dirty = self._run_active_region(triggered) if triggered else set()
+
+    def _wake_event_waiting(self) -> list[Process]:
+        """The event-waiting processes whose edges fired, no longer waiting.
+        The delta loop runs them with the processes the same changes trigger,
+        before the NBA region: `initial @(posedge clk) $display(q)` reads the
+        `q` an `always @(posedge clk) q <= d;` had before the edge, as in
+        Icarus. (They used to run in a new step after the delta loop, reading
+        the edge's NBA results.)"""
+        woken: list[Process] = []
         still_waiting: list[tuple[Process, dict[str, str], dict[str, object]]] = []
         for proc, edge_dict, values in self._event_waiting:
             if self._event_edge_fired(edge_dict, values):
-                # Schedule to run at current time (next time step)
-                self.event_queue.schedule(self.time, proc)
+                woken.append(proc)
             else:
                 # (The rest compare against now from here on: `clk` 1 -> 0 -> 1
-                # over two steps is a posedge in the second.)
+                # over two deltas is a posedge in the second.)
                 values.update(self._wait_values(values))
                 still_waiting.append((proc, edge_dict, values))
         self._event_waiting = still_waiting
+        return woken
 
     def _wait_values(self, names: Iterable[str]) -> dict[str, object]:
         """The values an event wait on *names* compares against: a signal's
@@ -1601,33 +1602,9 @@ class Scheduler:  # cm:9a7f2c
             started = set(self._start_procs())
             triggered = [proc for proc in triggered if proc not in started]
         if triggered:
-            active_dirty = self._run_active_region(triggered)
-            # Propagate blocking-assign outputs (e.g. always_comb writing a
-            # packed struct) through CAs.  Without this, port-connection CAs
-            # like `axi_req_i = axi_req` are never run after a combo block
-            # fires, so downstream logic sees stale values.
-            for _ in range(self.delta_limit):
-                if not self._run_dirty_continuous_assigns(active_dirty):
-                    break
-            delta = 0
-            while active_dirty or self.executor.nba_queue:
-                delta += 1
-                if delta > self.delta_limit:
-                    raise RuntimeError(f"Delta cycle limit ({self.delta_limit}) exceeded during settle()")
-                nba_dirty = self.executor.apply_nba(self.ctx)
-                if nba_dirty:
-                    for _ in range(self.delta_limit):
-                        if not self._run_dirty_continuous_assigns(nba_dirty):
-                            break
-                combined = active_dirty | nba_dirty
-                rerun = self._collect_triggered(combined, nba_dirty)
-                if rerun or nba_dirty:
-                    active_dirty = self._run_active_region(rerun)
-                    for _ in range(self.delta_limit):
-                        if not self._run_dirty_continuous_assigns(active_dirty):
-                            break
-                else:
-                    active_dirty = set()
+            # (_run_active_region propagates blocking-assign outputs, e.g. an
+            # always_comb writing a packed struct, through the CAs.)
+            self._run_deltas(self._run_active_region(triggered), "during settle()", wake=False)
 
         # Update snapshot so the next run()/edge detection starts from settled state.
         self._last_run_signals = self._snapshot_signals()
@@ -1652,22 +1629,7 @@ class Scheduler:  # cm:9a7f2c
             ]
             if woken:
                 active_dirty |= self._run_active_region(woken)
-        delta = 0
-        while active_dirty or self.executor.nba_queue:
-            delta += 1
-            if delta > self.delta_limit:
-                raise RuntimeError(f"Delta cycle limit ({self.delta_limit}) exceeded during {where}")
-            nba_dirty = self.executor.apply_nba(self.ctx)
-            if nba_dirty:
-                for _ in range(self.delta_limit):
-                    if not self._run_dirty_continuous_assigns(nba_dirty):
-                        break
-            combined = active_dirty | nba_dirty
-            rerun = self._collect_triggered(combined, nba_dirty)
-            if rerun or nba_dirty:
-                active_dirty = self._run_active_region(rerun)
-            else:
-                active_dirty = set()
+        self._run_deltas(active_dirty, f"during {where}", wake=False)
 
     def _start_procs(self) -> list[AlwaysProcess]:
         """The combinational blocks that run once at time 0: `always_comb`
