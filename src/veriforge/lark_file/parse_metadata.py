@@ -59,7 +59,7 @@ class GrammarMetadataParser:
     SYNTHESIZABLE_PATTERN = re.compile(r"//\s*SYNTHESIZABLE:\s*(YES|NO|PARTIAL)")
     EXAMPLE_PATTERN = re.compile(r"//\s*EXAMPLE:\s*(.+)")
     SUPPORT_PATTERN = re.compile(r"//\s*SUPPORT:\s*(YES|NO)")
-    RULE_PATTERN = re.compile(r"^([a-z_][a-z0-9_]*)\s*:")
+    RULE_PATTERN = re.compile(r"^[!?]?([a-z_][a-z0-9_]*)\s*:")  # (`!rule:` keeps its tokens, `?rule:` inlines)
     TERMINAL_PATTERN = re.compile(r"^([A-Z_][A-Z0-9_]*)\s*:")
 
     def __init__(self, lark_file: Path | str | None = None):

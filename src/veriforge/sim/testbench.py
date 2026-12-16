@@ -55,6 +55,7 @@ from .reals import from_bits, lower_reals, to_bits
 from .enum_methods import lower_enum_methods
 from .struct_members import lower_struct_member_types
 from ..model.expressions import time_value_text
+from ..analysis.resolver import bind_udp_delays
 from .timescale import TimeScale, design_time_format, design_timescale, lower_time_formats, lower_timescales
 from .event_conditions import lower_event_conditions, lower_implicit_event_controls, lower_mixed_sensitivity
 from .jumps import lower_assertions, lower_jumps, lower_unique_priority
@@ -309,6 +310,8 @@ class Simulator:  # cm:a5c8f4
         for pkg in design.packages if design is not None else []:
             lower_logical_implications(pkg)
             resolve_parameter_signedness(pkg)  # type: ignore[arg-type]  # (their parameters are imported as they are)
+        if design is not None:
+            bind_udp_delays(design)  # (a UDP instance's `#(...)`, before lower_timescales scales it)
         # Ticks of the finest time precision, and the API's unit in them.
         self._timescale = design_timescale(design.modules if design is not None else [module], module)
         design_time_format(design.modules if design is not None else [module], self._timescale)

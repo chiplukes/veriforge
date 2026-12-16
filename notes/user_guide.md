@@ -1673,7 +1673,8 @@ This table is the better high-level guide for the current intended subset.
 | One-dimensional memories / unpacked arrays | ✅ | ✅ / ⚠️ | Reference and VM support is broad; compiled now flattens multi-dimensional unpacked memories for full element accesses, but broader subarray semantics remain limited. |
 | Specify blocks | ✅ | ❌ | Parsed and round-tripped opaquely; not executed as timing semantics. |
 | Gate primitives (`and`, `buf`, `bufif1`, `pullup`, ...) | ✅ | ✅ | Simulated as continuous assignments (delays, gate arrays); drive strengths other than `highz0/1` and switch-level primitives are not modeled. |
-| UDP / config-library source text | ⚠️ | ❌ | Some grammar coverage exists, but this is outside the main RTL-oriented execution subset. |
+| User-defined primitives (UDPs) | ✅ | ✅ | Combinational and sequential tables (edges, `initial`), delays, instance arrays, terminals by name; strengths are not modeled. |
+| Config-library source text | ⚠️ | ❌ | Some grammar coverage exists, but this is outside the main RTL-oriented execution subset. |
 | SV verification features (classes, assertions/SVA, covergroups, constraints/randomize, dynamic/associative arrays, queues, bind/program) | ❌ | ❌ | Explicitly out of scope for the current project subset. |
 
 ### Current targeted language gaps

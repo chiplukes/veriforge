@@ -84,6 +84,7 @@ from .verilog_emitter import (
     emit_lhs,
     emit_name,
     emit_package,
+    emit_primitive,
     foreach_header,
     function_header,
     generate_for_header,
@@ -136,6 +137,7 @@ class VerilogFormatter:
         packages = [(pkg.name, emit_package(pkg, indent=self._ind)) for pkg in design.packages]
         texts = [
             *_packages_in_dependency_order(packages),
+            *(emit_primitive(prim, indent=self._ind) for prim in design.primitives),
             *(self.format_module(mod, emit_comments=emit_comments, dialect=dialect) for mod in design.modules),
             *(emit_interface(iface, indent=self._ind) for iface in design.interfaces),
         ]

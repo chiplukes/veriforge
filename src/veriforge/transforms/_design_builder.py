@@ -20,6 +20,7 @@ from ..model.interface import Interface, Modport, ModportPort
 from ..model.nets import Net
 from ..model.statements import ElaborationTask
 from ..model.package import ImportDecl, Package
+from ..model.primitives import Primitive
 from ..model.parameters import Parameter
 from ..model.ports import Port, PortDirection
 from ..model.assertions import AssertionItem
@@ -27,6 +28,7 @@ from ..model.specify import SpecifyBlock
 from ..model.sv_types import ANONYMOUS_TYPE_PREFIX, TypedefDecl
 from ..model.variables import Variable, VariableKind
 from ._assertions import ASSERTION_ITEM_NODES, extract_assertion_item
+from ._primitives import build_primitive
 from ._tree_utils import _loc_from_tree
 
 BuildAlwaysFn = Callable[[Tree, str | None], AlwaysBlock | None]
@@ -247,6 +249,7 @@ def _build_design(
     modules: list[Module] = []
     interfaces: list[Interface] = []
     packages: list[Package] = []
+    primitives: list[Primitive] = []
     built: dict[int, Module] = {}
 
     for node in _iter_design_declarations(tree):
@@ -258,6 +261,8 @@ def _build_design(
             built[id(node)] = interfaces[-1]
         elif node.data == "package_declaration":
             packages.append(_build_package(node, source_file, callbacks))
+        elif node.data == "udp_declaration":  # (were dropped)
+            primitives.append(build_primitive(node, source_file))
     unit = _build_unit_package(tree, source_file, callbacks)
     if unit is not None:
         packages.insert(0, unit)
@@ -268,6 +273,7 @@ def _build_design(
         source_files=source_files,
         interfaces=interfaces,
         packages=packages,
+        primitives=primitives,
         loc=_loc_from_tree(tree, source_file),
     )
     design.timescale_end = _assign_timescales(tree, built)
@@ -394,7 +400,7 @@ def _iter_design_declarations(tree: Tree) -> Iterable[Tree]:
 
 def _iter_matching_declarations(nodes: Iterable[Tree]) -> Iterable[Tree]:
     for node in nodes:
-        if node.data in {"module_declaration", "interface_declaration", "package_declaration"}:
+        if node.data in {"module_declaration", "interface_declaration", "package_declaration", "udp_declaration"}:
             yield node
 
 

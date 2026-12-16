@@ -34,6 +34,7 @@ src/veriforge/
 │   ├── nets.py           # Net, NetKind
 │   ├── parameters.py     # Parameter
 │   ├── ports.py          # Port, PortDirection
+│   ├── primitives.py     # Primitive, UdpRow (user-defined primitives, Design.primitives)
 │   ├── specify.py        # SpecifyBlock (opaque, raw tree + source_text)
 │   ├── interface.py      # Interface, Modport, ModportPort (SV interface/modport)
 │   ├── package.py        # Package, ImportDecl (SV package/import)
@@ -59,6 +60,7 @@ src/veriforge/
 │   ├── _functions_tasks.py # Shared function/task declaration, port, local variable, and body helpers
 │   ├── _generate.py      # Shared genvar and loop/if/case generate construct helpers
 │   ├── _instances.py     # Shared module/primitive instance, parameter override, and port connection helpers
+│   ├── _primitives.py    # udp_declaration -> Primitive (build_primitive)
 │   ├── _statements.py    # Shared always/initial, event-control, sensitivity, and procedural statement helpers
 │   ├── _tree_utils.py    # Shared parse-tree location/text/cache helpers
 │   └── comment_extractor.py  # Pre-parse comment extraction & attachment
@@ -103,6 +105,7 @@ src/veriforge/
 │   ├── ascending.py      # Range lowering: ascending [L:R] packed ranges -> descending (lower_ascending_ranges), memories rebased to start at 0 (lower_memory_bases), multi-dim unpacked arrays flattened (flatten_unpacked_arrays), sub-array assignments expanded per element
 │   ├── net_drivers.py    # Nets with several continuous drivers resolved for every engine; static conflicts (resolve_net_drivers)
 │   ├── gates.py          # Gate primitives (and/buf/bufif1/pullup/...) as continuous assignments (lower_gate_primitives)
+│   ├── udps.py           # User-defined primitive instances as assigns / always blocks (lower_udp_instances)
 │   ├── packed.py         # Packed dimension selectors lowered to guarded word slices (lower_packed_dimensions)
 │   ├── readmem.py        # $readmemh/$readmemb file loading (1364-2005 rules: x/z digits, comments, start/end, @address in declared addresses), shared by executor and VM; $writememh/$writememb text (dump)
 │   ├── sv_functions.py   # SV query/bit functions ($size/$left/$countones/$countbits...), width casts, 2-state lowering, dynamic initializers, reference-process marking
@@ -327,6 +330,7 @@ tests/
 │   ├── test_vm.py                 # Bytecode VM engine tests (185 tests)
 │   ├── test_ivtest_gold_findings.py # Bugs ivtest's gold files found (empty args, $urandom, overrides, signed enums, $monitor)
 │   ├── test_gate_primitives.py    # Gate primitives on every engine: arrays, delays, tri-state, pulls, force/release, round trip
+│   ├── test_udp_primitives.py     # UDPs on every engine: combinational/sequential tables, edges, initial, delays, by-name terminals, round trip
 │   ├── test_ivtest_wrong_values.py # ivtest silent wrong values (genblk names, scoped params, package binding, port defaults, nested @*, $writemem)
 │   ├── test_assertions.py         # Immediate assertions run (default $error, cover, x fails); concurrent ones are not checked
 │   ├── test_system_calls.py       # system_calls.SUPPORTED: each name has code in the simulator

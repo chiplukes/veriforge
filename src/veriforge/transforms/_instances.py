@@ -311,9 +311,12 @@ def _extract_udp_as_instance(
     ctx = _PrimitiveContext(source_file=source_file, callbacks=callbacks)
 
     bindings: list[ParameterBinding] = []
+    strength: list[str] | None = None
     for child in tree.children:
         if isinstance(child, Token) and child.type in ("UDP_IDENTIFIER", "MODULE_IDENTIFIER"):
             module_name = str(child)
+        elif isinstance(child, Tree) and child.data == "drive_strength":
+            strength = [str(t).lower() for t in child.scan_values(lambda v: isinstance(v, Token))]
         elif isinstance(child, Tree) and child.data == "delay2":
             bindings = _delay2_as_parameters(child, ctx)
         elif isinstance(child, Tree) and child.data == "udp_instance":
@@ -323,26 +326,19 @@ def _extract_udp_as_instance(
 
     for inst in instances:
         # (`m #(3) u (...)`, `m #(8, 0) u (...)`: with one or two values the
-        # parse is this UDP form, whose `#(...)` is a delay -- but UDPs are not
-        # modeled, so the instance is a module's and they are its parameters,
-        # in order. They were dropped: every such instance had its defaults.)
+        # parse is this UDP form, whose `#(...)` is a UDP's delay or a module's
+        # parameters, in order; `bind_udp_delays` makes them a UDP's delay.
+        # They were dropped: every such instance had its defaults.)
         inst.parameter_bindings = copy.deepcopy(bindings)
         inst.has_parameter_override = bool(bindings)
+        inst.strength = list(strength) if strength else None
     return instances
 
 
 def _delay2_as_parameters(tree: Tree, ctx: _PrimitiveContext) -> list[ParameterBinding]:
-    out: list[ParameterBinding] = []
-    for child in tree.children:
-        if isinstance(child, Tree) and child.data == "mintypmax_expression":
-            exprs = [c for c in child.children if isinstance(c, Tree) and c.data == "expression"]
-            if len(exprs) == 1:
-                out.append(ParameterBinding(value=ctx.callbacks.build_expression(exprs[0], ctx.source_file)))
-        elif isinstance(child, Tree) and child.data == "delay_value":
-            token = next((c for c in child.children if isinstance(c, Token)), None)
-            if token is not None:
-                out.append(ParameterBinding(value=ctx.callbacks.token_to_expression(token, ctx.source_file)))
-    return out
+    # (As a gate's delay: `u #0.5 g (...)`'s 0.5 was an identifier.)
+    values = _extract_delay3(tree, ctx.source_file, ctx.callbacks.build_expression)
+    return [ParameterBinding(value=value) for value in values]
 
 
 def _extract_udp_instance_node(tree: Tree, module_name: str, ctx: _PrimitiveContext) -> Instance | None:

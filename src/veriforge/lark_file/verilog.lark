@@ -1851,7 +1851,7 @@ udp_initial_statement: KW_INITIAL OUTPUT_PORT_IDENTIFIER "=" init_val ";"
 // SYNTHESIZABLE: NO
 // EXAMPLE: 1'b0
 // SUPPORT: NO
-init_val: "1'b0" | "1'b1" | "1'bx" | "1'bX" | "1'B0" | "1'B1" | "1'Bx" | "1'BX" | "1" | "0"
+!init_val: "1'b0" | "1'b1" | "1'bx" | "1'bX" | "1'B0" | "1'B1" | "1'Bx" | "1'BX" | "1" | "0"
 // BNF: sequential_entry ::= seq_input_list : current_state : next_state ;
 // PRIORITY: LOW
 // SYNTHESIZABLE: NO
@@ -1893,25 +1893,25 @@ current_state: level_symbol
 // SYNTHESIZABLE: NO
 // EXAMPLE: 1
 // SUPPORT: NO
-next_state: output_symbol | "-"
+!next_state: output_symbol | "-"
 // BNF: output_symbol ::= 0 | 1 | x | X
 // PRIORITY: LOW
 // SYNTHESIZABLE: NO
 // EXAMPLE: 1
 // SUPPORT: NO
-output_symbol: "0" | "1" | "x" | "X"
+!output_symbol: "0" | "1" | "x" | "X"
 // BNF: level_symbol ::= 0 | 1 | x | X | ? | b | B
 // PRIORITY: LOW
 // SYNTHESIZABLE: NO
 // EXAMPLE: ?
 // SUPPORT: NO
-level_symbol: "0" | "1" | "x" | "X" | "?" | "b" | "B"
+!level_symbol: "0" | "1" | "x" | "X" | "?" | "b" | "B"
 // BNF: edge_symbol ::= r | R | f | F | p | P | n | N | *
 // PRIORITY: LOW
 // SYNTHESIZABLE: NO
 // EXAMPLE: r
 // SUPPORT: NO
-edge_symbol: "r" | "R" | "f" | "F" | "p" | "P" | "n" | "N" | "*"
+!edge_symbol: "r" | "R" | "f" | "F" | "p" | "P" | "n" | "N" | "*"
 
 // SECTION: A.5.4 UDP instantiation
 // BNF: udp_instantiation ::= udp_identifier [ drive_strength ] [ delay2 ]

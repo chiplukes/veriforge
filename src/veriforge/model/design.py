@@ -18,6 +18,7 @@ from .specify import SpecifyBlock
 from .sv_types import TypedefDecl
 from .interface import Modport
 from .package import UNIT_PACKAGE, ImportDecl, Package
+from .primitives import Primitive
 from .variables import Variable
 
 
@@ -280,7 +281,7 @@ class Interface(Module):
 class Design(VerilogNode):  # cm:5c8e7a
     """Root container for a parsed Verilog design."""
 
-    __slots__ = ("interfaces", "modules", "packages", "source_files", "timescale_end")
+    __slots__ = ("interfaces", "modules", "packages", "primitives", "source_files", "timescale_end")
 
     def __init__(
         self,
@@ -289,10 +290,12 @@ class Design(VerilogNode):  # cm:5c8e7a
         *,
         interfaces: list[Interface] | None = None,
         packages: list[Package] | None = None,
+        primitives: list[Primitive] | None = None,
         loc: SourceLocation | None = None,
     ):
         super().__init__(loc=loc)
         self.modules = modules or []
+        self.primitives: list[Primitive] = primitives or []  # (UDPs)
         self.interfaces: list[Interface] = interfaces or []
         self.packages: list[Package] = packages or []
         self.source_files = source_files or []
@@ -309,6 +312,10 @@ class Design(VerilogNode):  # cm:5c8e7a
             if m.name == name:
                 return m
         return None
+
+    def get_primitive(self, name: str) -> Primitive | None:
+        """Look up a user-defined primitive by name."""
+        return next((p for p in self.primitives if p.name == name), None)
 
     def get_top_modules(self) -> list[Module]:
         """Return modules that are never instantiated by other modules."""
@@ -341,6 +348,9 @@ class Design(VerilogNode):  # cm:5c8e7a
                 self.modules.append(m)
                 existing_modules.add(m.name)
 
+        existing_prims = {p.name for p in self.primitives}
+        self.primitives.extend(p for p in other.primitives if p.name not in existing_prims)
+
         existing_intfs = {i.name for i in self.interfaces}
         for i in other.interfaces:
             if i.name not in existing_intfs:
@@ -368,6 +378,7 @@ class Design(VerilogNode):  # cm:5c8e7a
         nodes: list[VerilogNode] = list(self.modules)
         nodes.extend(self.interfaces)
         nodes.extend(self.packages)
+        nodes.extend(self.primitives)
         return nodes
 
     def to_dict(self) -> dict:
@@ -379,6 +390,8 @@ class Design(VerilogNode):  # cm:5c8e7a
             d["interfaces"] = [i.to_dict() for i in self.interfaces]
         if self.packages:
             d["packages"] = [p.to_dict() for p in self.packages]
+        if self.primitives:
+            d["primitives"] = [p.to_dict() for p in self.primitives]
         return d
 
     def to_json(self, indent: int = 2) -> str:

@@ -331,9 +331,23 @@ found these; each needs its own fix:
   switch-level primitives (`nmos`, `tran`, ...: a clear error). A forced
   pulled net keeps the last writer (pr1598445). A pull terminal may be wider
   than one bit (Icarus rejects it).
-  Unnamed UDP instances (`passthrough (o, i);`) are kept since then and fail
-  with "Cannot resolve module" like named ones; pr3587570 had passed by
-  accident while the parser dropped them.
+- **User-defined primitives** (since 2026-12-15, `sim/udps.py`):
+  combinational and sequential tables lower onto an assignment or an
+  `always` block; 22 of the 24 ivtest UDP files with a gold check pass (the
+  others need `$deposit` and specify path delays). A sequential UDP's output
+  is a nonblocking copy of its state: a process woken by the same edge
+  reads the old output, as in Icarus, but the output changes in the NBA
+  region, later than Icarus's update: a `#0` after the edge still reads the
+  old output. Inputs that change at once are taken
+  one at a time in port order (Icarus: in its own event order). Drive
+  strengths aren't modeled. udp_lfsr (not in the regress list) still fails
+  because of the next item.
+- **A process waiting at an `@(...)` inside its body** (`always begin
+  @(posedge cp) old = q; ... end`, `initial @(posedge cp) ...`) resumes
+  after the NBA region on every engine, the reference one included: it reads
+  `q <= ...` results of the same edge where Icarus reads the old values. An
+  `always @(posedge cp)` header waits correctly. See the vm/compiled
+  coroutine item above (`_coro_poll_waits`); not yet fixed.
 - **A scalar continuous assignment changing to x takes the turn-off delay**,
   not the smallest one: with x and z in one encoding, `lower_assign_delays`
   can't tell a change to x from one to z, and takes it for z (the case
@@ -412,7 +426,7 @@ found these; each needs its own fix:
     (73 files; supported since 2026-12-15, see above: 39 of the 125 files
     using any primitive pass, the rest need strengths, specify or switches),
     switch-level primitives (51, out of scope),
-    UDPs (18); reals in constant expressions (`real parameter ... with a
+    UDPs (18; supported since 2026-12-15, see above); reals in constant expressions (`real parameter ... with a
     non-constant value`, `case on a real expression`) plus `inf`/`-0`/`%G`/
     `$itor`/`$bits(real)` (36); x and z sharing one representation (20:
     z prints x, casez with x, `pr1701921`'s two drivers); `$simtime` (14);

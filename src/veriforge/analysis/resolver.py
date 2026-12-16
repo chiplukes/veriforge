@@ -150,6 +150,24 @@ def link_instances(design: Design) -> None:
             target = module_map.get(inst.module_name)
             if target is not None:
                 expand_wildcard_connections(inst, target)  # (`.*`: needs the child's ports)
+    bind_udp_delays(design)
+
+
+def bind_udp_delays(design: Design) -> None:
+    """``u #(3) g (...)`` of a user-defined primitive `u`: the parser can't
+    tell its delay from a module's parameters and keeps them as parameter
+    bindings; make them the instance's delay (IEEE 1364-2005 8.6)."""
+    names = {p.name for p in design.primitives} - {m.name for m in design.modules}
+    if not names:
+        return
+    for module in design.modules:
+        for inst in module.find(Instance):
+            if inst.module_name in names and inst.parameter_bindings and not inst.delay:
+                if any(b.name for b in inst.parameter_bindings):
+                    continue  # (named: a module's, reported as unresolved)
+                inst.delay = [b.value for b in inst.parameter_bindings if b.value is not None]
+                inst.parameter_bindings = []
+                inst.has_parameter_override = False
 
 
 # ---------------------------------------------------------------------------

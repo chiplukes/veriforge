@@ -64,6 +64,7 @@ from ..model.specify import SpecifyBlock
 from ..model.sv_types import EnumType, StructType, TypedefDecl, UnionType
 from ..model.interface import Interface, Modport
 from ..model.package import UNIT_PACKAGE, ImportDecl, Package
+from ..model.primitives import Primitive
 from ..model.nets import Net
 from ..model.parameters import Parameter
 from ..model.ports import Port, PortDirection
@@ -214,6 +215,7 @@ def emit_design(design: Design, *, indent: str = "    ", emit_comments: bool = T
     # declared before a module, interface or package refers to it (Icarus
     # rejected emitted ibex, whose package came after the modules).
     texts = _packages_in_dependency_order([(pkg.name, emit_package(pkg, indent=indent)) for pkg in design.packages])
+    texts.extend(emit_primitive(prim, indent=indent) for prim in design.primitives)  # (were dropped)
     last: tuple[int, int] | None = None
     for each in [*design.modules, *design.interfaces]:
         if isinstance(each, Interface):
@@ -226,6 +228,26 @@ def emit_design(design: Design, *, indent: str = "    ", emit_comments: bool = T
             last = each.timescale
         texts.append(text)
     return "\n\n".join(texts) + "\n"
+
+
+def emit_primitive(prim: Primitive, *, indent: str = "    ") -> str:
+    """A user-defined primitive's declaration, its table columns aligned."""
+    output, inputs = prim.ports[0], prim.inputs
+    lines = [f"primitive {prim.name} ({', '.join(prim.ports)});", f"{indent}output {output};"]
+    if prim.sequential:
+        lines.append(f"{indent}reg {output};")
+    lines.append(f"{indent}input {', '.join(inputs)};")
+    if prim.initial is not None:
+        lines.append(f"{indent}initial {output} = 1'b{prim.initial};")
+    lines.append(f"{indent}table")
+    widths = [max([len(r.inputs[k]) for r in prim.rows if len(r.inputs) > k] or [1]) for k in range(len(inputs))]
+    for row in prim.rows:
+        columns = [" ".join(s.ljust(w) for s, w in zip(row.inputs, widths, strict=False)), row.output]
+        if row.current is not None:
+            columns.insert(1, row.current)
+        lines.append(f"{indent * 2}{' : '.join(columns)};")
+    lines.extend([f"{indent}endtable", "endprimitive"])
+    return "\n".join(lines)
 
 
 def _packages_in_dependency_order(packages: list[tuple[str, str]]) -> list[str]:

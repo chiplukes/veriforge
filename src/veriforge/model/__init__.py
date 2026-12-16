@@ -76,6 +76,9 @@ from .parameters import Parameter
 # Ports
 from .ports import Port, PortDirection
 
+# User-defined primitives
+from .primitives import Primitive, UdpRow
+
 # Specify
 from .specify import SpecifyBlock
 
@@ -186,6 +189,7 @@ __all__ = [
     "Port",
     "PortConnection",
     "PortDirection",
+    "Primitive",
     "ProceduralAssertion",
     "ProceduralContinuousAssign",
     "Range",
@@ -208,6 +212,7 @@ __all__ = [
     "TaskEnable",
     "TernaryOp",
     "TypedefDecl",
+    "UdpRow",
     "UnaryOp",
     "UnionType",
     "Variable",

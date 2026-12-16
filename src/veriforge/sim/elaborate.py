@@ -54,6 +54,7 @@ from ..model.generate import GenerateBlock, GenerateCase, GenerateFor, GenerateI
 from ..model.instances import WILDCARD_PORT, DefParam, Instance, PortConnection, expand_wildcard_connections
 from ..model.nets import Net, NetKind
 from .gates import lower_gate_primitives
+from .udps import lower_udp_instances
 from .net_drivers import PORT_OUTPUT_ATTR
 from .value import Value
 from ..model.parameters import Parameter
@@ -798,6 +799,7 @@ def flatten_module(top: Module, design: Design | None = None) -> Module:  # cm:9
         # was 1 bit wide in the top module on every engine)
         _resolve_parameterized_widths(top, only_calls=True)
     top = lower_gate_primitives(top)  # (its generate blocks' gates are its instances now)
+    top = lower_udp_instances(top, design)
 
     has_interfaces = bool(getattr(top, "interface_instances", None))
     defparams = _route_defparams(top, top.instances, top.defparams)

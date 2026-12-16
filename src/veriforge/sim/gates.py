@@ -129,13 +129,14 @@ class _Widths:
 
 
 def _elements(
-    gate: Instance, terminals: list[Expression | None], widths: _Widths, name: str, where: str
+    gate: Instance, terminals: list[Expression | None], widths: _Widths, name: str, where: str, what: str = "gate"
 ) -> list[list[Expression]]:
-    """Each gate's terminals: one gate, or one per element of a gate array."""
+    """Each gate's terminals: one gate, or one per element of a gate array
+    (*what*: the kind of instance, for errors)."""
     from .elaborate import _eval_const_expr  # noqa: PLC0415
 
     if any(t is None for t in terminals) or len(terminals) < 2:  # noqa: PLR2004
-        raise ValueError(f"gate `{name}`{where}: every terminal must be connected")
+        raise ValueError(f"{what} `{name}`{where}: every terminal must be connected")
     exprs: list[Expression] = [t for t in terminals if t is not None]
     if gate.module_name in _ENABLE and len(exprs) != 3:  # noqa: PLR2004
         raise ValueError(f"gate `{name}`{where}: {gate.module_name} has three terminals, not {len(exprs)}")
@@ -160,9 +161,10 @@ def _elements(
                 element.append(widths.bits(expr, bit, bit))
             continue
         if width != 1 and (count > 1 or is_output):
-            what = f"gate array `{name}` of {count}" if count > 1 else f"gate `{name}`"
+            whole = f"{what} array `{name}` of {count}" if count > 1 else f"{what} `{name}`"
             raise ValueError(
-                f"{what}{where}: terminal {position + 1} is {width} bits, not 1" + (f" or {count}" if count > 1 else "")
+                f"{whole}{where}: terminal {position + 1} is {width} bits, not 1"
+                + (f" or {count}" if count > 1 else "")
             )
         for element in out:
             element.append(copy.deepcopy(expr) if width == 1 else widths.bits(expr, 0, 0))
