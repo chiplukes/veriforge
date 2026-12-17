@@ -376,15 +376,18 @@ class Scheduler:  # cm:9a7f2c
         # same name, written below, replaces it; so does a parameter, written
         # above (`localparam C = 4;` beside an imported enum's `C`: reference
         # read the member, -2; ivtest br_gh224).
-        from .elaborate import _build_enum_env  # noqa: PLC0415
+        from .elaborate import _build_enum_env, signed_enum_members  # noqa: PLC0415
 
         enum_env = _build_enum_env(module)
+        signed_members = signed_enum_members(module)
         params = {p.name for p in module.parameters}
         for name, (val, width) in enum_env.items():
             if name in params:
                 continue
             mask = (1 << width) - 1
             self.ctx.write_signal(name, Value(val & mask, width=width))
+            if name in signed_members:
+                self.ctx._signal_signed[name] = True
 
         # Initialize signal state
         for net in module.nets:
@@ -1720,9 +1723,11 @@ def init_declaration_info(ctx: EvalContext, module: Module) -> None:
     to have neither: an `integer` read as unsigned there (`k = -2; if (k <
     0)` was false, so `for (k = -2; ...)` never ran) and a bit select of
     `reg [15:8] a` was off by 8."""
-    from .elaborate import _build_param_env  # noqa: PLC0415
+    from .elaborate import _build_param_env, signed_enum_members  # noqa: PLC0415
 
     param_env = _build_param_env(module)
+    for name in signed_enum_members(module) - {p.name for p in module.parameters}:
+        ctx._signal_signed[name] = True  # (a parameter of the same name hides the member: br_gh224)
     for param in module.parameters:
         if param.signed:
             ctx._signal_signed[param.name] = True

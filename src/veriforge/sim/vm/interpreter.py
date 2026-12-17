@@ -14,15 +14,7 @@ Design for speed:
 from __future__ import annotations
 
 from ..reals import real_op
-from ..display_format import (
-    REAL_ALT_FLAG,
-    REAL_FLAG,
-    SIGNED_FLAG,
-    format_real,
-    format_string,
-    format_value,
-    left_justify,
-)
+from ..display_format import apply_format, format_value
 from .. import readmem
 from ..value import Value, _mask_for_width, _verilog_pow
 from ...semantics import const_div, const_mod, ieee_random
@@ -37,7 +29,7 @@ class StopSimulation(Exception):
     __slots__ = ()
 
 
-def _format_display(args: list, fmt_id: int, display_formats: list[str], sim_time: int) -> str:  # noqa: PLR0912, PLR0915
+def _format_display(args: list, fmt_id: int, display_formats: list[str], sim_time: int) -> str:
     """Format $display arguments with optional Verilog format string.
 
     Args:
@@ -54,105 +46,7 @@ def _format_display(args: list, fmt_id: int, display_formats: list[str], sim_tim
         # sim/display_format.py).
         return "".join(format_value(v, "d", 0, False, False) for v in args)
 
-    fmt = display_formats[fmt_id - 1]
-    result: list[str] = []
-    arg_idx = 0
-    i = 0
-    pending_lj = -1  # `%-...`: where the left-justified field starts
-    while i < len(fmt):
-        if pending_lj >= 0:
-            result[pending_lj:] = [left_justify("".join(result[pending_lj:]))]
-            pending_lj = -1
-        ch = fmt[i]
-        if ch == "%":
-            i += 1
-            if i >= len(fmt):
-                break
-            signed = fmt[i] == SIGNED_FLAG  # see sim/display_format.py
-            if signed:
-                i += 1
-                if i >= len(fmt):
-                    break
-            real = {REAL_FLAG: 1, REAL_ALT_FLAG: 2}.get(fmt[i], 0)  # (a lowered real)
-            if real:
-                i += 1
-                if i >= len(fmt):
-                    break
-            left = fmt[i] == "-"
-            if left:
-                i += 1
-                if i >= len(fmt):
-                    break
-            # Parse optional zero-pad flag and width
-            zero_pad = False
-            if fmt[i] == "0":
-                zero_pad = True
-                i += 1
-                if i >= len(fmt):
-                    break
-            width = 0
-            while i < len(fmt) and fmt[i].isdigit():
-                width = width * 10 + int(fmt[i])
-                i += 1
-            if left:
-                pending_lj = len(result)
-                zero_pad = zero_pad and not width  # (`%-05d` pads with spaces)
-            precision = None  # %<w>.<p>f
-            if i < len(fmt) and fmt[i] == ".":
-                i += 1
-                precision = 0
-                while i < len(fmt) and fmt[i].isdigit():
-                    precision = precision * 10 + int(fmt[i])
-                    i += 1
-            if i >= len(fmt):
-                break
-            spec = fmt[i].lower()
-            i += 1
-            if spec == "%":
-                result.append("%")
-                continue
-            if spec == "t":
-                # %t: the next argument (normally $time) as a time, 20
-                # columns unless a width is given (see the reference
-                # executor's _format_display).
-                if arg_idx < len(args):
-                    tv = args[arg_idx]
-                    arg_idx += 1
-                    ts = str(tv.val) if tv.mask == 0 else "x"
-                else:
-                    ts = str(sim_time)
-                result.append(ts.rjust(width if (width or zero_pad) else 20))
-                continue
-            if spec == "m":
-                # %m doesn't consume an argument — module path placeholder
-                result.append("<module>")
-                continue
-            if arg_idx < len(args):
-                v = args[arg_idx]
-                arg_idx += 1
-                if spec in "dhxob":
-                    result.append(format_value(v, spec, width, zero_pad, signed))
-                elif spec in "efg":
-                    result.append(format_real(v, spec, width, precision, zero_pad, signed, real))
-                elif spec == "c":
-                    if v.is_defined:
-                        result.append(chr(int(v) & 0xFF))
-                    else:
-                        result.append("?")
-                elif spec == "s":
-                    result.append(format_string(v, width, bool(width or zero_pad), string=signed))
-                else:
-                    # Unknown spec, treat as literal
-                    arg_idx -= 1
-                    result.append("%" + spec)
-            else:
-                result.append("%" + spec)
-        else:
-            result.append(ch)
-            i += 1
-    if pending_lj >= 0:
-        result[pending_lj:] = [left_justify("".join(result[pending_lj:]))]
-    return "".join(result)
+    return apply_format(display_formats[fmt_id - 1], args, sim_time)
 
 
 def _signed_cmp(a: Value, b: Value, op: str) -> Value:

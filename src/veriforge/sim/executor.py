@@ -55,15 +55,7 @@ from .evaluator import (
     _resolve_struct_write_target,
     _write_whole_memory,
 )
-from .display_format import (
-    REAL_ALT_FLAG,
-    REAL_FLAG,
-    SIGNED_FLAG,
-    format_real,
-    format_string,
-    format_value,
-    left_justify,
-)
+from .display_format import apply_format, format_value
 from .file_io import FileTable
 from .strings import STRING_FUNCTIONS
 from .severity import severity_display
@@ -1562,103 +1554,10 @@ class StatementExecutor:  # cm:c2f9a1
         # (Not reached for a lowered call: see sim/display_format.py.)
         return "".join(format_value(self.evaluator.eval(a, ctx), "d", 0, False, False) for a in task.arguments)
 
-    def _apply_format(self, fmt: str, args: list) -> str:  # noqa: PLR0912
-        """Apply a Verilog format string to a list of Value arguments."""
-        result: list[str] = []
-        arg_idx = 0
-        i = 0
-        pending_lj = -1  # `%-...`: where the left-justified field starts
-        while i < len(fmt):
-            if pending_lj >= 0:
-                result[pending_lj:] = [left_justify("".join(result[pending_lj:]))]
-                pending_lj = -1
-            ch = fmt[i]
-            if ch == "%":
-                i += 1
-                if i >= len(fmt):
-                    break
-                signed = fmt[i] == SIGNED_FLAG  # see sim/display_format.py
-                if signed:
-                    i += 1
-                    if i >= len(fmt):
-                        break
-                real = {REAL_FLAG: 1, REAL_ALT_FLAG: 2}.get(fmt[i], 0)  # (a lowered real)
-                if real:
-                    i += 1
-                    if i >= len(fmt):
-                        break
-                left = fmt[i] == "-"
-                if left:
-                    i += 1
-                    if i >= len(fmt):
-                        break
-                # Parse optional zero-pad flag and width
-                zero_pad = False
-                if fmt[i] == "0":
-                    zero_pad = True
-                    i += 1
-                    if i >= len(fmt):
-                        break
-                width = 0
-                while i < len(fmt) and fmt[i].isdigit():
-                    width = width * 10 + int(fmt[i])
-                    i += 1
-                if left:
-                    pending_lj = len(result)
-                    zero_pad = zero_pad and not width  # (`%-05d` pads with spaces)
-                precision = None  # %<w>.<p>f
-                if i < len(fmt) and fmt[i] == ".":
-                    i += 1
-                    precision = 0
-                    while i < len(fmt) and fmt[i].isdigit():
-                        precision = precision * 10 + int(fmt[i])
-                        i += 1
-                if i >= len(fmt):
-                    break
-                spec = fmt[i].lower()
-                i += 1
-                if spec == "%":
-                    result.append("%")
-                    continue
-                if spec == "t":
-                    # %t: the next argument (normally $time) as a time --
-                    # right-justified in 20 columns unless a width is given
-                    # (%0t: none), as in Icarus/the default $timeformat. It
-                    # used to print 0 without consuming its argument, which
-                    # shifted every later argument.
-                    if arg_idx < len(args):
-                        tv = args[arg_idx]
-                        arg_idx += 1
-                        ts = str(tv.val) if tv.mask == 0 else "x"
-                    else:
-                        ts = str(self.time)
-                    result.append(ts.rjust(width if (width or zero_pad) else 20))
-                    continue
-                if spec == "m":
-                    result.append("<module>")
-                    continue
-                if arg_idx < len(args):
-                    v = args[arg_idx]
-                    arg_idx += 1
-                    if spec in "dhxob":
-                        result.append(format_value(v, spec, width, zero_pad, signed))
-                    elif spec in "efg":
-                        result.append(format_real(v, spec, width, precision, zero_pad, signed, real))
-                    elif spec == "c":
-                        result.append(chr(int(v) & 0xFF) if v.is_defined else "?")
-                    elif spec == "s":
-                        result.append(format_string(v, width, bool(width or zero_pad), string=signed))
-                    else:
-                        arg_idx -= 1
-                        result.append("%" + spec)
-                else:
-                    result.append("%" + spec)
-            else:
-                result.append(ch)
-                i += 1
-        if pending_lj >= 0:
-            result[pending_lj:] = [left_justify("".join(result[pending_lj:]))]
-        return "".join(result)
+    def _apply_format(self, fmt: str, args: list) -> str:
+        """Apply a Verilog format string to a list of Value arguments
+        (sim/display_format.py's ``apply_format``, shared with the vm)."""
+        return apply_format(fmt, args, self.time)
 
     def _exec_readmem(self, task: SystemTaskCall, ctx: EvalContext, *, is_hex: bool) -> None:
         """Execute $readmemh or $readmemb: load file contents into a memory array."""

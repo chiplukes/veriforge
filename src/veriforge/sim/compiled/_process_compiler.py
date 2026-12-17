@@ -25,6 +25,7 @@ from veriforge.model.expressions import (
     Literal,
     PartSelect,
     RangeSelect,
+    StringLiteral,
     TernaryOp,
 )
 from veriforge.model.statements import (
@@ -1884,8 +1885,9 @@ class _ProcessCompilerMixin:
     @staticmethod
     def _has_reference_tasks(stmt) -> bool:
         """True if *stmt* calls a system task compiled code has no code for
-        ($strobe, $monitor, file output, ...): its always block then runs on
-        the reference executor, as a timed one does (the task used to be
+        ($strobe, $monitor, file output, ...), or a display format it has no
+        code for (``needs_reference_format``: ``%+d``, ``%u``, ...): its always
+        block then runs on the reference executor, as a timed one does (the task used to be
         silently skipped). An event trigger (``-> e``) too: compiled code has
         none, and the design was refused (ivtest br_gh508a); and a
         ``disable`` `lower_disable` left (of another process's block: the
@@ -1894,10 +1896,16 @@ class _ProcessCompilerMixin:
             return False
         from veriforge.sim.executor import VALUE_SYSTEM_FUNCTIONS  # noqa: PLC0415
 
+        from veriforge.sim.display_format import needs_reference_format  # noqa: PLC0415
+
         return any(
             (isinstance(node, SystemTaskCall) and node.task_name.lower() not in _ProcessCompilerMixin._NATIVE_TASKS)
             or (isinstance(node, FunctionCall) and node.name.lower() in VALUE_SYSTEM_FUNCTIONS)
             or isinstance(node, (EventTrigger, DisableStatement))
+            or (
+                isinstance(node, SystemTaskCall)
+                and any(isinstance(a, StringLiteral) and needs_reference_format(a.value) for a in node.arguments[:2])
+            )
             for node in stmt.walk()
         )
 
@@ -1967,8 +1975,8 @@ class _ProcessCompilerMixin:
             if not self._has_timing(block.body):
                 if self._has_reference_tasks(block.body):
                     diags.append(
-                        f"always block {i}: system tasks ($strobe/$monitor/file output/…) or `->` → reference executor "
-                        f"fallback; {_COST}."
+                        f"always block {i}: system tasks ($strobe/$monitor/file output/…), a display format such as "
+                        f"`%+d`, or `->` → reference executor fallback; {_COST}."
                     )
                 continue
             tag = f"always block {i}"

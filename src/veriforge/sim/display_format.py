@@ -8,16 +8,27 @@ conventions, shared by every engine:
 - ``%d`` is right-justified to the widest decimal of the value's width
   (one column more when signed: ``-128``); ``%0d`` doesn't pad. An all-x
   value prints ``x``, a partly-x one ``X``. Signed arguments print negative.
-- An explicit field width only pads (spaces, or zeros with ``%0<w>``);
-  ``%-<w>`` pads on the right instead (and ignores a zero flag).
+- An explicit field width only pads (spaces, or zeros with ``%0<w>``: a
+  sign comes first, ``-0000123``); ``%-<w>`` pads on the right instead, and
+  ``%-0<w>`` prints the fewest digits padded on the right. ``%+d`` puts a
+  ``+`` before a non-negative decimal (the radix specifiers ignore it).
+- ``%c`` pads like a number (``%04c``: ``000c``); ``%E``/``%G`` print an
+  uppercase exponent; ``%u``/``%z`` the raw 32-bit words, least
+  significant first, little-endian; ``%v`` each bit's strength (always a
+  strong driver: ``St0``/``St1``/``StX``).
 - An argument not consumed by a format string prints as ``%d``; every
-  string-literal argument is itself a format string.
+  string-literal argument (and an untyped string parameter) is itself a
+  format string. A specifier with no argument left, or an unknown one
+  (``%y``, ``%l``), prints in angle brackets (``<%d>``) and consumes
+  nothing; a ``%`` at the end prints itself.
 
 ``lower_display_args`` (run before any engine sees the module) rewrites
 each display-family call to one format string with exactly one argument
 per data-consuming specifier, and flags each signed ``%d`` argument with
 ``SIGNED_FLAG`` right after its ``%`` -- so the engines need neither
-signedness analysis nor the leftover-argument rule.
+signedness analysis nor the leftover-argument rule. ``apply_format`` is
+the reference executor's and the vm's formatter; compiled code emits its
+own for the specifiers ``needs_reference_format`` doesn't flag.
 
 Before this, every engine printed any value containing x as a lone ``x``,
 never padded, printed signed values as unsigned and dropped leftover
@@ -32,9 +43,9 @@ import re
 import math
 import struct
 from collections.abc import Iterator
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeGuard
 
-from veriforge.model.expressions import EmptyArgument, Expression, FunctionCall, StringLiteral
+from veriforge.model.expressions import EmptyArgument, Expression, FunctionCall, Identifier, StringLiteral
 from veriforge.model.functions import FunctionDecl, TaskDecl
 from veriforge.model.base import VerilogNode
 from veriforge.model.statements import ParBlock, SeqBlock, SystemTaskCall
@@ -63,7 +74,7 @@ REAL_FLAG = "\x1e"
 REAL_ALT_FLAG = "\x1f"
 _REAL_MARKER = "$__vf_rdisp"  # (sim/reals.py: DISPLAY_MARKER)
 # Specifiers that consume an argument (the engines' formatters agree).
-CONSUMING = frozenset("dhxobcstefg")
+CONSUMING = frozenset("dhxobcstefguzv")
 _DISPLAY_TASKS = {"$display", "$write", "$monitor", "$strobe", "$info", "$warning", "$error", "$fatal"}
 _FILE_TASKS = {"$fdisplay", "$fwrite", "$fstrobe"}
 _RADIX_TASKS = {
@@ -86,19 +97,36 @@ def decimal_width(width: int, signed: bool) -> int:  # noqa: FBT001
     return len(str(-(1 << (width - 1)))) if signed else len(str((1 << width) - 1))
 
 
-def format_value(v: Value, spec: str, field_width: int, zero_pad: bool, signed: bool) -> str:  # noqa: FBT001
-    """Format one argument for ``%d``/``%h``/``%x``/``%o``/``%b``."""
+def format_value(  # noqa: PLR0913
+    v: Value,
+    spec: str,
+    field_width: int,
+    zero_pad: bool,  # noqa: FBT001
+    signed: bool,  # noqa: FBT001
+    plus: bool = False,  # noqa: FBT001, FBT002
+) -> str:
+    """Format one argument for ``%d``/``%h``/``%x``/``%o``/``%b``; *plus*:
+    ``%+d`` (a ``+`` before a non-negative decimal, one column more by
+    default; the radix specifiers ignore it, as Icarus does)."""
     width = max(v.width, 1)
     full = (1 << width) - 1
     mask, val = v.mask & full, v.val & full
     if spec == "d":
+        sign = ""
         if mask:
-            s = "x" if mask == full else "X"
+            digits = "x" if mask == full else "X"
         else:
-            s = str(val - (1 << width) if signed and val >> (width - 1) else val)
+            number = val - (1 << width) if signed and val >> (width - 1) else val
+            digits = str(abs(number))
+            sign = "-" if number < 0 else ""
+        if plus and not sign:
+            sign = "+"
+        if field_width and zero_pad:  # (`%08d` of -123: `-0000123`, the sign first)
+            return sign + digits.rjust(field_width - len(sign), "0")
+        s = sign + digits
         if field_width:
-            return s.rjust(field_width, "0" if zero_pad else " ")
-        return s if zero_pad else s.rjust(decimal_width(width, signed))
+            return s.rjust(field_width)
+        return s if zero_pad else s.rjust(decimal_width(width, signed) + (1 if plus and not signed else 0))
     bits = _RADIX_BITS[spec]
     chars = []
     for d in range((width + bits - 1) // bits - 1, -1, -1):
@@ -125,49 +153,191 @@ def format_real(  # noqa: PLR0913
     zero_pad: bool,
     signed: bool,  # noqa: FBT001
     real: int = 0,
+    flags: str = "",
 ) -> str:
-    """``%e``/``%f``/``%g`` of an argument, as C/Icarus print it: an integer
-    (x/z bits read as 0), or with *real* a double's bit pattern (2: C's
-    alternate form, `%#g`)."""
-    pad = "0" if zero_pad and field_width else ""
+    """``%e``/``%f``/``%g`` (``%E``/``%G``) of an argument, as C/Icarus print
+    it: an integer (x/z bits read as 0), or with *real* a double's bit
+    pattern (2: C's alternate form, `%#g`). *flags*: C's ``-`` and ``+``."""
     if real:
         x = struct.unpack("<d", struct.pack("<Q", v.val & ~v.mask & 0xFFFFFFFFFFFFFFFF))[0]
-        alt = "#" if real == 2 else ""  # noqa: PLR2004
-        text = format(x, f"{alt}{pad}{field_width or ''}.{6 if precision is None else precision}{spec}")
-        return _c_special(text, x)
-    width = max(v.width, 1)
-    # x/z bits read as 0 (as in Icarus: `8'bx0000001` prints 1.0)
-    val = v.val & ~v.mask & ((1 << width) - 1)
-    if signed and val >> (width - 1):
-        val -= 1 << width
-    pad = "0" if zero_pad and field_width else ""
-    try:
-        number = float(val)
-    except OverflowError:  # beyond double range (> ~1024 bits): +/-inf
-        number = -math.inf if val < 0 else math.inf
-    return format(number, f"{pad}{field_width or ''}.{6 if precision is None else precision}{spec}")
+        if real == 2:  # noqa: PLR2004
+            flags += "#"
+    else:
+        width = max(v.width, 1)
+        # x/z bits read as 0 (as in Icarus: `8'bx0000001` prints 1.0)
+        val = v.val & ~v.mask & ((1 << width) - 1)
+        if signed and val >> (width - 1):
+            val -= 1 << width
+        try:
+            x = float(val)
+        except OverflowError:  # beyond double range (> ~1024 bits): +/-inf
+            x = -math.inf if val < 0 else math.inf
+    pad = "0" if zero_pad and field_width and "-" not in flags else ""
+    prec = 6 if precision is None else precision
+    return _c_special(f"%{flags}{pad}{field_width or ''}.{prec}{spec}" % x, x)
 
 
 def format_string(v: Value, field_width: int, sized: bool, *, string: bool = False) -> str:  # noqa: FBT001
     """``%s``: every byte of the value, MSB first, a zero (or x) byte as a
     space (Icarus: `"ab"` in a 5-byte reg prints `   ab`); with a field
-    width (*sized*, `%0s` too) the leading spaces go and the rest is
-    right-justified to it. A *string* (`STRING_FLAG`) drops its leading
-    NUL bytes instead, and keeps its own leading spaces."""
+    width (*sized*, `%0s` too) the leading zero and x bytes go and the rest
+    is right-justified to it (a real leading space stays: `%0s` of
+    `"   A"`). A *string* (`STRING_FLAG`) drops its leading NUL bytes
+    instead of printing a space for each."""
     width = max(v.width, 1)
     chars = []
-    lead = string
+    lead = string or sized
     for k in range((width + 7) // 8 - 1, -1, -1):
         b = (v.val >> (8 * k)) & 0xFF
         m = (v.mask >> (8 * k)) & 0xFF
-        if lead and b == 0 and not m:
+        if lead and ((b == 0 and not m) or (sized and m)):
             continue
         lead = False
         chars.append(" " if b == 0 or m else chr(b))
-    text = "".join(chars)
-    if string:
-        return text.rjust(field_width)
-    return text.lstrip(" ").rjust(field_width) if sized else text
+    return "".join(chars).rjust(field_width)
+
+
+def format_char(v: Value, field_width: int, zero_pad: bool) -> str:  # noqa: FBT001
+    """``%c``: the low byte as a character (``?`` if it has x bits), padded
+    to a field width with spaces, or zeros with ``%0<w>c`` (Icarus)."""
+    ch = chr(v.val & 0xFF) if not v.mask & 0xFF else "?"
+    return ch.rjust(field_width, "0" if zero_pad else " ")
+
+
+def format_binary(v: Value, spec: str) -> str:
+    """``%u``/``%z``: the value as raw bytes, 32 bits at a time from the
+    least significant, each word little-endian (IEEE 1800 21.2.1.7). ``%u``
+    reads x/z bits as 0; ``%z`` gives each word's aval then bval (with x and
+    z sharing one encoding here, every x/z bit is an x: aval 1, bval 1)."""
+    width = max(v.width, 1)
+    full = (1 << width) - 1
+    out: list[str] = []
+    for k in range((width + 31) // 32):
+        val = (v.val >> (32 * k)) & 0xFFFFFFFF & (full >> (32 * k))
+        mask = (v.mask >> (32 * k)) & 0xFFFFFFFF & (full >> (32 * k))
+        words = [val & ~mask] if spec == "u" else [val | mask, mask]
+        out.extend(word.to_bytes(4, "little").decode("latin-1") for word in words)
+    return "".join(out)
+
+
+def format_strength(v: Value) -> str:
+    """``%v``: each bit's strength and value, MSB first, joined by ``_``.
+    Drive strengths aren't modeled: every bit is a strong driver (``St0``,
+    ``St1``, ``StX``; z shares x's encoding)."""
+    width = max(v.width, 1)
+    names = []
+    for k in range(width - 1, -1, -1):
+        names.append("StX" if (v.mask >> k) & 1 else f"St{(v.val >> k) & 1}")
+    return "_".join(names)
+
+
+_SPEC = re.compile(r"%(\x1d?)([\x1e\x1f]?)([-+0]*)(\d*)(?:\.(\d*))?(.)", re.S)
+
+
+# cm:4f8c2a
+def apply_format(fmt: str, args: list[Value], sim_time: int) -> str:
+    """A canonical format string (``lower_display_args``) applied to the
+    evaluated *args*: the reference executor's and the vm's formatter
+    (compiled code has its own, ``_emit_format_string``, for the
+    specifiers ``needs_reference_format`` doesn't flag)."""
+    result: list[str] = []
+    arg_idx = 0
+    i = 0
+    while i < len(fmt):
+        j = fmt.find("%", i)
+        if j < 0:
+            result.append(fmt[i:])
+            break
+        result.append(fmt[i:j])
+        match = _SPEC.match(fmt, j)
+        if match is None:
+            break  # (a lone `%` at the end: lower_display_args made it `%%`)
+        i = match.end()
+        signed = bool(match.group(1))  # (on `%s`: STRING_FLAG)
+        real = {REAL_FLAG: 1, REAL_ALT_FLAG: 2}.get(match.group(2), 0)
+        flags = match.group(3)
+        left, plus = "-" in flags, "+" in flags
+        zero_pad = "0" in flags
+        width = int(match.group(4) or 0)
+        precision = None if match.group(5) is None else int(match.group(5) or 0)
+        raw = match.group(6)
+        spec = raw.lower()
+        if spec == "%":
+            result.append("%")
+            continue
+        if spec == "m":
+            result.append("<module>")
+            continue
+        if spec not in CONSUMING:
+            result.append(match.group(0))
+            continue
+        if arg_idx >= len(args):
+            if spec == "t":  # (no argument: the current time)
+                result.append(str(sim_time).rjust(width if (width or zero_pad) else 20))
+            else:
+                result.append("%" + spec)
+            continue
+        v = args[arg_idx]
+        arg_idx += 1
+        if spec in "efg":
+            result.append(format_real(v, raw, width, precision, zero_pad, signed, real, flags.replace("0", "")))
+            continue
+        if left and width and (zero_pad or spec == "s"):
+            # `%-08d`/`%-016b`: the fewest digits, padded on the right
+            # (Icarus; the zero flag doesn't pad); `%-8s`: the text without
+            # its leading zero bytes, its own leading spaces kept.
+            result.append(_field(v, spec, 0, True, signed, plus).ljust(width))
+            continue
+        text = _field(v, spec, width, zero_pad, signed, plus)
+        result.append(left_justify(text) if left else text)
+    return "".join(result)
+
+
+def _field(  # noqa: PLR0913
+    v: Value,
+    spec: str,
+    width: int,
+    zero_pad: bool,
+    signed: bool,
+    plus: bool,  # noqa: FBT001
+) -> str:
+    """One consuming field other than ``%e``/``%f``/``%g`` (see apply_format)."""
+    if spec in "dhxob":
+        return format_value(v, spec, width, zero_pad, signed, plus)
+    if spec == "t":
+        # %t: the argument (normally $time) as a time, right-justified in 20
+        # columns unless a width is given (%0t: none), as in Icarus/the
+        # default $timeformat.
+        return (str(v.val) if v.mask == 0 else "x").rjust(width if (width or zero_pad) else 20)
+    if spec == "c":
+        return format_char(v, width, zero_pad)
+    if spec == "s":
+        return format_string(v, width, bool(width or zero_pad), string=signed)
+    if spec in "uz":
+        return format_binary(v, spec)
+    return format_strength(v).rjust(width)  # %v
+
+
+def needs_reference_format(fmt: str) -> bool:
+    """Whether a canonical format string uses something compiled code's own
+    formatter (``_emit_format_string``) doesn't do: a ``+`` flag, ``%c``
+    with a width, ``%-0<w>`` of an integer, ``%-<w>s``, a zero-padded signed ``%d``,
+    ``%E``/``%G``, ``%u``/``%z``/``%v``. Its process then runs on the
+    reference executor (``_has_reference_tasks``)."""
+    for match in _SPEC.finditer(fmt):
+        flags, width, raw = match.group(3), match.group(4), match.group(6)
+        spec = raw.lower()
+        if spec == "%":
+            continue
+        if "+" in flags or raw in "EG" or spec in "uzv":
+            return True
+        if spec == "c" and (flags or width):
+            return True
+        if spec in "dhxobs" and "-" in flags and width and ("0" in flags or spec == "s"):
+            return True
+        if spec == "d" and match.group(1) and "0" in flags and width:
+            return True
+    return False
 
 
 def left_justify(text: str) -> str:
@@ -219,9 +389,17 @@ def _base_task_name(name: str) -> str:
     return _RADIX_SUFFIX.sub(r"\1", name.lower())
 
 
-def _iter_scope_tasks(node: object, seen: set[int]) -> Iterator[SystemTaskCall]:
+def _is_scope_call(node: object) -> TypeGuard[SystemTaskCall | FunctionCall]:
+    """A display-family task, or ``$sformatf`` (``$swrite``/``$sformat``
+    become one, sim/strings.py): the calls whose ``%m`` names their scope."""
+    if isinstance(node, SystemTaskCall):
+        return _base_task_name(node.task_name) in _SCOPE_TASKS
+    return isinstance(node, FunctionCall) and node.name.lower() == "$sformatf"
+
+
+def _iter_scope_tasks(node: object, seen: set[int]) -> Iterator[SystemTaskCall | FunctionCall]:
     for n in iter_nodes(node, seen):
-        if isinstance(n, SystemTaskCall) and _base_task_name(n.task_name) in _SCOPE_TASKS:
+        if _is_scope_call(n):
             yield n
 
 
@@ -233,16 +411,15 @@ def _substitute_scope(node: object, named: str, top: str, seen: set[int]) -> Non
         named = f"{named}.{node.attributes.get(_LOCAL_SUBPROGRAM_NAME_ATTR, node.name)}"
     elif isinstance(node, (SeqBlock, ParBlock)) and node.name:
         named = f"{named}.{node.name}"
-    if isinstance(node, SystemTaskCall):
-        if _base_task_name(node.task_name) in _SCOPE_TASKS:
-            inst = node.attributes.get(_SCOPE_ATTR)
-            scope = f"{top}{'.' + inst if inst else ''}{'' if MODULE_SCOPE_ATTR in node.attributes else named}"
-            node.attributes[SEVERITY_SCOPE_ATTR] = scope  # (severity.severity_display's "Scope:")
-            scope = scope.replace("%", "%%")
-            for arg in node.arguments:
-                if isinstance(arg, StringLiteral) and "%" in arg.value:
-                    arg.value = _replace_scope_spec(arg.value, scope)
+    if isinstance(node, SystemTaskCall) and not _is_scope_call(node):
         return
+    if _is_scope_call(node):
+        inst = node.attributes.get(_SCOPE_ATTR)
+        scope = f"{top}{'.' + inst if inst else ''}{'' if MODULE_SCOPE_ATTR in node.attributes else named}"
+        node.attributes[SEVERITY_SCOPE_ATTR] = scope  # (severity.severity_display's "Scope:")
+        for arg in node.arguments:
+            if isinstance(arg, StringLiteral) and "%" in arg.value:
+                arg.value = _replace_scope_spec(arg.value, scope)
     for klass in type(node).__mro__:
         for slot in getattr(klass, "__slots__", ()):
             if slot in ("parent", "loc", "_parse_tree", "attributes", "comments", "drivers", "loads"):
@@ -253,15 +430,24 @@ def _substitute_scope(node: object, named: str, top: str, seen: set[int]) -> Non
                     _substitute_scope(item, named, top, seen)
 
 
+_SCOPE_SPEC = re.compile(r"%(-?)(\d*)[mM]")
+
+
 def _replace_scope_spec(fmt: str, scope: str) -> str:
+    """Each ``%m`` of *fmt* as *scope*, padded to a field width (``%10m``;
+    ``%-10m`` on the right, as in Icarus)."""
     out: list[str] = []
     i = 0
     while i < len(fmt):
         if fmt[i] == "%" and i + 1 < len(fmt):
-            if fmt[i + 1] in "mM":
-                out.append(scope)
-            else:
-                out.append(fmt[i : i + 2])  # incl. "%%"
+            match = _SCOPE_SPEC.match(fmt, i)
+            if match:
+                width = int(match.group(2) or 0)
+                text = scope.ljust(width) if match.group(1) else scope.rjust(width)
+                out.append(text.replace("%", "%%"))
+                i = match.end()
+                continue
+            out.append(fmt[i : i + 2])  # incl. "%%"
             i += 2
             continue
         out.append(fmt[i])
@@ -269,12 +455,14 @@ def _replace_scope_spec(fmt: str, scope: str) -> str:
     return "".join(out)
 
 
+# cm:9d3a7e
 def lower_display_args(module: Module) -> Module:
     """Canonicalize every display-family call in *module*, in place (see
     the module docstring)."""
     from .strings import StringNames  # noqa: PLC0415
 
     substitute_scope_names(module)
+    _substitute_string_parameters(module)
     strings = StringNames(module)
     module_signed = _signed_names(module)
     func_signed = {f.name: bool(f.signed) for f in module.functions}
@@ -292,6 +480,27 @@ def lower_display_args(module: Module) -> Module:
         if isinstance(node, (SystemTaskCall, FunctionCall)) and id(node) not in done:
             _lower_task(node, module_signed, func_signed, memories, strings.is_string)
     return module
+
+
+def _substitute_string_parameters(module: Module) -> None:
+    """A display task's argument naming an untyped parameter whose value is a
+    string literal becomes that literal, so it is a format string as one
+    written in place would be (Icarus: `parameter p = "PASSED";
+    $display(p)` prints `PASSED`, not its value as a number)."""
+    texts = {
+        p.name: p.default_value.value
+        for p in module.parameters
+        if isinstance(p.default_value, StringLiteral) and p.param_type is None and p.width is None
+    }
+    if not texts:
+        return
+    for task in _iter_scope_tasks(module, set()):
+        task.arguments = [
+            StringLiteral(texts[a.name], loc=a.loc)
+            if isinstance(a, Identifier) and not a.hierarchy and a.name in texts
+            else a
+            for a in task.arguments
+        ]
 
 
 def _lower_task(
@@ -351,6 +560,10 @@ def _signed_names(scope: Module | FunctionDecl | TaskDecl) -> set[str]:
         # `int unsigned` not).
         if getattr(decl, "signed", False):
             names.add(decl.name)
+    if not isinstance(scope, (FunctionDecl, TaskDecl)):
+        from .elaborate import signed_enum_members  # noqa: PLC0415
+
+        names |= signed_enum_members(scope)
     for td in getattr(scope, "typedefs", None) or ():
         # (a cast to the type takes its signedness: `semantics.expr_signed`)
         signed = typedef_signed(td)
@@ -399,13 +612,21 @@ def _canonical(
             k = j + 1
             if k < len(fmt) and fmt[k] == SIGNED_FLAG:
                 k += 1
-            while k < len(fmt) and (fmt[k].isdigit() or fmt[k] in ".-"):  # [-]width[.precision]
+            while k < len(fmt) and (fmt[k].isdigit() or fmt[k] in ".-+"):  # flags, width[.precision]
                 k += 1
             if k >= len(fmt):
-                out.append(fmt[j:])
+                # (Icarus: a `%` at the end prints itself)
+                out.append(fmt[j:].replace("%", "%%"))
                 break
             spec = fmt[k].lower()
             piece = fmt[j : k + 1]
+            j = k + 1
+            if (spec not in CONSUMING and spec not in "%m") or (spec in CONSUMING and i >= len(args)):
+                # An unknown specifier (`%y`, `%l`), or one with no argument
+                # left: Icarus prints it in angle brackets (`<%d>`) and
+                # consumes nothing.
+                out.append(f"<{piece.replace(SIGNED_FLAG, '').replace('%', '%%')}>")
+                continue
             if spec in CONSUMING and i < len(args) and _is_real_marker(args[i]):
                 consumed = args[i]
                 i += 1
@@ -433,7 +654,6 @@ def _canonical(
                 elif spec == "s" and STRING_FLAG not in piece and string_of(consumed):
                     piece = f"%{STRING_FLAG}{piece[1:]}"
             out.append(piece)
-            j = k + 1
     return StringLiteral(value="".join(out)), data
 
 
@@ -450,7 +670,8 @@ def _rounded(marker: Expression) -> Expression:
 
 def _decimal_text(real: Expression, piece: str, pad: str) -> Expression:
     """``%d`` of the double *real*: its rounded value in *piece*, or for an
-    infinity or NaN its name, padded to *pad*."""
+    infinity or NaN its name, padded to *pad*; a negative value that rounds
+    to zero prints ``-0`` (Icarus, br1029a: `%0d` of -0.4)."""
     import copy  # noqa: PLC0415
 
     from veriforge.model.expressions import BinaryOp, TernaryOp  # noqa: PLC0415
@@ -464,9 +685,14 @@ def _decimal_text(real: Expression, piece: str, pad: str) -> Expression:
     nan = BinaryOp("!=", bits((1 << 52) - 1), _lit64(0))
     negative = BinaryOp("!=", bits(1 << 63), _lit64(0))
     name = TernaryOp(nan, StringLiteral("nan"), TernaryOp(negative, StringLiteral("-inf"), StringLiteral("inf")))
+    small = BinaryOp("<", bits((1 << 63) - 1), _lit64(0x3FE0000000000000))  # (|x| < 0.5)
     return TernaryOp(
         finite,
-        FunctionCall("$sformatf", [StringLiteral(piece), _rounded(FunctionCall(_REAL_MARKER, [real]))]),
+        TernaryOp(
+            BinaryOp("&&", copy.deepcopy(negative), small),
+            FunctionCall("$sformatf", [StringLiteral(f"%{pad}s"), StringLiteral("-0")]),
+            FunctionCall("$sformatf", [StringLiteral(piece), _rounded(FunctionCall(_REAL_MARKER, [real]))]),
+        ),
         FunctionCall("$sformatf", [StringLiteral(f"%{pad}s"), name]),
     )
 

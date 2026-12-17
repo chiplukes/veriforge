@@ -3924,6 +3924,19 @@ def _build_enum_env(module: Module) -> dict[str, tuple[int, int]]:
     return result
 
 
+def signed_enum_members(module: Module) -> set[str]:
+    """The enum member constants of *module*'s typedefs that are signed: a
+    signed base type (``int`` and the other integer atoms are, unless
+    ``unsigned``), or none (``int``). ``$display(A)`` and ``A < 0`` of
+    ``enum logic signed [3:0] {A = -3}`` treat ``A`` as -3 (it was 13)."""
+    names: set[str] = set()
+    for td in getattr(module, "typedefs", None) or ():
+        enum = getattr(td, "enum_type", None)
+        if enum is not None and (enum.signed or enum.base_type is None):
+            names.update(member.name for member in enum.members)
+    return names
+
+
 def _build_struct_env(module: Module) -> tuple[dict[str, StructLayout], dict[str, StructLayout]]:
     """Build struct type registry from module typedefs.
 

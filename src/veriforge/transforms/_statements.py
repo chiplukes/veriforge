@@ -1070,7 +1070,9 @@ def _extract_system_task_enable(
     return SystemTaskCall(task_name=task_name, arguments=arguments, loc=loc)
 
 
-_DISPLAY_TASK_PREFIXES = ("$display", "$write", "$strobe", "$monitor", "$fdisplay", "$fwrite", "$fstrobe", "$fmonitor")
+_DISPLAY_TASK_PREFIXES = (
+    "$display", "$write", "$strobe", "$monitor", "$fdisplay", "$fwrite", "$fstrobe", "$fmonitor", "$swrite", "$sformat",
+)  # fmt: skip
 
 
 def _extract_task_enable(

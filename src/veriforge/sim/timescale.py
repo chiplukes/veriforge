@@ -513,7 +513,7 @@ def _format_time_fields(call: SystemTaskCall | FunctionCall, module: Module, sca
             if i >= len(args):
                 break
             if kind == "t":
-                flags = spec.group(0)[1:-1].split(".")[0]
+                flags, _, decimals = spec.group(0)[1:-1].partition(".")
                 left = flags.startswith("-")
                 digits_text = flags.lstrip("-+")
                 zero = digits_text.startswith("0") and len(digits_text) > 1 and not left
@@ -521,11 +521,18 @@ def _format_time_fields(call: SystemTaskCall | FunctionCall, module: Module, sca
                 pieces += [arg.value[last : spec.start()], "%s"]
                 last = spec.end()
                 value = args[i]
-                text = _time_text(value, default, width, left, zero, scale.precision, reals)
+
+                # (`%15.1t`: the precision replaces the format's decimals, as in Icarus)
+                places = int(decimals or 0) if "." in spec.group(0) else None
+
+                def digits(fmt: tuple[int, int, str, int], places: int | None = places) -> tuple[int, int, str, int]:
+                    return fmt if places is None else (fmt[0], places, fmt[2], fmt[3])
+
+                text = _time_text(value, digits(default), width, left, zero, scale.precision, reals)
                 for number, fmt in enumerate(scale.time_formats, 1):
                     text = TernaryOp(
                         BinaryOp("==", _flag(module, scale), _lit8(number)),
-                        _time_text(copy.deepcopy(value), fmt, width, left, zero, scale.precision, reals),
+                        _time_text(copy.deepcopy(value), digits(fmt), width, left, zero, scale.precision, reals),
                         text,
                     )
                 args[i] = text

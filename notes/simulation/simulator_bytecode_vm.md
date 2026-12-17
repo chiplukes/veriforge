@@ -704,7 +704,7 @@ signal changed. Implementation:
 With Cython, `$display` output is buffered in a flat C array during
 `run_delta_loop()`. After the loop returns, `_drain_cy_display()` reads
 the buffer via `CyContext.drain_display_buffer()` and formats each event
-using `_format_display()`.
+using `_format_display()` (`display_format.apply_format`, the reference executor's formatter too).
 
 ### Inverted Indices
 

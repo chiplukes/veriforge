@@ -2452,12 +2452,13 @@ __vf_init_workers()
 
     def _register_enum_constants(self, module: Module) -> None:
         """Register enum member constants from typedefs as signals."""
-        from veriforge.sim.elaborate import _build_enum_env  # noqa: PLC0415
+        from veriforge.sim.elaborate import _build_enum_env, signed_enum_members  # noqa: PLC0415
 
         enum_env = _build_enum_env(module)
+        signed_members = signed_enum_members(module)
         for name, (val, width) in enum_env.items():
             if name not in self._signal_map:
-                sid = self._register_signal(name, width)
+                sid = self._register_signal(name, width, signed=name in signed_members)
                 mask = (1 << width) - 1
                 self._param_init[sid] = val & mask
 

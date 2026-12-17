@@ -433,13 +433,14 @@ cdef void _out_real(SimCtx *c, const unsigned long long *v, const unsigned long 
 
 # ``%s`` of a (val, mask) word array (sim/display_format.py's format_string):
 # every byte MSB first, a zero or x byte as a space; with a field width
-# (*sized*) the leading spaces go and the rest is right-justified.
+# (*sized*) the leading zero and x bytes go (a real space stays) and the
+# rest is right-justified.
 cdef void _out_str(SimCtx *c, const unsigned long long *v, const unsigned long long *m,
                    int w, int fw, int sized) noexcept nogil:
     # (sized: bit 0 a field width or `%0s`; bit 1 a string expression, the
     # STRING_FLAG -- its leading NUL bytes are dropped, not printed as spaces)
     cdef int nb, k, b, mb, start, n
-    cdef int lead = sized & 2
+    cdef int lead = sized & 3
     if w <= 0:
         w = 1
     nb = (w + 7) >> 3
@@ -448,20 +449,13 @@ cdef void _out_str(SimCtx *c, const unsigned long long *v, const unsigned long l
         b = <int>((v[k >> 3] >> ((k & 7) * 8)) & 0xFF)
         mb = <int>((m[k >> 3] >> ((k & 7) * 8)) & 0xFF)
         if lead:
-            if b == 0 and mb == 0:
+            if (b == 0 and mb == 0) or ((sized & 1) and mb):
                 continue
             lead = 0
         _out_char(c, 32 if (b == 0 or mb) else <char>b)
     if not (sized & 1):
         return
-    n = c.out_count - start
-    k = 0
-    while not (sized & 2) and k < n and c.out_buf[start + k] == 32:
-        k += 1
-    for b in range(n - k):
-        c.out_buf[start + b] = c.out_buf[start + k + b]
-    n = n - k  # (the content's length)
-    c.out_count = start + n
+    n = c.out_count - start  # (the content's length)
     if fw <= n:
         return
     for b in range(fw - n):  # (grow the buffer first: _out_char may move it)

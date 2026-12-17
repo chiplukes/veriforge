@@ -447,8 +447,7 @@ found these; each needs its own fix:
     pr1698658, pr3477107, pr530a/b/c, time6b, timeform2, pr1701855b,
     sv_timeunit_prec3a/3c/3d/4a and more;
   - specparams (specparam1/2); nested modules (sv_timeunit_prec3b/4b);
-    package/compilation-unit time units (br1003b/c/d); display flags
-    `%+d`, `%-0Nb`, `%0Nc` (pr2476430);
+    package/compilation-unit time units (br1003b/c/d);
   - retriaged 2026-12-14 (full40 baseline: 389 files fail their gold check
     on every engine; reference run and diffed against the gold file or
     Icarus). Families not listed above, by file count: gate primitives
@@ -464,8 +463,8 @@ found these; each needs its own fix:
     functions, constant-function `case`/`casez`/`casex` and signed
     arguments: cfunc_assign_op_real, constfunc4/6/7/13, implicit_cast7's
     reals, localparam_type, parameter_type, mixed_width_case, pr810,
-    pr1703120, cast_int, v2005_math; `test_reals.py`. Still open: `-0`
-    (br1029a), `%E`/`%G` capitals (pr1699519), `$itor` of a real argument
+    pr1703120, cast_int, v2005_math; `test_reals.py`; and `-0`, `%E`/`%G`
+    with the display formats below: br1029a, pr1699519). Still open: `$itor` of a real argument
     (itor_rtoi), `$bits(real)` (pr1771903), `%` of reals (pr1528093,
     real_mod_in_ca), `$abs`/`$min`/`$max` (va_math, non-polymorphic-abs),
     `atoreal` (br_gh175, br_gh414), constfunc12's and implicit_cast7/9's x
@@ -473,11 +472,21 @@ found these; each needs its own fix:
     negatives); x and z sharing one representation (20:
     z prints x, casez with x, `pr1701921`'s two drivers); `$simtime` (14,
     fixed 2026-12-16 with Icarus' printing of a bare `$time`-family argument
-    and `$swriteb`/`o`/`h`: `test_timescale.py`; swrite.v still fails on the
-    display formats below);
-    display formatting details (14: `%d` width of a parameter, `%0s`, `%%` at
-    the end, warning text; swrite.v: `%+d`, `%-4c`, `%E`, `%l`, `%u`, `%v`,
-    `%z`, `%15.1t`, an empty argument's space); the constant evaluator (10, above); automatic
+    and `$swriteb`/`o`/`h`: `test_timescale.py`);
+    display formatting details (14; fixed 2026-12-17, one shared formatter
+    for reference and vm, `display_format.apply_format`, and compiled
+    handing what its own lacks to the reference executor: `%+d`, `%-0Nb`,
+    a zero-padded negative `%0Nd`, `%0Nc`, `%E`/`%G`, `%0s`/`%-Ns` keeping a
+    real leading space, `%u`/`%z`, `%v` (as a strong driver), `%Nm`, a
+    missing argument or unknown specifier as `<%d>`, a `%` at the end, a
+    string parameter as a format, `%m`/an empty argument in `$swrite`,
+    `%15.1t`'s precision, signed enum constants (also `rn < 0` on every
+    engine): pr2476430, test_width, param_string, pr1699519, pr923,
+    pr3366217f, br1029a, br1029b, pr2971207, format, eofmt_percent;
+    `test_display_format.py`. Still open (swrite, sformatf): `%v` strengths (no drive strengths),
+    `%z` of z (x and z share one encoding), `%u` of a string literal (Icarus
+    writes its bytes in source order), a `$sformat` format held in a
+    variable (swrite), and sformatf's `%v`/`%u`/`%z`); the constant evaluator (10, above); automatic
     tasks run concurrently shared their locals and arguments (9, fixed
     2026-12-16: `tests/test_sim/test_automatic_subprograms.py`); specify/specparam/path delays (7); a port
     declared as a part-select, `module dummy(.B(A[2:1]))`, which drops the
