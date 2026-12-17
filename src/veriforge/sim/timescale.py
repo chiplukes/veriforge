@@ -115,7 +115,21 @@ def design_timescale(modules: list[Module], top: Module) -> TimeScale:
 def lower_timescales(module: Module, scale: TimeScale) -> Module:
     """Scale *module*'s delays, time literals, ``$time``-family calls and
     ``%t`` arguments to ticks of *scale* (see the module docstring), in
-    place."""
+    place. ``$simtime`` (Icarus) becomes ``$time`` in ticks, the design's
+    finest precision."""
+    from .sv_functions import iter_local_nodes  # noqa: PLC0415
+
+    _print_bare_times(module)
+    simtimes = [
+        n for n in iter_local_nodes(module) if isinstance(n, FunctionCall) and n.name == "$simtime" and not n.arguments
+    ]
+    _scale_module(module, scale)
+    for call in simtimes:  # (after `$time` is scaled: these read ticks)
+        call.name = "$time"
+    return module
+
+
+def _scale_module(module: Module, scale: TimeScale) -> Module:
     from .sv_functions import _replace_statements, iter_local_nodes  # noqa: PLC0415
 
     unit, precision = module.timescale or DEFAULT
@@ -186,6 +200,54 @@ def _print_bare_realtimes(module: Module, decimals: int) -> None:
                 i += sum(1 for spec in _SPEC.finditer(arg.value) if spec.group(1).lower() not in _NO_ARGUMENT)
             elif isinstance(arg, FunctionCall) and arg.name == "$realtime" and not arg.arguments:
                 args[i - 1] = FunctionCall("$sformatf", [StringLiteral(f"%.{decimals}f"), arg], loc=arg.loc)
+
+
+_TIME_CALLS = frozenset(("$time", "$stime", "$simtime", "$realtime"))
+
+
+def _print_bare_times(module: Module) -> None:
+    """A bare ``$time``-family display argument prints as Icarus prints a
+    time value: under ``%h``/``%x``/``%o``, in as few digits as it needs
+    (``%0h``; ``%5h`` pads those with spaces); with no format, in decimal also in ``$displayh``
+    and the like."""
+    from .sv_functions import iter_local_nodes  # noqa: PLC0415
+
+    for node in iter_local_nodes(module):
+        if not isinstance(node, (SystemTaskCall, FunctionCall)):
+            continue
+        name = (node.task_name if isinstance(node, SystemTaskCall) else node.name).lower()
+        first = _first_format(node, name)
+        if first is None:
+            continue
+        radix = name[-1] in "hob" and _DISPLAYS.match(name) is not None
+        args = node.arguments
+        i = first
+        while i < len(args):
+            arg = args[i]
+            i += 1
+            if isinstance(arg, StringLiteral):
+                text = arg.value
+                for spec in reversed([s for s in _SPEC.finditer(text) if s.group(1).lower() not in _NO_ARGUMENT]):
+                    k = i + sum(
+                        1 for s in _SPEC.finditer(text, 0, spec.start()) if s.group(1).lower() not in _NO_ARGUMENT
+                    )
+                    if spec.group(1) not in "hHxXoO" or k >= len(args) or not _is_time_call(args[k]):
+                        continue
+                    flags = spec.group(0)[1:-1]
+                    if flags and re.fullmatch(r"-?[1-9][0-9]*", flags):  # (padded with spaces)
+                        args[k] = FunctionCall("$sformatf", [StringLiteral(f"%0{spec.group(1)}"), args[k]])
+                        text = f"{text[: spec.start()]}%{flags}s{text[spec.end() :]}"
+                    elif not flags:
+                        text = f"{text[: spec.start()]}%0{spec.group(1)}{text[spec.end() :]}"
+                arg.value = text
+                i += sum(1 for spec in _SPEC.finditer(arg.value) if spec.group(1).lower() not in _NO_ARGUMENT)
+            elif radix and _is_time_call(arg):
+                args.insert(i - 1, StringLiteral("%d", loc=arg.loc))
+                i += 1
+
+
+def _is_time_call(expr: object) -> bool:
+    return isinstance(expr, FunctionCall) and expr.name in _TIME_CALLS and not expr.arguments
 
 
 def _real_names(module: Module) -> set[str]:

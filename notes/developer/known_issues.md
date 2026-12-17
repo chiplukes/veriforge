@@ -181,8 +181,9 @@ engines agree, but these are still wrong on reference itself:
   `NotImplementedError` when the Simulator is built (since 2026-11-26; it
   read x or did nothing before): `$cast`,
   `$typename`, `$bitstoshortreal`/`$shortrealtobits`, `$fread`, `$fmonitor`,
-  `$dumpports`, and Icarus' own `$abs`, `$min`, `$max`, `$simtime` (sv-tests
-  6.24, 20.5, 20.6, 21.7; ivtest). `$ferror` always reports no
+  `$dumpports`, and Icarus' own `$abs`, `$min`, `$max` (sv-tests
+  6.24, 20.5, 20.6, 21.7; ivtest). (`$simtime` and `$swriteb`/`o`/`h` are
+  supported since 2026-12-16.) `$ferror` always reports no
   error (0) and leaves its message argument alone.
 - File I/O (sim/file_io.py) runs only on the reference executor: a vm
   process calling a file task or function, or a compiled always block, runs
@@ -447,9 +448,13 @@ found these; each needs its own fix:
     UDPs (18; supported since 2026-12-15, see above); reals in constant expressions (`real parameter ... with a
     non-constant value`, `case on a real expression`) plus `inf`/`-0`/`%G`/
     `$itor`/`$bits(real)` (36); x and z sharing one representation (20:
-    z prints x, casez with x, `pr1701921`'s two drivers); `$simtime` (14);
+    z prints x, casez with x, `pr1701921`'s two drivers); `$simtime` (14,
+    fixed 2026-12-16 with Icarus' printing of a bare `$time`-family argument
+    and `$swriteb`/`o`/`h`: `test_timescale.py`; swrite.v still fails on the
+    display formats below);
     display formatting details (14: `%d` width of a parameter, `%0s`, `%%` at
-    the end, warning text); the constant evaluator (10, above); automatic
+    the end, warning text; swrite.v: `%+d`, `%-4c`, `%E`, `%l`, `%u`, `%v`,
+    `%z`, `%15.1t`, an empty argument's space); the constant evaluator (10, above); automatic
     tasks run concurrently shared their locals and arguments (9, fixed
     2026-12-16: `tests/test_sim/test_automatic_subprograms.py`); specify/specparam/path delays (7); a port
     declared as a part-select, `module dummy(.B(A[2:1]))`, which drops the
@@ -465,7 +470,7 @@ found these; each needs its own fix:
     `array_packed` (a packed struct's `time` member), lh_memcat3,
     pr1988310, string12 and `$writememh`/`$writememb`. Icarus-only
     behavior (param-width, pr1742910: `__ICARUS_UNSIZED__` parameter widths)
-    and the corpus time cap (pr511, pr913, test_tliteral run past it) are not
+    and the corpus time cap (pr511, pr913, test_tliteral, stime run past it) are not
     defects.
 
 ## Reference notes (not defects)

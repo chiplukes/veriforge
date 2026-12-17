@@ -35,7 +35,7 @@ SUPPORTED = frozenset(
     $fscanf $fseek $fstrobe $ftell $fwrite $high $hypot $increment $info $isunknown $itor $left $ln $log10
     $low $monitor $monitoroff $monitoron $onehot $onehot0 $pow $random $readmemb $readmemh $realtime
     $realtobits $rewind $right $rose $rtoi $sformat $sformatf $signed $sin $sinh $size $sqrt $sscanf $stime
-    $stop $strobe $swrite $tan $tanh $test$plusargs $time $ungetc $unpacked_dimensions $unsigned
+    $stop $strobe $swrite $swriteb $swriteh $swriteo $tan $tanh $test$plusargs $time $ungetc $unpacked_dimensions $unsigned
     $urandom $urandom_range $value$plusargs $warning $write $writememb $writememh
     """.split()
 )

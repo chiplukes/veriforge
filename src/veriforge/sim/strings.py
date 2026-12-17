@@ -21,7 +21,8 @@ one there, as they do for file I/O):
   atohex atooct atobin itoa hextoa octtoa bintoa``; ``atoreal``/``realtoa``
   raise NotImplementedError.
 - ``$sformatf`` returns a string; ``$sformat(s, ...)`` and ``$swrite(s, ...)``
-  become ``s = $sformatf(...)``.
+  become ``s = $sformatf(...)`` (``$swriteb``/``o``/``h``: an argument no
+  format takes gets ``%b``/``%o``/``%h``).
 
 ``%s`` of a string expression prints its characters without padding
 (display_format: the ``STRING_FLAG``). A string longer than STRING_BYTES
@@ -33,6 +34,7 @@ engine: ``s = "abc"; $display("%s", s)`` printed a blank.
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 from veriforge.model.expressions import (
@@ -294,6 +296,25 @@ def reject_associative_arrays(module: Module) -> None:
                 )
 
 
+_SPEC = re.compile(r"%[-+0-9.]*([a-zA-Z%])")
+
+
+def _with_radix(args: list[Expression], radix: str) -> list[Expression]:
+    """*args* of ``$swrite<radix>`` with ``%<radix>`` before each one that
+    no format string takes."""
+    out: list[Expression] = []
+    pending = 0  # (arguments the format strings so far still take)
+    for arg in args:
+        if isinstance(arg, StringLiteral):
+            pending += sum(1 for m in _SPEC.finditer(arg.value) if m.group(1).lower() not in "%ml")
+        elif pending:
+            pending -= 1
+        else:
+            out.append(StringLiteral(f"%{radix}", loc=arg.loc))
+        out.append(arg)
+    return out
+
+
 # cm:7d3e05
 def lower_strings(module: Module) -> Module:
     """Lower *module*'s string variables, methods and ``$sformat``/``$swrite``,
@@ -304,8 +325,13 @@ def lower_strings(module: Module) -> Module:
 
     replacements: dict[int, object] = {}
     for node in iter_nodes(module, set()):
-        if isinstance(node, SystemTaskCall) and node.task_name.lower() in ("$sformat", "$swrite") and node.arguments:
+        if not isinstance(node, SystemTaskCall):
+            continue
+        name = node.task_name.lower()
+        if name in ("$sformat", "$swrite", "$swriteb", "$swriteo", "$swriteh") and node.arguments:
             target, *rest = node.arguments
+            if name[-1] in "boh":
+                rest = _with_radix(rest, name[-1])
             replacements[id(node)] = BlockingAssign(target, _call("$sformatf", *rest), loc=node.loc)
     if replacements:
         _replace_statements(module, replacements, set())

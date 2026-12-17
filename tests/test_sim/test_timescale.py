@@ -277,3 +277,45 @@ end endmodule
         "x123457789.001",
         "1.23458e+08",
     ]
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_simtime_and_bare_time_formats(engine):
+    # (Icarus-checked. `$simtime` is the time in the design's finest
+    # precision; a bare `$time`-family argument prints in as few `%h`/`%o`
+    # digits as it needs, and in decimal under `$displayh`; `$swriteh` and
+    # the like format leftover arguments in their radix. `$simtime` raised
+    # NotImplementedError before.)
+    src = """\
+`timescale 1ns / 1ns
+module sub; initial #3 $display("sub %0d %0d", $time, $simtime); endmodule
+`timescale 1us / 100ps
+module t;
+  reg [71:0] w;
+  string s;
+  sub u();
+  initial begin
+    #1.25;
+    w = {$simtime, 8'hff};
+    $display("%0d %0d %0d %h", $time, $stime, $simtime, w);
+    $display("[%h] [%x] [%o] [%6h] [%-6h|] [%h] [%h]", $simtime, $time, $simtime, $simtime, $stime, $realtime,
+             $simtime + 0);
+    $displayh($simtime,, 8'd200); $writeo($time); $display("");
+    $swriteh(s, 16'd1000, "|%d|", 8'd7, 8'd9); $display(s);
+    $swriteb(s, 4'd5); $display(s);
+    $swriteo(s, "%h", 12'hfff, 12'o777); $display(s);
+    if ($simtime === 12500) $display("ok");
+  end
+endmodule
+"""
+    assert _run(src, "t", engine) == [
+        "sub 3 30",
+        "1 1 12500 00000000000030d4ff",
+        "[30d4] [1] [30324] [  30d4] [1     |] [1] [00000000000030d4]",
+        "               12500 c8",
+        "                   1",
+        "03e8|  7|09",
+        "0101",
+        "fff0777",
+        "ok",
+    ]
