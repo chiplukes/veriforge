@@ -19,9 +19,16 @@ A task some ``disable`` names is inlined as a block named like it (``begin
 ... begin : t <t's body> end ... end``), so that ``disable t`` from another
 process stops the process inside it.
 
+An ``automatic`` task's ports and locals get storage of their own at each
+call it is inlined into (``__task_<t>__<name>__call<k>``): two processes
+inside it at once (``fork t(1); t(2); join``) no longer share them (ivtest
+automatic_task, automatic_events, br_gh165). A static local of it (one with
+an initializer, IEEE 1800-2017 6.21) stays shared. A call executed again
+while an earlier run of it still waits (a ``fork ... join_none`` in a loop)
+shares its call's storage.
+
 A task that waits and calls itself (directly or not) cannot be inlined and
-is rejected. Concurrent calls of one such task from two processes share its
-storage, as for a static task; an ``automatic`` one would need its own.
+is rejected.
 """
 
 from __future__ import annotations
@@ -94,23 +101,33 @@ def _timed_tasks(module: Module) -> dict[str, TaskDecl]:
     return {name: tasks[name] for name in timed}
 
 
-def _make_static(module: Module, task: TaskDecl) -> None:
-    """Give *task*'s ports and locals module storage, renaming them in its body."""
+def _make_static(module: Module, task: TaskDecl) -> dict[str, Variable]:
+    """Give *task*'s ports and locals module storage, renaming them in its
+    body. For an automatic task, the ones each call gets its own copy of
+    (`_inline_call`), by their storage name, instead of adding them."""
     from .sv_functions import iter_nodes  # noqa: PLC0415
 
     from .sv_functions import lower_dynamic_initializers, rename_local  # noqa: PLC0415
 
     renames: dict[str, str] = {}
+    per_call: dict[str, Variable] = {}
     for port in task.ports:
         renames[port.name] = _storage(task, port.name)
-        module.variables.append(_port_variable(task, port))
+        variable = _port_variable(task, port)
+        if task.is_automatic:
+            per_call[variable.name] = variable
+        else:
+            module.variables.append(variable)
     for var in task.locals:
         hoisted = copy.copy(var)
         hoisted.name = _storage(task, var.name)
         # (A per-call initializer is a body statement already, and its
         # local's initial_value None; a static local's is kept, set once.)
         renames[var.name] = hoisted.name
-        module.variables.append(hoisted)
+        if task.is_automatic and var.initial_value is None:
+            per_call[hoisted.name] = hoisted
+        else:
+            module.variables.append(hoisted)
     statics = {renames[v.name] for v in task.locals if v.initial_value is not None}
     if statics:
         lower_dynamic_initializers(module, only=statics)
@@ -126,13 +143,39 @@ def _make_static(module: Module, task: TaskDecl) -> None:
                 rename_local(node, renames)
             elif isinstance(node, EventTrigger) and node.event in renames:
                 node.event = renames[node.event]
+    return per_call
 
 
-def _inline_call(call: TaskEnable, task: TaskDecl, *, named: bool) -> Statement:
+def _rename_storage(body: Statement, renames: dict[str, str]) -> None:
+    from .sv_functions import iter_nodes, rename_local  # noqa: PLC0415
+
+    for node in iter_nodes(body, set()):
+        if isinstance(node, Identifier):
+            rename_local(node, renames)
+        elif isinstance(node, EventTrigger) and node.event in renames:
+            node.event = renames[node.event]
+
+
+def _inline_call(
+    module: Module, call: TaskEnable, task: TaskDecl, per_call: dict[str, Variable], *, named: bool
+) -> Statement:
+    """*per_call*: the storage (by name) this call gets its own copy of
+    (an automatic task's, `_make_static`)."""
+    renames: dict[str, str] = {}
+    if per_call:
+        taken = {v.name for v in module.variables}
+        k = 0
+        while any(f"{name}__call{k}" in taken for name in per_call):
+            k += 1
+        for name, template in per_call.items():
+            variable = copy.deepcopy(template)
+            variable.name = renames[name] = f"{name}__call{k}"
+            module.variables.append(variable)
     before: list[Statement] = []
     after: list[Statement] = []
     for i, port in enumerate(task.ports):
         storage = Identifier(_storage(task, port.name))
+        storage.name = renames.get(storage.name, storage.name)
         arg = call.arguments[i] if i < len(call.arguments) else port.default_value
         if arg is None:
             continue
@@ -141,6 +184,9 @@ def _inline_call(call: TaskEnable, task: TaskDecl, *, named: bool) -> Statement:
         if port.direction in (PortDirection.OUTPUT, PortDirection.INOUT):
             after.append(BlockingAssign(copy.deepcopy(arg), Identifier(storage.name), loc=call.loc))
     body = [copy.deepcopy(task.body)] if task.body is not None else []
+    if renames:
+        for statement in body:
+            _rename_storage(statement, renames)
     if named:
         # (A block named like the task, for `disable t` from another process
         # while this one is inside it.)
@@ -157,8 +203,7 @@ def inline_timed_tasks(module: Module) -> Module:
     timed = _timed_tasks(module)
     if not timed:
         return module
-    for task in timed.values():
-        _make_static(module, task)
+    per_call = {name: _make_static(module, task) for name, task in timed.items()}
     disabled = {node.target for node in module.walk() if isinstance(node, DisableStatement)}
     roots = [*module.initial_blocks, *module.always_blocks, *(t for t in module.tasks if t.name not in timed)]
     for _ in range(_MAX_DEPTH):
@@ -166,7 +211,10 @@ def inline_timed_tasks(module: Module) -> Module:
         for root in roots:
             for node in iter_nodes(root, set()):
                 if isinstance(node, TaskEnable) and node.task_name in timed:
-                    replacements[id(node)] = _inline_call(node, timed[node.task_name], named=node.task_name in disabled)
+                    name = node.task_name
+                    replacements[id(node)] = _inline_call(
+                        module, node, timed[name], per_call[name], named=name in disabled
+                    )
         if not replacements:
             return module
         for root in roots:

@@ -200,3 +200,42 @@ def test_conflicts_are_reported(caplog):
         sim = Simulator(design.get_module("top"), engine="reference", design=design)
     assert [(c.signal, c.bits) for c in sim.driver_conflicts] == [("c", [0])]
     assert "'c'[0] has 2 conflicting drivers: assign c = 1'b1; (line 19); assign c = 1'b0; (line 19)" in caplog.text
+
+
+# A transceiver (74245) whose drivers nest the tri-state idiom: `nOE ? 'z :
+# dir ? 'z : B` is enabled by `!nOE && !dir`. The inner ternary used to be
+# taken for a driven x: A and B both x (ivtest br_gh315).
+_NESTED_ENABLES = """\
+module xcvr(input dir, input nOE, inout [71:0] A, inout [71:0] B);
+  assign A = nOE ? {72{1'bz}} : dir ? {72{1'bz}} : B;
+  assign B = nOE ? {72{1'bz}} : dir ? A : {72{1'bz}};
+endmodule
+module top;
+  tri [71:0] A, B;
+  reg [71:0] Va, Vb;
+  reg dir, nOE;
+  assign A = Va;
+  assign B = Vb;
+  xcvr u(.dir(dir), .nOE(nOE), .A(A), .B(B));
+  initial begin
+    dir = 1; nOE = 1; Va = 72'hf0_0123_4567_89ab_cdef; Vb = {72{1'bz}};
+    #1 $display("%h %h", A, B);
+    nOE = 0;
+    #1 $display("%h %h", A, B);
+    dir = 0; Va = {72{1'bz}}; Vb = 72'h0f_fedc_ba98_7654_3210;
+    #1 $display("%h %h", A, B);
+    nOE = 1;
+    #1 $display("%h %h", A, B);
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_nested_tri_state_enables(engine):
+    assert _run(_NESTED_ENABLES, engine) == [
+        "f00123456789abcdef xxxxxxxxxxxxxxxxxx",
+        "f00123456789abcdef f00123456789abcdef",
+        "0ffedcba9876543210 0ffedcba9876543210",
+        "xxxxxxxxxxxxxxxxxx 0ffedcba9876543210",
+    ]

@@ -793,6 +793,20 @@ def lower_event_expressions(module: Module) -> Module:
     return module
 
 
+def event_net_expressions(module: Module) -> dict[str, Expression]:
+    """The expression of each net `lower_event_expressions` made, by name.
+    A wait arming on one compares against the expression's value then, not
+    the net's: a process that changes an operand and then waits
+    (`j = j + 1; @(m[j])`) ran before the net's assign did, so the net's
+    update fired the wait (ivtest automatic_task3)."""
+    out: dict[str, Expression] = {}
+    for assign in module.continuous_assigns:
+        lhs = assign.lhs
+        if isinstance(lhs, Identifier) and lhs.name.startswith("__vf_ev"):
+            out[lhs.name] = assign.rhs
+    return out
+
+
 def lower_streaming_targets(module: Module) -> Module:
     """Rewrite each assignment to a streaming concatenation (unpacking,
     IEEE 1800-2017 11.4.14.3), in place, as an assignment to the plain
@@ -1674,6 +1688,41 @@ def is_two_state(decl: object) -> bool:
     """Whether a variable/port declaration has a 2-state type."""
     kind = getattr(getattr(decl, "kind", None), "value", None)
     return kind in _TWO_STATE_KINDS or getattr(decl, "data_type", None) in _TWO_STATE_KINDS
+
+
+# cm:3e9b5d
+def lower_automatic_local_defaults(module: Module) -> Module:
+    """In place: each automatic task or function sets its automatic locals
+    that have no initializer to their default at the top of its body -- x,
+    0 for a 2-state one, 0.0 for a real -- as IEEE 1800-2017 6.21 starts
+    them on every call. They kept the last call's values (every engine for
+    a task; vm, vm-fast and compiled for a function: Icarus prints `k=x`
+    again in `repeat (2) t();`). (Not an unpacked array's words or an
+    event.)"""
+    from veriforge.model.statements import SeqBlock, Statement  # noqa: PLC0415
+    from veriforge.model.variables import VariableKind  # noqa: PLC0415
+
+    reals = (VariableKind.REAL, VariableKind.REALTIME)
+    subprograms: list[FunctionDecl | TaskDecl] = [*module.functions, *module.tasks]
+    for sub in subprograms:
+        if not sub.is_automatic or sub.body is None:
+            continue
+        resets: list[Statement] = []
+        for var in sub.locals:
+            if var.initial_value is not None or var.dimensions or var.kind == VariableKind.EVENT:
+                continue
+            if (var.lifetime or "automatic") != "automatic":
+                continue
+            if var.kind in reals:
+                value = Literal(0.0, original_text="0.0")
+            elif is_two_state(var):
+                value = Literal(0, base="d", original_text="0")
+            else:
+                value = Literal("x", base="b", is_x=True, original_text="'bx")
+            resets.append(BlockingAssign(Identifier(var.name, loc=var.loc), value, loc=var.loc))
+        if resets:
+            sub.body = SeqBlock(statements=[*resets, sub.body], loc=sub.loc)
+    return module
 
 
 def lower_two_state(module: Module) -> Module:

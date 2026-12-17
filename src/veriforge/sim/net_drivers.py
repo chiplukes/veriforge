@@ -455,17 +455,26 @@ def _driver(index: int, ca: ContinuousAssign, bits_of, width_of, env) -> _Driver
 
 
 def _z_shape(rhs: Expression, width: int, width_of, env) -> tuple[int, Expression | None]:
-    """(*rhs*'s always-z bits, the tri-state enable or None)."""
+    """(*rhs*'s always-z bits, the tri-state enable or None). Nested, the
+    enables of each level combine: ``n ? 'z : d ? 'z : b`` is enabled by
+    ``!n && !d`` (it took the inner ternary for a driven x, ivtest
+    br_gh315's 74245)."""
     full = (1 << width) - 1
     if isinstance(rhs, TernaryOp):
         on_true = _z_mask(rhs.true_expr, width, width_of, env)
         on_false = _z_mask(rhs.false_expr, width, width_of, env)
         if on_false == full and on_true != full:
-            return on_true, copy.deepcopy(rhs.condition)
+            return _and_enable(copy.deepcopy(rhs.condition), rhs.true_expr, width, width_of, env)
         if on_true == full and on_false != full:
-            return on_false, UnaryOp("!", copy.deepcopy(rhs.condition))
+            return _and_enable(UnaryOp("!", copy.deepcopy(rhs.condition)), rhs.false_expr, width, width_of, env)
         return on_true & on_false, None
     return _z_mask(rhs, width, width_of, env), None
+
+
+def _and_enable(cond: Expression, data: Expression, width: int, width_of, env) -> tuple[int, Expression]:
+    """*data*'s z shape, enabled by *cond* as well (`_z_shape`)."""
+    static, inner = _z_shape(data, width, width_of, env)
+    return static, cond if inner is None else BinaryOp("&&", cond, inner)
 
 
 def _z_mask(expr: Expression, width: int, width_of, env) -> int:

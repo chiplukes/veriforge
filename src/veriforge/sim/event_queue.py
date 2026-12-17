@@ -122,8 +122,29 @@ class CoroutineMixin:  # cm:f1d5b8
                 add_edge(edges, name, kind_ if kind_ in ("posedge", "negedge") else "level")
         prev = {name: self._coro_read(name) for name in edges}
         prev = {name: value for name, value in prev.items() if value is not None}
+        nets = getattr(self, "_event_nets", None)
+        for name in prev.keys() & nets.keys() if nets else ():
+            prev[name] = self._coro_event_net_value(name, nets[name], prev[name])
         if prev:
             self._coro_waits[(kind, proc_id)] = ({n: edges[n] for n in prev}, prev)  # type: ignore[attr-defined]
+
+    def _coro_event_net_value(self, name: str, expr: object, now: tuple[int, int]) -> tuple[int, int]:
+        """The value of *expr*, event net *name*'s expression
+        (`event_net_expressions`), at the net's width; *now*, the net's
+        value, if it can't be evaluated."""
+        from veriforge.model.expressions import Identifier  # noqa: PLC0415
+
+        from .sv_functions import iter_nodes  # noqa: PLC0415
+
+        names = {n.name for n in iter_nodes(expr, set()) if isinstance(n, Identifier)}
+        try:
+            width = self.read_signal(name).width  # type: ignore[attr-defined]
+            self._coro_sync_in(names)  # type: ignore[attr-defined]
+            value = self._ref_evaluator.eval(expr, self._ref_ctx, width=width)  # type: ignore[attr-defined]
+        except Exception:  # noqa: BLE001  (an operand it can't read: keep the net's value)
+            return now
+        keep = (1 << width) - 1
+        return (value.val & keep, value.mask & keep)
 
     def _coro_poll_waits(self) -> bool:
         """Schedule (at the current time, the next step) each waiting

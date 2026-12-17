@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from veriforge._env import get_env
-from veriforge.model.expressions import FunctionCall, Identifier
+from veriforge.model.expressions import Expression, FunctionCall, Identifier
 from veriforge.model.statements import EventTrigger
 from veriforge.semantics import starts_with_event_control
 from veriforge.sim.evaluator import EvalContext, ExpressionEvaluator
@@ -39,7 +39,7 @@ from veriforge.sim.executor import StatementExecutor, StopExecution
 from veriforge.sim.scheduler import init_declaration_info
 from veriforge.sim.trace import flush_dump, start_dump
 from veriforge.sim.value import Value
-from veriforge.sim.sv_functions import iter_nodes
+from veriforge.sim.sv_functions import event_net_expressions, iter_nodes
 
 from .codegen import CythonCodegen
 from .compiler import (
@@ -368,6 +368,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
         "_compiler",
         "_coro_disabled",
         "_coro_waits",
+        "_event_nets",
         "_event_queue",
         "_event_seq",
         "_finish_requested",
@@ -414,6 +415,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
         self._initial_blocks: list = []
         self._initial_coroutines: dict[int, object] = {}
         self._coro_waits: dict[tuple[str, int], tuple[dict, dict]] = {}
+        self._event_nets: dict[str, Expression] = {}
         self._coro_disabled: dict[tuple[str, int], str] = {}
         self._initial_sync_names: dict[int, set[str] | None] = {}
 
@@ -574,6 +576,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
         self._ref_executor._function_map = {f.name: f for f in module.functions}
         self._ref_executor._task_map = {t.name: t for t in module.tasks}
         self._ref_ctx = EvalContext()
+        self._event_nets = event_net_expressions(module)
         # (As the reference scheduler does: a call's signedness is its
         # function's declared return type. Without it every call read as
         # unsigned here -- `r = f(x)` of a `function signed [3:0]` (and a

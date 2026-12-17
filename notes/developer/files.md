@@ -108,7 +108,7 @@ src/veriforge/
 │   ├── udps.py           # User-defined primitive instances as assigns / always blocks (lower_udp_instances)
 │   ├── packed.py         # Packed dimension selectors lowered to guarded word slices (lower_packed_dimensions)
 │   ├── readmem.py        # $readmemh/$readmemb file loading (1364-2005 rules: x/z digits, comments, start/end, @address in declared addresses), shared by executor and VM; $writememh/$writememb text (dump)
-│   ├── sv_functions.py   # SV query/bit functions ($size/$left/$countones/$countbits...), width casts, 2-state lowering, dynamic initializers, reference-process marking
+│   ├── sv_functions.py   # SV query/bit functions ($size/$left/$countones/$countbits...), width casts, 2-state lowering, automatic local defaults, event-net expressions, dynamic initializers, reference-process marking
 │   ├── reals.py          # real/realtime lowering: 64-bit IEEE 754 bit patterns, $__vf_real operations incl. the real math functions (lower_reals, real_op)
 │   ├── display_format.py # $display-family formatting (Icarus conventions), %m scope names, display-arg lowering
 │   ├── file_io.py        # $fopen/$fclose/$fgetc/$fgets/$fscanf/$fseek/$feof/... file table (FileTable, C stdio semantics)
@@ -332,6 +332,7 @@ tests/
 │   ├── test_gate_primitives.py    # Gate primitives on every engine: arrays, delays, tri-state, pulls, force/release, round trip
 │   ├── test_udp_primitives.py     # UDPs on every engine: combinational/sequential tables, edges, initial, delays, by-name terminals, round trip
 │   ├── test_event_wait_timing.py  # In-body @/wait/@(ev) resume before the NBA region on every engine (Icarus-checked, 72-bit, memory)
+│   ├── test_automatic_subprograms.py  # Automatic task/function storage: per-call storage of a timed task, per-call local defaults, @(m[j]) armed values (Icarus-checked, 72-bit)
 │   ├── test_ivtest_wrong_values.py # ivtest silent wrong values (genblk names, scoped params, package binding, port defaults, nested @*, $writemem)
 │   ├── test_assertions.py         # Immediate assertions run (default $error, cover, x fails); concurrent ones are not checked
 │   ├── test_system_calls.py       # system_calls.SUPPORTED: each name has code in the simulator

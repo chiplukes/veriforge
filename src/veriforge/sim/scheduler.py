@@ -50,7 +50,7 @@ from ..semantics import (
 from ..semantics import range_width as _range_width
 from ..semantics import var_width as _var_width
 from .evaluator import EvalContext, ExpressionEvaluator, _expr_signed
-from .sv_functions import is_two_state
+from .sv_functions import event_net_expressions, is_two_state
 from .severity import WRITE_MARK, DisplayLog
 from .executor import DisableBlock, StatementExecutor, StopExecution, SuspendExecution
 from .event_queue import add_edge, edge_matches, timed_always_body
@@ -231,6 +231,7 @@ class Scheduler:  # cm:9a7f2c
         "_disabled",
         "_edge_changed",
         "_edge_to_seq_procs",
+        "_event_nets",
         "_event_timing_procs",
         "_event_waiting",
         "_finish_requested",
@@ -296,6 +297,7 @@ class Scheduler:  # cm:9a7f2c
         # Each entry: (process, edge_dict, values) where edge_dict maps signal →
         # edge_type and values holds each signal's value when the process suspended.
         self._event_waiting: list[tuple[Process, dict[str, str], dict[str, object]]] = []
+        self._event_nets: dict[str, Expression] = {}  # (`event_net_expressions`)
         # Processes another one disabled a block of, to resume by throwing
         # `DisableBlock(block)` into them (`_apply_disables`).
         self._disabled: dict[Process, str] = {}
@@ -342,6 +344,7 @@ class Scheduler:  # cm:9a7f2c
         from .elaborate import _build_param_env, parameter_signal_width, x_parameter_values  # noqa: PLC0415
 
         param_env = _build_param_env(module)
+        self._event_nets = event_net_expressions(module)
 
         # Register parameters as constant-valued signals -- first, since
         # declaration initializers may use them (they used to read x).
@@ -1055,6 +1058,12 @@ class Scheduler:  # cm:9a7f2c
                 # made before this process armed `@r` in the same step used to
                 # wake it -- `r = 0; go = 1;` then `wait (go); @r`.)
                 values = self._wait_values(edge_dict)
+                for name in edge_dict.keys() & self._event_nets.keys():
+                    # (The net's expression now: `event_net_expressions`.)
+                    net = self.ctx._signals.get(name)
+                    if net is not None:
+                        value = self.evaluator.eval(self._event_nets[name], self.ctx, width=net.width)
+                        values[name] = value.resize(net.width) if value.width != net.width else value
                 self._event_waiting.append((proc, edge_dict, values))
             else:
                 # Empty event list — reschedule next delta

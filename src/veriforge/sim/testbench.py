@@ -90,6 +90,7 @@ from .sv_functions import (
     lower_struct_param_fields,
     lower_sv_functions,
     lower_two_state,
+    lower_automatic_local_defaults,
     mark_reference_processes,
     lower_width_casts,
     materialize_task_locals,
@@ -364,6 +365,7 @@ class Simulator:  # cm:a5c8f4
         _resolve_typedef_widths(module)
         lower_wildcard_equality(module)  # (`==?`: widths known; before lower_width_casts, which sees its calls)
         lower_named_arguments(module)  # (first: every later pass sees positional calls)
+        lower_automatic_local_defaults(module)  # (before lower_function_outputs and inline_timed_tasks copy bodies)
         lower_function_outputs(module)  # (before materialize_task_locals: makes tasks)
         inline_timed_tasks(module)  # (after lower_function_outputs: its tasks too; before the timing passes)
         lower_urandom(module)  # (onto $random and $dist_uniform; before lower_random)

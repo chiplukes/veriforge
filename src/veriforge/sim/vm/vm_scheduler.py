@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 
 from veriforge.model.base import VerilogNode
 from veriforge.model.behavioral import SensitivityType
-from veriforge.model.expressions import FunctionCall, Identifier, Literal, StringLiteral
+from veriforge.model.expressions import Expression, FunctionCall, Identifier, Literal, StringLiteral
 from veriforge.model.statements import Statement, SystemTaskCall, TaskEnable
 
 from ..evaluator import EvalContext, ExpressionEvaluator
@@ -37,6 +37,7 @@ from ..scheduler import init_declaration_info
 from ...semantics import calls_user_function, starts_with_event_control
 from ..trace import flush_dump, start_dump
 from ..value import Value
+from ..sv_functions import event_net_expressions
 from .compiler import Compiler, CompiledProcess, ProcessType
 from .interpreter import Interpreter, StopSimulation, _format_display
 from .opcodes import max_stack_depth
@@ -133,6 +134,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
         "_coro_sync_names",
         "_coro_waits",
         "_cy_ctx",
+        "_event_nets",
         "_event_queue",
         "_event_seq",
         "_event_started",
@@ -237,6 +239,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
         self._ref_evaluator: ExpressionEvaluator | None = None
         self._ref_executor: StatementExecutor | None = None
         self._ref_ctx: EvalContext | None = None
+        self._event_nets: dict[str, Expression] = {}
         self._initial_coroutines: dict[int, object] = {}
         self._coro_waits: dict[tuple[str, int], tuple[dict, dict]] = {}
         self._coro_disabled: dict[tuple[str, int], str] = {}
@@ -496,6 +499,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
         self._ref_executor._function_map = {f.name: f for f in module.functions}
         self._ref_executor._task_map = {t.name: t for t in module.tasks}
         self._ref_ctx = EvalContext()
+        self._event_nets = event_net_expressions(module)
         # (As the reference scheduler does: a call's signedness is its
         # function's declared return type. Without it every call read as
         # unsigned here -- `r = f(x)` of a `function signed [3:0]` (and a

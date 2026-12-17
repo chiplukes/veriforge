@@ -158,10 +158,16 @@ functions in generate blocks or imported from packages work on every engine
 - A package-qualified call, `pk::f(x)`, doesn't parse (`import pk::*;`
   then `f(x)` works).
 - A task that waits is inlined into each caller with module storage
-  (`__task_<t>__<name>`): two processes inside one such task at the same
-  time share its ports and locals, also for an `automatic` task (ivtest
-  automatic_task gives the static output on every engine). One that
+  (`__task_<t>__<name>`): two processes inside one static such task at the
+  same time share its ports and locals. An `automatic` one gets storage
+  per call site (`__task_<t>__<name>__call<k>`, since 2026-12-16: ivtest
+  automatic_task*, automatic_events*, br_gh165, real_events,
+  string_events, pr2169870), but a call site run again while its earlier
+  run still waits (a `fork ... join_none` in a loop) shares it. One that
   calls itself is rejected.
+- An automatic subprogram's locals reset to their default on every call
+  (`lower_automatic_local_defaults`, since 2026-12-16), except an unpacked
+  array's words and a block-local variable inside it.
 - `return`/`break`/`continue` inside a `fork` is rejected.
 
 ### System tasks and functions: what is still missing
@@ -371,8 +377,8 @@ found these; each needs its own fix:
 - **t=0 process start order**: Icarus starts t=0 processes in source order;
   we start every `initial` block before every `always` block, so a race
   between them (an `always` waiting on an event an `initial` triggers at
-  t=0) goes the other way (pr2053944, pr3064375, automatic_events,
-  real_events, br_gh165, string_events). IEEE leaves the order open.
+  t=0) goes the other way (pr2053944, pr3064375). IEEE leaves the order
+  open.
 - **`%m`** prints our flattened scope names, not Icarus' (pr2091455,
   pr1898983, pr985).
 - **Reals**: `$itor` of a wide value, `-0`, `inf`, `%G` (several gold diffs).
@@ -444,9 +450,8 @@ found these; each needs its own fix:
     z prints x, casez with x, `pr1701921`'s two drivers); `$simtime` (14);
     display formatting details (14: `%d` width of a parameter, `%0s`, `%%` at
     the end, warning text); the constant evaluator (10, above); automatic
-    tasks run concurrently share their locals and arguments (9:
-    automatic_task*, automatic_events*, br_gh165, real_events,
-    string_events, pr2169870); specify/specparam/path delays (7); a port
+    tasks run concurrently shared their locals and arguments (9, fixed
+    2026-12-16: `tests/test_sim/test_automatic_subprograms.py`); specify/specparam/path delays (7); a port
     declared as a part-select, `module dummy(.B(A[2:1]))`, which drops the
     port expression (pr377); the time-0 start order (br991a: Icarus starts
     processes in source order); and pr2986528, an `always @*` reading only
