@@ -33,7 +33,7 @@ from veriforge.model.expressions import (
     UnaryOp,
     WidthCast,
 )
-from veriforge.model.statements import BlockingAssign, Statement
+from veriforge.model.statements import BlockingAssign, CaseStatement, Statement
 from veriforge.model.variables import Variable, VariableKind
 from veriforge.semantics import const_int
 
@@ -687,6 +687,73 @@ def lower_signed_indices(module: Module) -> Module:
         local_names = {d.name for d in local_decls}
         scope = (signed_names - local_names) | {d.name for d in local_decls if d.signed}
         _rewrite(tf, make_lower(scope), seen)
+    return module
+
+
+# cm:6b1e4f
+def lower_case_item_widths(module: Module) -> Module:
+    """Sign-extend a ``case`` statement's narrower expressions to the widest
+    one's width (``W'(e)``), in place, where IEEE 1800-2017 12.5 makes them
+    signed: when the case expression and every item are signed. A negative
+    unsized constant item (``-2``) is sign-extended in any case, as ``===``
+    extends it (Icarus alike). Every engine zero-extended them: ``case (v)
+    3'sb100`` of a 3-bit ``v`` never matched a ``4'sb1100`` item."""
+    from veriforge.semantics import expr_signed, expr_width, range_width  # noqa: PLC0415
+    from veriforge.sim.sv_functions import _declarations  # noqa: PLC0415
+
+    from .elaborate import _build_param_env, _negative_unsized, _resolved_param_literal_width  # noqa: PLC0415
+
+    cases = [n for n in iter_nodes(module, set()) if isinstance(n, CaseStatement)]
+    if not cases:
+        return module
+    env = {k: v for k, v in _build_param_env(module).items() if isinstance(v, int)}
+    module_decls: list[Port | Net | Variable] = [*module.ports, *module.nets, *module.variables]
+    widths = {name: d[2] for name, d in _declarations(module, env).items()}
+    for param in module.parameters:
+        width = _resolved_param_literal_width(param, env)  # type: ignore[arg-type]
+        if width is not None and param.name not in widths:
+            widths[param.name] = width
+    signed_names = {d.name for d in module_decls if d.signed} | {p.name for p in module.parameters if p.signed}
+    func_signed = {f.name: bool(f.signed) for f in module.functions}
+
+    def lower(case: CaseStatement, scope_widths: dict[str, int], scope_signed: set[str]) -> None:
+        exprs = [case.expression, *(v for item in case.items for v in item.values)]
+        try:
+            sizes = [expr_width(e, lambda n: scope_widths.get(n, 32), env) for e in exprs]
+            signs = [expr_signed(e, lambda n: n in scope_signed, lambda f: func_signed.get(f, False)) for e in exprs]
+        except (TypeError, ValueError, KeyError):
+            return
+        width = max(sizes)
+        all_signed = all(signs)
+
+        def widen(e: Expression, size: int, signed: bool) -> Expression:  # noqa: FBT001
+            if size >= width or not signed or not (all_signed or _negative_unsized(e)):
+                return e
+            return WidthCast(_index_literal(width), e, loc=e.loc)
+
+        case.expression = widen(case.expression, sizes[0], signs[0])
+        k = 1
+        for item in case.items:
+            for i, value in enumerate(item.values):
+                item.values[i] = widen(value, sizes[k], signs[k])
+                k += 1
+
+    seen: set[int] = set()
+    tfs: list[FunctionDecl | TaskDecl] = [*module.functions, *module.tasks]
+    for tf in tfs:
+        local_decls = [*tf.ports, *getattr(tf, "locals", ()), *getattr(tf, "local_vars", ())]
+        local_names = {d.name for d in local_decls}
+        scope_widths = {**widths, **{n: d[2] for n, d in _declarations(module, env, local_decls).items()}}
+        scope_signed = (signed_names - local_names) | {d.name for d in local_decls if d.signed}
+        if getattr(tf, "return_range", None) is not None:  # (a function's return variable)
+            scope_widths[tf.name] = range_width(tf.return_range, env)  # type: ignore[union-attr]
+            scope_signed = scope_signed | {tf.name} if getattr(tf, "signed", False) else scope_signed - {tf.name}
+        for node in iter_nodes(tf, seen):
+            if isinstance(node, CaseStatement):
+                lower(node, scope_widths, scope_signed)
+    for node in iter_nodes(module, seen):
+        if isinstance(node, CaseStatement):
+            lower(node, widths, signed_names)
     return module
 
 

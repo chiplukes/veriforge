@@ -15,8 +15,9 @@ An integral operand of a real operator is converted at its own
 1.0`` of two 8-bit regs wraps at 8 bits, as in Icarus and Verilator. A real
 in an integral context (an integral assignment target, an index, a width
 cast, ``%d``) rounds to the nearest integer, ties away from zero, as a
-64-bit signed value. Bitwise, shift, reduction, concatenation and select
-operations on a real are errors, as in the LRM.
+64-bit signed value; an infinity or NaN converts to x (Icarus). Bitwise,
+shift, reduction, concatenation and select operations on a real are errors,
+as in the LRM.
 
 ``$display``-family arguments that are real are wrapped in the marker
 ``$__vf_rdisp``, which `display_format.lower_display_args` (run later)
@@ -24,8 +25,11 @@ turns into the ``REAL_FLAG`` / ``REAL_ALT_FLAG`` format flags (an
 unformatted real prints as C's ``%#g``, Icarus's default) or, under an
 integer specifier, into the rounded integer printed unpadded (Icarus).
 
+A ``case`` on a real expression or item becomes ``case (1'b1)`` with real
+``==`` items (``casez``/``casex`` of a real is an error, as in the LRM).
+
 Not supported (raise ``NotImplementedError``): converting an integral
-operand wider than 64 bits, and ``case`` on a real expression.
+operand wider than 64 bits.
 """
 
 from __future__ import annotations
@@ -164,10 +168,15 @@ def real_to_int(x: float, *, truncate: bool = False) -> int:
     in Icarus. NaN and infinities give 0."""
     if math.isnan(x) or math.isinf(x):
         return 0
+    return exact_int(x, truncate=truncate) & _MASK64
+
+
+def exact_int(x: float, *, truncate: bool = False) -> int:
+    """The finite *x* rounded half away from zero (or truncated), exactly."""
     n = math.trunc(x)  # (exact: a double's fraction is exact)
     if not truncate and abs(x - n) >= 0.5:  # noqa: PLR2004
         n += 1 if x > 0 else -1
-    return n & _MASK64
+    return n
 
 
 def int_to_real(val: int, mask: int, width: int, *, signed: bool) -> float:
@@ -300,6 +309,9 @@ def real_call_width(call: FunctionCall) -> int:
 # ── The lowering ─────────────────────────────────────────────────────────
 
 
+_RADIX = {"b": 2, "o": 8, "d": 10, "h": 16}
+
+
 def _lit64(bits: int) -> Literal:
     return Literal(bits & _MASK64, width=64, base="h", original_text=f"64'h{bits & _MASK64:016x}")
 
@@ -337,8 +349,23 @@ def _truth(a: Expression) -> Expression:
     return BinaryOp("!=", BinaryOp("&", a, _lit64(_SIGN - 1)), _lit64(0))
 
 
-def _as_signed_int(real: Expression, op: int = RTOI) -> Expression:
-    return FunctionCall("$signed", [_call(op, real)])
+_EXPONENT = 0x7FF0000000000000
+
+
+def _as_signed_int(real: Expression, op: int = RTOI, width: int = 64) -> Expression:
+    """The double *real* as a signed integer of *width* bits (`RTOI`:
+    rounded; `TRUNC`: truncated), x for an infinity or NaN, as in Icarus (it
+    was 0)."""
+
+    def converted(value: Expression) -> Expression:
+        call = _call(op, value)
+        return FunctionCall("$signed", [call if width == 64 else WidthCast(_lit32(width), call)])  # noqa: PLR2004
+
+    unknown = Literal("x", width=width, base="b", signed=True, is_x=True, original_text=f"{width}'sbx")
+    if _is_lit(real):
+        return unknown if _lit_int(real) & _EXPONENT == _EXPONENT else converted(real)
+    finite = BinaryOp("!=", BinaryOp("&", real, _lit64(_EXPONENT)), _lit64(_EXPONENT))
+    return TernaryOp(finite, converted(copy.deepcopy(real)), unknown)
 
 
 class _Scope:
@@ -364,6 +391,9 @@ class _Scope:
         self.widths = widths
         self.signed = signed
         self.env = env
+        # Parameters whose value is a literal with x/z bits (the constant
+        # evaluator holds none): converted to real, those bits read as 0.
+        self.xz_params: dict[str, Literal] = {}
 
     def child(self, reals: set[str], not_real: set[str], widths: dict[str, int], signed: set[str]) -> _Scope:
         out = copy.copy(self)
@@ -390,6 +420,11 @@ class _Lowerer:
         if width > 64:  # noqa: PLR2004
             raise NotImplementedError(f"converting a {width}-bit integer to real (at most 64 bits are supported)")
         signed = self._signed(e)
+        if isinstance(out, Identifier) and not out.hierarchy and out.name in self.scope.xz_params:
+            out = self.scope.xz_params[out.name]
+        if isinstance(out, Literal) and (out.is_x or out.is_z) and isinstance(out.value, str) and out.base in _RADIX:
+            digits = "".join("0" if c in "xXzZ?" else c for c in out.value.replace("_", ""))
+            out = Literal(int(digits, _RADIX[out.base]), width=out.width, original_text=digits)
         if _is_lit(out):
             value = to_bits(int_to_real(_lit_int(out), 0, width, signed=signed))
             return _lit64(value)
@@ -526,7 +561,7 @@ class _Lowerer:
         if name == "$itor" and args:
             return self.real(args[0]), True
         if name == "$rtoi" and args:
-            return FunctionCall("$signed", [WidthCast(_lit32(32), _call(TRUNC, self.real(args[0])))]), False
+            return _as_signed_int(self.real(args[0]), TRUNC, 32), False
         if name == "$realtobits" and args:
             return self.real(args[0]), False
         if name == "$bitstoreal" and args:
@@ -615,7 +650,14 @@ class _Lowerer:
         if isinstance(obj, CaseStatement):
             exprs = [obj.expression, *(v for item in obj.items for v in item.values)]
             if any(self.lower(x)[1] for x in exprs):
-                raise NotImplementedError("case on a real expression")
+                # (`case (r) 1.5: ...`: `case (1'b1) r == 1.5: ...`; every pair compared as
+                # reals, `3'sb110` too; the case expression is evaluated per item)
+                if obj.case_type != "case":
+                    raise NotImplementedError(f"{obj.case_type} on a real expression")
+                subject = obj.expression
+                for item in obj.items:
+                    item.values = [_call(EQ, self.real(copy.deepcopy(subject)), self.real(v)) for v in item.values]
+                obj.expression = Literal(1, width=1, base="b", original_text="1'b1")
         if isinstance(obj, (SensitivityEdge, EventControl)):
             if isinstance(obj, EventControl):
                 self.statement(obj.body) if obj.body is not None else None
@@ -735,7 +777,7 @@ def lower_reals(module: Module, record: set[str] | None = None) -> Module:
     """Lower every real in *module*, in place (see the module docstring).
     *record* gets the names of the module-level real variables and ports
     (and real memories), for the Python API (`Simulator.read_real`)."""
-    from .elaborate import _build_param_env  # noqa: PLC0415
+    from .elaborate import _build_param_env, _resolved_param_literal_width  # noqa: PLC0415
 
     if not _mentions_real(module):
         return module
@@ -743,6 +785,14 @@ def lower_reals(module: Module, record: set[str] | None = None) -> Module:
     decls: list[Any] = [*module.ports, *module.nets, *module.variables]
     widths = {d.name: _width_of_decl(d, env) for d in decls}
     signed = {d.name for d in decls if getattr(d, "signed", False) and not _is_real_kind(d)}
+    for param in module.parameters:  # (`real r = P;` converts P at its own width and signedness)
+        if param.param_type in ("real", "realtime", "shortreal") or param.name in widths:
+            continue
+        width = _resolved_param_literal_width(param, env)  # type: ignore[arg-type]
+        if width is not None:
+            widths[param.name] = width
+        if param.signed:
+            signed.add(param.name)
     reals = {d.name for d in decls if _is_real_kind(d) and not getattr(d, "dimensions", None)}
     real_memories = {
         d.name: len(d.dimensions) - getattr(d, "packed_dim_count", 0)
@@ -759,6 +809,11 @@ def lower_reals(module: Module, record: set[str] | None = None) -> Module:
         signed,
         env,
     )
+    scope.xz_params = {
+        p.name: p.default_value
+        for p in module.parameters
+        if isinstance(p.default_value, Literal) and (p.default_value.is_x or p.default_value.is_z)
+    }
     lowerer = _Lowerer(scope)
     if record is not None:
         record.update(reals, real_memories)
@@ -773,6 +828,11 @@ def lower_reals(module: Module, record: set[str] | None = None) -> Module:
         lowered, is_real = lowerer.lower(value)
         if typed_real and not is_real:
             lowered, is_real = lowerer.real(value), True
+        if is_real and not _is_lit(lowered):
+            # (`localparam real R = f(15.0);`, `= -7`, a `?:` of real parameters)
+            bits = _constant_bits(lowered, module, scope, env)
+            if bits is not None:
+                lowered = _lit64(bits)
         if is_real and typed_integral:
             # (`localparam integer W = 1.5 * 4;`: an integer, rounded)
             if not _is_lit(lowered):
@@ -799,32 +859,17 @@ def lower_reals(module: Module, record: set[str] | None = None) -> Module:
     # Functions and tasks: their own ports and locals.
     subs: list[Any] = [*module.functions, *module.tasks]
     for sub in subs:
-        locals_: list[Any] = [*sub.ports, *getattr(sub, "locals", ()), *getattr(sub, "local_vars", ())]
-        sub_reals = {d.name for d in locals_ if _is_real_kind(d) and not getattr(d, "dimensions", None)}
-        if getattr(sub, "return_kind", None) in ("real", "realtime"):
-            sub_reals.add(sub.name)
-        names = {d.name for d in locals_} | {sub.name}
-        sub_widths = {d.name: _width_of_decl(d, env) for d in locals_}
-        sub_signed = {d.name for d in locals_ if getattr(d, "signed", False) and not _is_real_kind(d)}
-        sub_lowerer = _Lowerer(scope.child(sub_reals, names - sub_reals, sub_widths, sub_signed))
-        sub_lowerer.statement(sub.body)
-        for decl in locals_:
-            if isinstance(decl, Variable):
-                _lower_decl(decl, sub_lowerer)
-            elif _is_real_port(decl):
-                decl.data_type = None
-                decl.width = _range64()
-        if getattr(sub, "return_kind", None) in ("real", "realtime"):
-            sub.return_kind = None
-            sub.return_range = _range64()
+        _lower_subprogram(sub, scope, env)
 
     for port in module.ports:
+        _lower_range(port.width, lowerer)
         if _is_real_port(port):
             # (`output wire real o` stays a net; `output real o` is a variable)
             output = getattr(port.direction, "value", "") == "output" and not port.net_type
             port.data_type = "reg" if output else None
             port.width = _range64()
     for net in module.nets:
+        _lower_range(net.width, lowerer)
         if _is_real_kind(net):  # (`wire real r;`: a net of a real's 64 bits)
             if net.initial_value is not None:
                 net.initial_value = lowerer.real(net.initial_value)
@@ -834,16 +879,71 @@ def lower_reals(module: Module, record: set[str] | None = None) -> Module:
     return module
 
 
+def _lower_subprogram(sub: Any, scope: _Scope, env: dict[str, int]) -> None:
+    """Lower a function's or task's body, ports and locals, in place."""
+    locals_: list[Any] = [*sub.ports, *getattr(sub, "locals", ()), *getattr(sub, "local_vars", ())]
+    sub_reals = {d.name for d in locals_ if _is_real_kind(d) and not getattr(d, "dimensions", None)}
+    if getattr(sub, "return_kind", None) in ("real", "realtime"):
+        sub_reals.add(sub.name)
+    names = {d.name for d in locals_} | {sub.name}
+    sub_widths = {d.name: _width_of_decl(d, env) for d in locals_}
+    sub_signed = {d.name for d in locals_ if getattr(d, "signed", False) and not _is_real_kind(d)}
+    sub_lowerer = _Lowerer(scope.child(sub_reals, names - sub_reals, sub_widths, sub_signed))
+    sub_lowerer.statement(sub.body)
+    for decl in locals_:
+        if isinstance(decl, Variable):
+            _lower_decl(decl, sub_lowerer)
+        elif _is_real_port(decl):
+            decl.data_type = None
+            decl.width = _range64()
+    if getattr(sub, "return_kind", None) in ("real", "realtime"):
+        sub.return_kind = None
+        sub.return_range = _range64()
+
+
+def _constant_bits(expr: Expression, module: Module, scope: _Scope, env: dict[str, int]) -> int | None:
+    """The value of the lowered constant *expr* (a double's bits when it is
+    real): constant function calls run on lowered copies of *module*'s
+    functions, with the real parameters known so far. None: not constant."""
+    from .elaborate import _eval_const_expr  # noqa: PLC0415
+
+    functions = copy.deepcopy(module.functions)
+    for func in functions:
+        _lower_subprogram(func, scope, env)
+    const_env: dict[str, int | str] = {**env, "__functions__": {f.name: f for f in functions}}  # type: ignore[dict-item]
+    try:
+        value = _eval_const_expr(expr, const_env)
+    except (ValueError, TypeError, ArithmeticError, NotImplementedError, KeyError, RecursionError):
+        return None
+    return value & _MASK64 if isinstance(value, int) else None
+
+
+def _lower_range(rng: Range | None, lowerer: _Lowerer) -> None:
+    """A declaration range's real bounds, rounded (``reg [$sqrt(16)-1:0]``,
+    folded: ivtest v2005_math)."""
+    if rng is None:
+        return
+    for end in ("msb", "lsb"):
+        bound = getattr(rng, end, None)
+        if isinstance(bound, Expression) and lowerer.lower(bound)[1]:
+            setattr(rng, end, lowerer.integral(bound))
+
+
 def _rounded_literal(bits: int) -> Expression:
-    """The double *bits*, rounded, as a (signed) integer constant."""
-    n = real_to_int(from_bits(bits))
-    n = n - (1 << 64) if n >> 63 else n
+    """The double *bits*, rounded, as a (signed) integer constant: exactly
+    (``localparam [71:0] P = 1e20`` keeps every bit, as in Icarus; it was
+    cut to 64), x for an infinity or NaN."""
+    x = from_bits(bits)
+    if math.isnan(x) or math.isinf(x):
+        return Literal("x", width=64, base="b", signed=True, is_x=True, original_text="64'sbx")
+    n = exact_int(x)
     lit = Literal(abs(n), signed=True, original_text=str(abs(n)))
     return UnaryOp("-", lit) if n < 0 else lit
 
 
 def _lower_decl(decl: Variable, lowerer: _Lowerer) -> None:
     real = _is_real_kind(decl)
+    _lower_range(decl.width, lowerer)
     if decl.initial_value is not None:
         decl.initial_value = lowerer.real(decl.initial_value) if real else lowerer.integral(decl.initial_value)
     if real:

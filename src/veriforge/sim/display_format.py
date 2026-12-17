@@ -416,10 +416,14 @@ def _canonical(
                 else:
                     # An integer specifier prints the rounded value, unpadded
                     # unless a width is given (Icarus: `%d` of 3.25 is `3`).
-                    data.append(_rounded(consumed))
                     flag = SIGNED_FLAG if spec == "d" else ""
                     sized = any(ch.isdigit() for ch in body[:-1]) or spec not in "dhxob"
                     piece = f"%{flag}{body}" if sized else f"%{flag}0{body}"
+                    if spec == "d":  # (an infinity or NaN prints `inf`, `-inf`, `nan`, as in Icarus)
+                        data.append(_decimal_text(consumed.arguments[0], piece, body[:-1] if sized else "0"))  # type: ignore[attr-defined]
+                        piece = f"%{STRING_FLAG}s"
+                    else:
+                        data.append(_rounded(consumed))
             elif spec in CONSUMING and i < len(args):
                 consumed = args[i]
                 i += 1
@@ -439,9 +443,32 @@ def _is_real_marker(expr: Expression) -> bool:
 
 def _rounded(marker: Expression) -> Expression:
     """A marked real argument, rounded to a 64-bit signed integer."""
-    from .reals import RTOI, _call  # noqa: PLC0415
+    from .reals import _as_signed_int  # noqa: PLC0415
 
-    return FunctionCall("$signed", [_call(RTOI, marker.arguments[0])])  # type: ignore[attr-defined]
+    return _as_signed_int(marker.arguments[0])  # type: ignore[attr-defined]
+
+
+def _decimal_text(real: Expression, piece: str, pad: str) -> Expression:
+    """``%d`` of the double *real*: its rounded value in *piece*, or for an
+    infinity or NaN its name, padded to *pad*."""
+    import copy  # noqa: PLC0415
+
+    from veriforge.model.expressions import BinaryOp, TernaryOp  # noqa: PLC0415
+
+    from .reals import _EXPONENT, _lit64  # noqa: PLC0415
+
+    def bits(mask: int) -> Expression:
+        return BinaryOp("&", copy.deepcopy(real), _lit64(mask))
+
+    finite = BinaryOp("!=", bits(_EXPONENT), _lit64(_EXPONENT))
+    nan = BinaryOp("!=", bits((1 << 52) - 1), _lit64(0))
+    negative = BinaryOp("!=", bits(1 << 63), _lit64(0))
+    name = TernaryOp(nan, StringLiteral("nan"), TernaryOp(negative, StringLiteral("-inf"), StringLiteral("inf")))
+    return TernaryOp(
+        finite,
+        FunctionCall("$sformatf", [StringLiteral(piece), _rounded(FunctionCall(_REAL_MARKER, [real]))]),
+        FunctionCall("$sformatf", [StringLiteral(f"%{pad}s"), name]),
+    )
 
 
 def _signed(expr: Expression, signed_of) -> bool:

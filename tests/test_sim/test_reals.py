@@ -327,7 +327,7 @@ def test_unsupported_and_illegal_uses():
         ("real r; reg [3:0] b; initial b = r[1];", TypeError),
         ("real r; reg [3:0] b; initial b = r & 1;", TypeError),
         ("real r; reg [99:0] w; initial r = w;", NotImplementedError),
-        ("real r; reg b; initial case (r) 1.0: b = 1; endcase", NotImplementedError),
+        ("real r; reg b; initial casez (r) 1.0: b = 1; endcase", NotImplementedError),  # (`case`: supported)
     ):
         design = _design(f"module t;\n  {body}\nendmodule\n")
         with pytest.raises(error):
@@ -344,3 +344,87 @@ def test_parse_and_emit():
     out = emit_module(module)
     assert "parameter real P = 1.5" in out and "real r = 3.25;" in out, out
     assert emit_module(_design(out).modules[0]) == out
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_constant_real_parameters_and_cases(engine):
+    # (Icarus-checked.) A real parameter set by a constant function, an
+    # integer, an x-bit parameter or a `?:` of real parameters, a `case` on
+    # a real and signed mixed-width items in constant functions, a `time`
+    # parameter's 64 bits, a 72-bit parameter of a real and a real in a
+    # declaration range: each raised NotImplementedError ("non-constant
+    # value", "case on a real expression") or was cut to 32/64 bits.
+    source = """module t;
+  function real half(input real a); half = a / 2.0 + 0.25; endfunction
+  function real i_to_r(input signed [3:0] v); i_to_r = v + 0.5; endfunction
+  function [5:0] widen(input signed [3:0] v); widen = v; endfunction
+  function [2:0] pick(input real x);
+    case (x) 1.0: pick = 1; 2.5, 3.0: pick = 2; default: pick = 3; endcase
+  endfunction
+  function [1:0] ffo(input [3:1] x);
+    casez (x) 3'b1??: ffo = 3; 3'b01?: ffo = 2; 3'b001: ffo = 1; default: ffo = 0; endcase
+  endfunction
+  function [2:0] look(input signed [2:0] v);
+    case (v) 4'sb0100: look = 1; 3'sb100: look = 2; 2'sb10: look = 3; default: look = 4; endcase
+  endfunction
+  localparam real R = half(15.0);
+  localparam real N = -7;
+  localparam logic [7:0] X = 8'bx0z00111;
+  localparam real RX = X;
+  localparam real T = (R > N) ? R : N;
+  localparam integer I = half(5.0);
+  localparam real IR = i_to_r(-9);
+  localparam W = widen(8), P1 = pick(2.5), P2 = pick(7.0), F = ffo(3'b011), L1 = look(3'sb100), L2 = look(3'sb110);
+  localparam time TM = -1.0;
+  localparam [71:0] BIG = 1.0e20;
+  reg [$sqrt(16)-1:0] r4;
+  initial begin
+    $display("%g %g %g %g %0d %g", R, N, RX, T, I, IR);
+    $display("%0d %0d %0d %0d %0d %0d %0d %0d %h", W, P1, P2, F, L1, L2, TM, $bits(r4), BIG);
+  end
+endmodule
+"""
+    assert _display(source, engine) == [
+        "7.75 -7 7 7.75 3 7.5",
+        "56 2 3 2 2 3 18446744073709551615 4 056bc75e2d63100000",
+    ]
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_real_case_signed_case_items_and_non_finite_conversions(engine):
+    # (Icarus-checked.) `case` on a real compares every item as a real; a
+    # case whose expressions are all signed sign-extends them to the widest
+    # (and a negative unsized item is sign-extended, as `===` does); an
+    # infinity or NaN converts to x, and `%d` prints its name. `case (r)`
+    # raised NotImplementedError, the signed items were zero-extended and
+    # the conversions gave 0.
+    source = """module t;
+  real r, z, p, n; integer i; reg [71:0] w; reg [7:0] b; reg signed [2:0] v; reg signed [70:0] sw;
+  wire [7:0] cw = p;
+  integer k;
+  initial begin
+    z = 0.0; p = 1.0 / z; n = 0.0 / z;
+    for (k = 0; k < 4; k = k + 1) begin
+      r = k * 1.25;
+      case (r) 0.0: i = 10; 1.25, 2.5: i = 20; 3'sb110: i = 30; default: i = 40; endcase
+      $write("%0d ", i);
+    end
+    v = -2; case (v) 4'b0110: i = 1; 3'sb110: i = 2; -1.0: i = 3; default: i = 4; endcase $display("%0d", i);
+    v = -4; case (v) 4'sb0100: i = 1; 3'sb100: i = 2; default: i = 4; endcase $display(i);
+    sw = -3; case (sw) 3'sb101: i = 5; default: i = 6; endcase $display(i);
+    w = {72{1'b1}}; case (w) -1: i = 7; default: i = 8; endcase $display(i);
+    i = p; w = -p; b = n; $display("%d %h %b", i, w, b);
+    i = $rtoi(n); $display("%d", i);
+    #1 $display("%b [%d] [%5d] [%0d] [%-5d|] %d", cw, p, n, -p, p, 2.5);
+  end
+endmodule
+"""
+    assert _display(source, engine, max_time=10) == [
+        "10 20 20 40 2",
+        "          2",
+        "          5",
+        "          7",
+        "          x xxxxxxxxxxxxxxxxxx xxxxxxxx",
+        "          x",
+        "xxxxxxxx [inf] [  nan] [-inf] [inf  |] 3",
+    ]

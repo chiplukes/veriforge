@@ -45,6 +45,7 @@ from .ascending import (
     flatten_unpacked_arrays,
     lower_ascending_ranges,
     lower_memory_bases,
+    lower_case_item_widths,
     lower_signed_indices,
 )
 from .packed import lower_packed_dimensions
@@ -393,6 +394,7 @@ class Simulator:  # cm:a5c8f4
         # sign-extended (flattening's per-dimension range check used to see the
         # untruncated value and drop a valid write).
         lower_signed_indices(module)
+        lower_case_item_widths(module)  # (signed case items sign-extended; after lower_reals' real cases)
         self._packed_reversals: dict[str, int] = {}
         lower_packed_dimensions(module, self._packed_reversals)  # before range/array normalization
         # Every constant packed range becomes [w-1:0] (selects remapped): the

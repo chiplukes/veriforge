@@ -62,6 +62,7 @@ from ..model.ports import Port, PortDirection
 from ..model.statements import (
     BlockingAssign,
     BreakStatement,
+    CaseStatement,
     ContinueStatement,
     ElaborationTask,
     EventTrigger,
@@ -71,6 +72,7 @@ from ..model.statements import (
     RepeatLoop,
     ReturnStatement,
     SeqBlock,
+    SystemTaskCall,
     TaskEnable,
     WhileLoop,
 )
@@ -1543,6 +1545,8 @@ def _resolved_param_literal_width(param: Parameter, env: dict[str, int | str]) -
         return None
     if param.param_type in INTEGER_ATOM_WIDTHS:
         return INTEGER_ATOM_WIDTHS[param.param_type]  # (`localparam byte B = -1` was 32 bits)
+    if param.param_type == "time" and param.width is None:
+        return 64  # (`localparam time T = -1` was 32 bits)
     if isinstance(param.param_type, str):
         # A typedef'd parameter (`parameter p::cfg_t Cfg = '0`) is its type's
         # width, not its value's (`$bits(Cfg)` was 32, the `'0`'s).
@@ -1610,6 +1614,9 @@ def _constant_expression_width(expr: Expression, env: dict[str, int | str], scop
             width = env.get(f"$bits:{candidate}")
             if isinstance(width, int):
                 return width
+        width = env.get(f"$width:{name}")  # (a constant function's port or local)
+        if isinstance(width, int):
+            return width
         raise ValueError(f"Unresolved constant width: {name}")
 
     def function_width(name: str) -> int | None:
@@ -2881,6 +2888,11 @@ def _eval_const_expr(expr: Expression, env: dict[str, int | str]) -> int | str:
         val = _eval_const_expr(expr.operand, env)
         if not isinstance(width, int) or not isinstance(val, int) or width <= 0:
             raise ValueError("Cannot evaluate WidthCast as constant expression")
+        size = _constant_expression_width(expr.operand, env)
+        if size and _const_signed(expr.operand, env):
+            # (a signed operand sign-extends: `4'(3'sb100)` is 4'b1100)
+            val &= (1 << size) - 1
+            val -= (val >> (size - 1)) << size
         return val & ((1 << width) - 1)
     if isinstance(expr, Concatenation):
         # Single-element concatenation {X} is just X.
@@ -3001,7 +3013,7 @@ def _eval_const_expr(expr: Expression, env: dict[str, int | str]) -> int | str:
         user_funcs = env.get("__functions__")
         if isinstance(user_funcs, dict) and expr.name in user_funcs:
             func = user_funcs[expr.name]
-            arg_vals = [_eval_const_expr(a, env) for a in expr.arguments]
+            arg_vals = [_const_argument(a, env) for a in expr.arguments]
             for port in func.ports[len(arg_vals) :]:
                 if port.default_value is None:
                     break
@@ -3030,8 +3042,10 @@ def _eval_const_expr(expr: Expression, env: dict[str, int | str]) -> int | str:
                         local_env.pop(v.name, None)
             for port, val in zip(func.ports, arg_vals):
                 w = widths.get(port.name)
-                if isinstance(val, int) and w is not None and not port.signed:
+                if isinstance(val, int) and w is not None:
                     val &= (1 << w) - 1  # (an argument is assigned to its input port)
+                    if port.signed and val >> (w - 1):
+                        val -= 1 << w  # (`-9` into `input signed [3:0]` is 7; ivtest constfunc7)
                 local_env[port.name] = val
             if func.body is not None:
                 return _eval_user_function_body(func.name, func.body, local_env)
@@ -3129,7 +3143,7 @@ def _exec_const_stmt(stmt: object, env: dict[str, int | str], func_name: str) ->
     """Execute a statement in a constant expression context (function body evaluation).
 
     Supports: ``SeqBlock``, ``BlockingAssign`` (simple or part-select LHS),
-    ``IfStatement``, ``ForLoop`` and ``return``/``break``/``continue``
+    ``IfStatement``, ``case``/``casez``/``casex``, the loops and ``return``/``break``/``continue``
     (raised as `_ConstJump`).  Updates *env* in-place.
     """
     if isinstance(stmt, ReturnStatement):
@@ -3179,7 +3193,99 @@ def _exec_const_stmt(stmt: object, env: dict[str, int | str], func_name: str) ->
                 _exec_const_stmt(stmt.update, env, func_name)
         return
 
+    if isinstance(stmt, SystemTaskCall) and re.match(r"\$(display|write|strobe|monitor)[bho]?$", stmt.task_name):
+        return  # (ignored in a constant function, IEEE 1364-2005 10.4.5; ivtest constfunc13)
+
+    if isinstance(stmt, CaseStatement):
+        match = _const_case_matcher(stmt, env)
+        default = None
+        for item in stmt.items:
+            if item.is_default:
+                default = item
+                continue
+            if any(match(value) for value in item.values):
+                if item.body is not None:
+                    _exec_const_stmt(item.body, env, func_name)
+                return
+        if default is not None and default.body is not None:
+            _exec_const_stmt(default.body, env, func_name)
+        return
+
     raise ValueError(f"Cannot evaluate {type(stmt).__name__} in constant function body '{func_name}'")
+
+
+def _negative_unsized(e: Expression) -> bool:
+    return (
+        isinstance(e, UnaryOp)
+        and e.op == "-"
+        and isinstance(e.operand, Literal)
+        and e.operand.width is None
+        and isinstance(e.operand.value, int)
+    )
+
+
+def _const_argument(arg: Expression, env: dict[str, int | str]) -> int | str:
+    """A constant function call's argument: a signed one sign-extended from
+    its own width (``f(3'sb100)`` into a 4-bit signed port is -4, not 4)."""
+    value = _eval_const_expr(arg, env)
+    if isinstance(value, int) and value >= 0 and _const_signed(arg, env):
+        size = _constant_expression_width(arg, env)
+        if size and value >> (size - 1) and value < 1 << size:
+            value -= 1 << size
+    return value
+
+
+def _const_signed(expr: Expression, env: dict[str, int | str]) -> bool:
+    """Whether *expr* is signed in a constant function's *env* (its
+    ``$signed:`` names and ``__functions__``)."""
+    from ..semantics import expr_signed  # noqa: PLC0415
+
+    functions = env.get("__functions__")
+    funcs = functions if isinstance(functions, dict) else {}
+    return expr_signed(
+        expr, lambda n: bool(env.get(f"$signed:{n}")), lambda f: bool(getattr(funcs.get(f), "signed", False))
+    )
+
+
+def _const_case_matcher(stmt: CaseStatement, env: dict[str, int | str]) -> Callable[[Expression], bool]:
+    """Whether a constant function's case item matches: at the widest
+    expression's width, each sign-extended from its own width when all of
+    them are signed (IEEE 1800-2017 12.5; `lower_case_item_widths` at run
+    time), an item's ``z``/``?`` digits (``casez``) or ``x`` ones too
+    (``casex``) don't-care. (A case statement made the function
+    unevaluable, so it read x; ivtest constfunc12/13.)"""
+    exprs = [stmt.expression, *(v for item in stmt.items for v in item.values)]
+    sizes = {id(e): _constant_expression_width(e, env) for e in exprs}
+    all_signed = all(_const_signed(e, env) for e in exprs)
+    width = max((w for w in sizes.values() if w), default=64)
+    mask = (1 << width) - 1
+    wild = {"casez": "zZ?", "casex": "xXzZ?"}.get(stmt.case_type, "")
+
+    def extended(e: Expression, value: int | str) -> int:
+        if not isinstance(value, int):
+            raise ValueError("Cannot evaluate a case on a string constant")
+        size = sizes.get(id(e))
+        if size:
+            value &= (1 << size) - 1
+            if all_signed or _negative_unsized(e):  # (sign-extended; zero-extended otherwise)
+                value -= (value >> (size - 1)) << size
+        return value & mask
+
+    selector = extended(stmt.expression, _eval_const_expr(stmt.expression, env))
+
+    def match(item: Expression) -> bool:
+        if isinstance(item, Literal) and isinstance(item.value, str) and item.base in ("b", "o", "h") and wild:
+            bits = {"b": 1, "o": 3, "h": 4}[item.base]
+            value = care = 0
+            for digit in item.value.replace("_", ""):
+                value, care = value << bits, care << bits
+                if digit not in wild:
+                    value |= int(digit, 16)
+                    care |= (1 << bits) - 1
+            return (selector & care) == value & care
+        return selector == extended(item, _eval_const_expr(item, env))
+
+    return match
 
 
 def _const_array_bounds(var: object, env: dict[str, int | str]) -> dict[str, int | str]:

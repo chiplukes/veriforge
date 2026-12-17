@@ -241,9 +241,19 @@ real`), and `Simulator.drive(name, 1.5)` / `read_real(name)`. Before this,
 Limits (each raises rather than running wrong):
 - an integral operand wider than 64 bits converted to real
   (`NotImplementedError`);
-- `case` on a real expression (`NotImplementedError`);
-- a real parameter with a non-constant value;
+- `casez`/`casex` on a real expression (`NotImplementedError`; `case` on one
+  compares every item as a real since 2026-12-17);
+- a real parameter whose value isn't constant (a constant function call, an
+  integer, an x-bit parameter and real operators on other parameters are,
+  since 2026-12-17: `_constant_bits` runs it on lowered copies of the
+  module's functions);
 - a task output port whose argument differs in real-ness.
+
+An infinity or NaN converts to x in an integral context and `%d` prints it as
+`inf`/`-inf`/`nan` (Icarus; both were 0 before 2026-12-17). `%h`/`%b`/`%o` of
+one print x (Icarus prints C's conversion, `8000000000000000`, with a VPI
+error). A real parameter rounds exactly into a wider integral one (`[71:0] P
+= 1e20`); a run-time conversion keeps the low 64 bits.
 
 Bit and part selects, bitwise and shift operators, reductions and
 concatenations of a real are errors, as in the LRM (`TypeError`). `wire real
@@ -447,7 +457,20 @@ found these; each needs its own fix:
     switch-level primitives (51, out of scope),
     UDPs (18; supported since 2026-12-15, see above); reals in constant expressions (`real parameter ... with a
     non-constant value`, `case on a real expression`) plus `inf`/`-0`/`%G`/
-    `$itor`/`$bits(real)` (36); x and z sharing one representation (20:
+    `$itor`/`$bits(real)` (36; fixed 2026-12-17: real constant functions and
+    parameters, `case` on a real, a `time` parameter's 64 bits, NaN/inf
+    conversions and `%d`, a real in a declaration range, and with them
+    signed mixed-width `case` items on every engine and in constant
+    functions, constant-function `case`/`casez`/`casex` and signed
+    arguments: cfunc_assign_op_real, constfunc4/6/7/13, implicit_cast7's
+    reals, localparam_type, parameter_type, mixed_width_case, pr810,
+    pr1703120, cast_int, v2005_math; `test_reals.py`. Still open: `-0`
+    (br1029a), `%E`/`%G` capitals (pr1699519), `$itor` of a real argument
+    (itor_rtoi), `$bits(real)` (pr1771903), `%` of reals (pr1528093,
+    real_mod_in_ca), `$abs`/`$min`/`$max` (va_math, non-polymorphic-abs),
+    `atoreal` (br_gh175, br_gh414), constfunc12's and implicit_cast7/9's x
+    and z arguments (the constant evaluator holds no x), clog2's unsized
+    negatives); x and z sharing one representation (20:
     z prints x, casez with x, `pr1701921`'s two drivers); `$simtime` (14,
     fixed 2026-12-16 with Icarus' printing of a bare `$time`-family argument
     and `$swriteb`/`o`/`h`: `test_timescale.py`; swrite.v still fails on the
