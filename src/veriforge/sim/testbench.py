@@ -54,6 +54,7 @@ from .scheduler import Scheduler
 from .display_format import lower_display_args, lower_empty_arguments
 from .reals import from_bits, lower_reals, resolve_ams_functions, to_bits
 from .icarus_functions import lower_deposits, lower_icarus_functions
+from .port_expressions import lower_port_expressions
 from .enum_methods import lower_enum_methods
 from .struct_members import lower_struct_member_types
 from ..model.expressions import time_value_text
@@ -319,6 +320,7 @@ class Simulator:  # cm:a5c8f4
         self._timescale = design_timescale(design.modules if design is not None else [module], module)
         design_time_format(design.modules if design is not None else [module], self._timescale)
         for each in design.modules if design is not None else [module]:
+            lower_port_expressions(each)  # (`module m(d[7:0], , {a, b})`: ordinary ports, before anything reads them)
             hoist_scoped_parameters(each)  # (first: a task's `parameter W` is a module parameter for the rest)
             lower_logical_implications(each)  # (`->`, `<->`: `||`, `==` for every later pass)
             lower_assertions(each)  # (immediate ones as plain ifs, before any pass rebuilds an if)
@@ -460,6 +462,29 @@ class Simulator:  # cm:a5c8f4
             self._sched.elaborate(module, source_files=design.source_files)
         else:
             self._sched.elaborate(module)
+
+    @property
+    def input_names(self) -> list[str]:
+        """The elaborated top module's input ports, in order. (Not always
+        the parsed module's: a port expression, `module m(d[7:0])`, makes
+        the port `__vf_port0` and `d` an internal net.)"""
+        return [p.name for p in self._module.input_ports()]
+
+    @property
+    def plusargs(self) -> list[str]:
+        """The ``+`` arguments ``$test$plusargs``/``$value$plusargs`` see,
+        without their ``+`` (``["option=12"]`` for ``+option=12``); none by
+        default. Set before running."""
+        return list(self._plusargs_executors()[0].plusargs) if self._plusargs_executors() else []
+
+    @plusargs.setter
+    def plusargs(self, args: list[str]) -> None:
+        for executor in self._plusargs_executors():  # (every engine runs them on a reference executor)
+            executor.plusargs = list(args)
+
+    def _plusargs_executors(self) -> list:
+        found = [getattr(self._sched, "executor", None), getattr(self._sched, "_ref_executor", None)]
+        return [e for e in found if e is not None]
 
     @property
     def time(self) -> int | float:

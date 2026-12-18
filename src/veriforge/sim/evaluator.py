@@ -10,6 +10,7 @@ that the caller provides. This keeps the evaluator pure and testable.
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING
 
 from veriforge.model.expressions import (
@@ -1530,7 +1531,8 @@ class ExpressionEvaluator:  # cm:7e8b5d
     def _eval_plusargs(self, call: FunctionCall, name: str, args: list[Value], ctx: EvalContext) -> Value:
         """``$test$plusargs`` / ``$value$plusargs`` (IEEE 1800-2017 21.6)
         against the executor's `plusargs` (none unless a caller sets them)."""
-        from .scanf import scan  # noqa: PLC0415
+        from .reals import exact_int  # noqa: PLC0415
+        from .scanf import Item, plusarg_item, scan  # noqa: PLC0415
 
         first = call.arguments[0]
         pattern = first.value if isinstance(first, StringLiteral) else _value_text(args[0])
@@ -1538,10 +1540,23 @@ class ExpressionEvaluator:  # cm:7e8b5d
         if name == "$test$plusargs":
             return Value(int(any(p.startswith(pattern) for p in plusargs)), width=32)
         prefix, pct, conv = pattern.partition("%")
+        real_target = len(call.arguments) > 2  # noqa: PLR2004 (`lower_reals`'s internal flag)
         for arg in plusargs:
             if arg.startswith(prefix):
                 if pct and len(call.arguments) > 1:
-                    self._write_scanned(call.arguments[1:2], scan(arg[len(prefix) :], pct + conv).items, ctx)
+                    text = arg[len(prefix) :]
+                    letter = conv.lstrip("0123456789")[:1]
+                    item = plusarg_item(text, letter) if letter else None
+                    if item is None:
+                        items = scan(text, pct + conv).items
+                    elif real_target and item.kind == "int":  # (`%d` into a real)
+                        items = [Item("real", 0.0 if item.mask else float(item.val))]
+                    elif not real_target and item.kind == "real":  # (`%f` into a vector: rounded)
+                        x = float(item.val)
+                        items = [Item("int", 0, 1, 1) if not math.isfinite(x) else Item("int", exact_int(x), 0, 64)]
+                    else:
+                        items = [item]
+                    self._write_scanned(call.arguments[1:2], items, ctx)
                 return Value(1, width=32)
         return Value(0, width=32)
 

@@ -1663,6 +1663,11 @@ def _resolve_task_storage_references(module: Module) -> None:
     if not storage:
         return
     for node in iter_nodes(module, set()):
+        if isinstance(node, EventTrigger):  # (`-> tk.e`: its target is a string)
+            scope, dot, name = node.event.rpartition(".")
+            if dot and f"__task_{scope}__{name}" in storage:
+                node.event = f"__task_{scope}__{name}"
+            continue
         if not isinstance(node, Identifier):
             continue
         path = ".".join([*node.hierarchy, node.name]) if node.hierarchy else node.name

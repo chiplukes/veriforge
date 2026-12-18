@@ -209,7 +209,7 @@ def record_trace(  # noqa: PLR0912
     else:
         have = set(all_names)
         names = [n for n in signals if n in have]
-    inputs = [p.name for p in module.input_ports()]
+    inputs = sim.input_names  # (the lowered ports: a port expression's internal net isn't an input)
     clocks = stimulus.clock_names(inputs)
     data_inputs = [n for n in inputs if n not in clocks]
     widths = {n: max(sim.read(n).width, 1) for n in inputs}
@@ -256,6 +256,7 @@ def record_testbench_trace(
     max_time: int = 100_000,
     max_steps: int = 100_000,
     signals: list[str] | None = None,
+    plusargs: list[str] | None = None,
 ) -> Trace:
     """Run a closed testbench (a top with no inputs: ``initial`` blocks with
     delays, clock generators) on *engine* through time, one time step at a
@@ -265,6 +266,7 @@ def record_testbench_trace(
     Stops at ``$finish``, when no events remain, past *max_time*, or after
     *max_steps* steps. An exception during the run is recorded in
     ``Trace.error``; elaboration errors propagate, as in ``record_trace``.
+    *plusargs*: the run's ``+`` arguments, without the ``+`` (`Simulator.plusargs`).
     """
     from .testbench import Simulator
 
@@ -273,6 +275,8 @@ def record_testbench_trace(
         raise ValueError(f"no module {top!r} in the design")
     t_setup = time.perf_counter()
     sim = Simulator(module, engine=engine, design=design)
+    if plusargs:
+        sim.plusargs = plusargs
     trace = Trace(source=engine, setup_seconds=time.perf_counter() - t_setup)
     t_run = time.perf_counter()
     all_names = sim.signals()

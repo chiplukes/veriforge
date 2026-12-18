@@ -7,6 +7,8 @@ Verilog before any engine sees the module (each was refused as unsupported):
   `resolve_parameter_signedness`).
 - ``$ivlh_to_unsigned(v, w)`` (from Icarus's VHDL support): *v* resized to
   *w* bits, unsigned.
+- ``$finish_and_return(code)`` is ``$finish`` (the process's exit code,
+  *code*, isn't modeled).
 - ``$deposit(target, value)`` on a variable is a blocking assignment
   (`lower_deposits`, after flattening: its target is often hierarchical,
   ``U1.r``). On a net, whose deposited value lasts until a driver changes,
@@ -30,10 +32,13 @@ if TYPE_CHECKING:
 
 # cm:3d7f1b
 def lower_icarus_functions(module: Module) -> Module:
-    """Lower ``$sizeof``, ``$is_signed`` and ``$ivlh_to_unsigned`` in
-    *module*, in place (see the module docstring)."""
-    from .sv_functions import _rewrite  # noqa: PLC0415
+    """Lower ``$sizeof``, ``$is_signed``, ``$ivlh_to_unsigned`` and
+    ``$finish_and_return`` in *module*, in place (see the module docstring)."""
+    from .sv_functions import _rewrite, iter_nodes  # noqa: PLC0415
 
+    for node in iter_nodes(module, set()):
+        if isinstance(node, SystemTaskCall) and node.task_name == "$finish_and_return":
+            node.task_name, node.arguments = "$finish", []
     names = ("$sizeof", "$is_signed", "$ivlh_to_unsigned")
     if not any(isinstance(n, FunctionCall) and n.name in names for n in module.walk()):
         return module

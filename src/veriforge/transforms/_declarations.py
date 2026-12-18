@@ -10,7 +10,7 @@ from lark import Token, Tree
 
 from ..model.assignments import ContinuousAssign
 from ..model.base import SourceLocation
-from ..model.expressions import BinaryOp, Expression, Identifier, Literal, Range
+from ..model.expressions import BinaryOp, Concatenation, Expression, Identifier, Literal, Range
 from ..model.nets import Net, NetKind
 from ..model.package import ImportDecl
 from ..model.parameters import Parameter
@@ -297,6 +297,49 @@ def _extract_port_names(tree: Tree, source_file: str | None) -> list[Port]:
                 ports.append(Port(name=name, direction=PortDirection.INPUT, loc=loc))
                 break
     return ports
+
+
+def _extract_port_list(
+    tree: Tree,
+    source_file: str | None,
+    build_range_select: Callable[[Expression, Tree, str | None], Expression],
+) -> tuple[list[Port], dict[str, Expression | None]]:
+    """A non-ANSI header's ports, in order, and the expressions of those that
+    aren't a plain name (IEEE 1364-2005 12.3.2): an empty slot (``m(a, ,
+    b)``), a select (``m(d[7:0])``), a concatenation (``m({a, b})``) or an
+    explicit name (``m(.B(A[2:1]))``). Such a port is named by its explicit
+    name, else ``__vf_port<index>``. With any such port, every port maps
+    to its expression, in header order (a plain one to its name; None: no
+    internal connection); `sim.port_expressions.lower_port_expressions`
+    makes them ports. (Every one of them used to be dropped or read as its first name,
+    so a positional connection went to the wrong port.)"""
+    ports: list[Port] = []
+    expressions: dict[str, Expression | None] = {}
+    special = False
+    slots = [c for c in tree.children if isinstance(c, Tree) and c.data == "port"]
+    if len(slots) == 1 and not slots[0].children:  # (`module m();`: no ports)
+        return ports, expressions
+    for i, slot in enumerate(slots):
+        loc = _loc_from_tree(slot, source_file)
+        explicit = next((str(t) for t in slot.children if isinstance(t, Token) and t.type == "PORT_IDENTIFIER"), None)
+        expr_tree = next((t for t in slot.children if isinstance(t, Tree) and t.data == "port_expression"), None)
+        refs: list[Expression] = []
+        for ref in expr_tree.children if expr_tree is not None else ():
+            if not (isinstance(ref, Tree) and ref.data == "port_reference"):
+                continue
+            ident: Expression = Identifier(str(ref.children[0]), loc=loc)
+            ranges = [t for t in ref.children if isinstance(t, Tree) and t.data == "constant_range_expression"]
+            refs.append(build_range_select(ident, ranges[0], source_file) if ranges else ident)
+        plain = len(refs) == 1 and isinstance(refs[0], Identifier) and explicit in (None, refs[0].name)
+        if plain:
+            name = refs[0].name  # type: ignore[attr-defined]
+            expressions[name] = refs[0]
+        else:
+            name = explicit or f"__vf_port{i}"
+            expressions[name] = None if not refs else refs[0] if len(refs) == 1 else Concatenation(refs, loc=loc)
+            special = True
+        ports.append(Port(name=name, direction=PortDirection.INPUT, loc=loc))
+    return ports, expressions if special else {}
 
 
 def _extract_net_ids_with_dims(
@@ -1105,6 +1148,11 @@ def _extract_port_declaration(  # noqa: PLR0912
                             _extract_port_identifiers_with_dimensions(item, source_file, build_constant_expression)
                         )
 
+            if data_type == "reg" and not packed_ranges and declared_dims:
+                # (`output reg [7:0] Q [0:3]` parses through the user-type
+                # alternative, `reg` a type name and `[7:0]` a dimension: it
+                # was a 2-D array of 1-bit words; ivtest sv_unpacked_port2.)
+                packed_ranges, declared_dims = declared_dims, []
             width = packed_ranges[-1] if packed_ranges else None
             extra_packed_dims = packed_ranges[:-1] if len(packed_ranges) > 1 else []
             atom_width = _PORT_ATOM_WIDTHS.get(data_type or "")

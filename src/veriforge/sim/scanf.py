@@ -1,4 +1,5 @@
-"""``$sscanf`` / ``$value$plusargs`` input conversion (IEEE 1800-2017 21.3.4.3).
+"""``$sscanf`` / ``$fscanf`` input conversion (IEEE 1800-2017 21.3.4.3), and
+``$value$plusargs`` values (`plusarg_item`).
 
 `scan(text, fmt)` reads *text* the way C's ``sscanf`` does, with Verilog's
 conversions: ``%d`` (optional sign), ``%h``/``%x``, ``%o`` and ``%b`` (whose
@@ -50,6 +51,47 @@ def _real_prefix(text: str, i: int, limit: int) -> int:
             continue
         best = j
     return best
+
+
+def plusarg_item(text: str, conv: str) -> Item | None:
+    """A ``$value$plusargs`` value *text* (after its prefix) by the conversion
+    letter *conv*, as Icarus reads it: the whole text, ``_`` separators
+    skipped. ``%b``/``%o``/``%h``/``%x``: digits (``x``/``z``/``?`` unknown),
+    a leading ``-`` negating them; ``%d``: a signed decimal, or ``x``/``z``
+    alone (every bit unknown); anything else in either is every bit x.
+    ``%e``/``%f``/``%g``: the longest real at its start, 0.0 if none.
+    ``%s``: the text. None for another conversion."""
+    conv = conv.lower()
+    unknown = Item("int", 0, 1, 1)  # (a lone x bit leads: it fills the target)
+    body = text[1:] if text[:1] in "+-" else text
+    negative = text[:1] == "-"
+    if conv in _RADIX_DIGITS:
+        alphabet, bits = _RADIX_DIGITS[conv], _RADIX_BITS[conv]
+        val = mask = 0
+        digits = body.replace("_", "").lower()
+        if not digits or any(c not in alphabet and c not in _UNKNOWN for c in digits):
+            return unknown
+        for c in digits:
+            if c in alphabet:
+                val, mask = (val << bits) | alphabet.index(c), mask << bits
+            else:
+                val, mask = val << bits, (mask << bits) | ((1 << bits) - 1)
+        if negative:
+            return unknown if mask else Item("int", -val, 0, len(digits) * bits + 1)
+        return Item("int", val, mask, max(1, len(digits) * bits))
+    if conv in ("d", "t", "u"):
+        digits = body.replace("_", "").lower()
+        if digits in ("x", "z", "?"):
+            return unknown
+        if not digits.isdigit():
+            return unknown
+        return Item("int", -int(digits) if negative else int(digits), 0, 32)
+    if conv in ("e", "f", "g"):
+        j = _real_prefix(text, 0, len(text))
+        return Item("real", float(text[:j]) if j else 0.0)
+    if conv == "s":
+        return Item("str", text)
+    return None
 
 
 # cm:6b2d94

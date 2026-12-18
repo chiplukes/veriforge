@@ -624,9 +624,12 @@ class _Lowerer:
             return FunctionCall(e.name, out, loc=e.loc), False
         if name in _OUTPUT_ARG_FUNCTIONS:
             # (An output argument stays a name: a real one gets the double's bits.)
-            return FunctionCall(
-                e.name, [a if self.is_real_target(a) else self.integral(a) for a in args], loc=e.loc
-            ), False
+            out = [a if self.is_real_target(a) else self.integral(a) for a in args]
+            if name == "$value$plusargs" and len(args) == 2 and self.is_real_target(args[1]):  # noqa: PLR2004
+                # (An internal third argument: the target is a real, which
+                # takes a `%d` as a real and gives a `%f` to a vector rounded.)
+                out.append(Literal(1, width=1, original_text="1'b1"))
+            return FunctionCall(e.name, out, loc=e.loc), False
         func = self.scope.functions.get(e.name)
         if func is not None:
             real_ports = self.scope.real_ports.get(e.name, [])

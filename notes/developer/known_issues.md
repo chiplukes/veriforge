@@ -197,8 +197,12 @@ engines agree, but these are still wrong on reference itself:
   there (slower, as any reference coroutine). `$ungetc` steps back over the
   last byte read rather than pushing back the character it's given. A `%h`
   scan of `z` digits reads x (z is x in this 4-state model).
-- No way to pass plusargs: `$test$plusargs`/`$value$plusargs` always report
-  none (`StatementExecutor.plusargs` is empty).
+- Plusargs are set with `Simulator.plusargs` (`record_testbench_trace(...,
+  plusargs=)`; the corpus check passes ivtest's `+` arguments). A
+  `$value$plusargs` value is read whole, as Icarus does (fixed 2026-12-18,
+  `tests/test_sim/test_elaboration_ivtest_findings.py`), but Icarus's
+  warnings for bad or trailing text aren't printed. `$finish_and_return`'s
+  exit code isn't modeled (it is `$finish`).
 - When a `$monitor` and a `$strobe` print in the same step, the monitor
   goes first. Icarus orders them by when the monitored value first changed
   relative to the `$strobe` call; IEEE leaves the order open.
@@ -326,7 +330,8 @@ simulation unless noted:
   elaboration of a module is shared by its instances.
 - **Module instance arrays** (expanded since 2026-12-11) leave out `.*`
   connections, a connection with several packed dimensions that must be
-  split, and `defparam u[0].W` (all raise).
+  split (both raise). `defparam u[0].W` and `defparam u[0].blk.W` work
+  since 2026-12-18.
 - **Time units** (modeled since 2026-12-11, `sim/timescale.py`): the
   engines count ticks of the design's finest precision, and the Python API
   (`run(max_time=...)`, `Clock` periods, `batch_run` periods,
@@ -344,9 +349,14 @@ simulation unless noted:
   units, so ivtest test_tliteral (a 1 s wait at 1 ns) is cut short; it
   passes with a longer run.
 - **`defparam` paths** must go down from the module holding them (or start
-  with its own name). Paths through an instance array (`u[0].W`), upward
-  beyond the module, or from another module raise a `ValueError`; Icarus
-  supports them, and only warns about a path to a missing instance (we raise).
+  with its own name); through an instance-array element (`u[0].W`) and into
+  a named block's or task's parameter (`u.blk.W`) work since 2026-12-18.
+  Paths upward beyond the module, or from another module, raise a
+  `ValueError`; Icarus supports them, and only warns about a path to a
+  missing instance (we raise).
+- **Verilog-95 port expressions** (`module m({a, b}, d[7:0], , .B(A[2:1]))`,
+  since 2026-12-18: sim/port_expressions.py) leave out an `inout` one and one
+  joining ports of different directions (both raise).
 
 ### Open families from ivtest's gold files
 
@@ -436,7 +446,8 @@ found these; each needs its own fix:
     = e; release sb[1:0];`) ends nothing: the whole force stays (IEEE
     releases those bits);
   - `$fscanf`/`$sscanf` `%u`/`%z` (fscanf_u, fscanf_z, sscanf_u, sscanf_z,
-    pr2824189); `$value$plusargs` (cmdline_parm1, pr2202706, pr2202706b);
+    pr2824189); `$value$plusargs` is fixed (2026-12-18: pr2202706, pr2202706b,
+    pr2202706c, plus_arg_string; cmdline_parm1 needs `-P` overrides);
   - the constant evaluator holds plain integers: no x (constfunc15's
     out-of-range array word reads `x`, so the whole constant does) and no
     width or signedness context (size_cast5: `4'(v) + 'd0` of a signed `v`
@@ -505,9 +516,8 @@ found these; each needs its own fix:
     writes its bytes in source order), a `$sformat` format held in a
     variable (swrite), and sformatf's `%v`/`%u`/`%z`); the constant evaluator (10, above); automatic
     tasks run concurrently shared their locals and arguments (9, fixed
-    2026-12-16: `tests/test_sim/test_automatic_subprograms.py`); specify/specparam/path delays (7); a port
-    declared as a part-select, `module dummy(.B(A[2:1]))`, which drops the
-    port expression (pr377); the time-0 start order (br991a: Icarus starts
+    2026-12-16: `tests/test_sim/test_automatic_subprograms.py`); specify/specparam/path delays (7); port
+    expressions (pr377, fixed 2026-12-18); the time-0 start order (br991a: Icarus starts
     processes in source order); and pr2986528, an `always @*` reading only
     constant-driven wires, which Icarus wakes at time 0 (the start-up note
     below: not replicated). The pr2470181b difference left is x/z. Fixed

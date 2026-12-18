@@ -315,6 +315,53 @@ def hoist_scoped_parameters(module: Module) -> None:
     _hoist_scope_items(items, module.parameters, counter)
     for gen in module.generate_blocks:
         _hoist_generate_params(gen, counter)
+    for process in [*module.always_blocks, *module.initial_blocks]:
+        _hoist_named_block_locals(module, process.body, "", {})
+
+
+def _hoist_named_block_locals(module: Module, node: object, path: str, rename: dict[str, str]) -> None:
+    """A process's named blocks' static variables and events as module
+    variables ``<block>.<name>`` (``blk.inner.e``), their uses renamed: what
+    a hierarchical reference names, from this module or, once flattened,
+    from above (``-> sub.blk.e``). (`materialize_process_locals` gave them
+    internal names, so such a reference named nothing: x, or an event that
+    woke no one, on every engine; ivtest scoped_events.) An initializer
+    other than a literal leaves the variable to that pass."""
+    if isinstance(node, Identifier):
+        if not node.hierarchy and node.name in rename:
+            node.name = rename[node.name]
+        return
+    if isinstance(node, EventTrigger):
+        if node.event in rename:
+            node.event = rename[node.event]
+        return
+    if isinstance(node, (SeqBlock, ParBlock)):
+        inner = dict(rename)
+        if node.name:
+            scope = f"{path}{node.name}"
+            kept = []
+            for var in node.local_vars:
+                hoistable = isinstance(var, Variable) and (var.lifetime or "static") == "static"
+                if hoistable and (var.initial_value is None or isinstance(var.initial_value, Literal)):
+                    hoisted = copy.copy(var)
+                    hoisted.name = f"{scope}.{var.name}"
+                    module.variables.append(hoisted)
+                    inner[var.name] = hoisted.name
+                else:
+                    inner.pop(getattr(var, "name", ""), None)
+                    kept.append(var)
+            node.local_vars = kept
+            path = f"{scope}."
+        else:
+            for var in node.local_vars:  # (an unnamed block's locals shadow the outer names)
+                inner.pop(getattr(var, "name", ""), None)
+            path = ""  # (nothing inside an unnamed block has a hierarchical name)
+        for child in node.statements:
+            _hoist_named_block_locals(module, child, path, inner)
+        return
+    if isinstance(node, VerilogNode):
+        for child in node._child_nodes():
+            _hoist_named_block_locals(module, child, path, rename)
 
 
 def _hoist_scope_items(items: list, dest: list, counter: list[int]) -> None:
@@ -804,7 +851,7 @@ def flatten_module(top: Module, design: Design | None = None) -> Module:  # cm:9
     top = lower_udp_instances(top, design)
 
     has_interfaces = bool(getattr(top, "interface_instances", None))
-    defparams = _route_defparams(top, top.instances, top.defparams)
+    defparams = _route_defparams(top, top.instances, top.defparams, design)
 
     if not top.instances and not has_interfaces:
         return top
@@ -886,7 +933,10 @@ def _inline_instances(
         if inst.instance_array is not None:
             # (`m u[1:0] (...)` flattened as one instance `u`; IEEE 1364 12.1.2.)
             elements = expand_instance_array(flat, inst, sub, own_defparams)
-            element_defparams = {e.instance_name: (own_defparams, deeper_defparams) for e in elements}
+            element_defparams = {}
+            for e in elements:  # (the array's defparams, then those of each element: `defparam U[2].W = 5;`)
+                e_own, e_deeper = (defparams or {}).get(e.instance_name, ({}, []))
+                element_defparams[e.instance_name] = ({**own_defparams, **e_own}, [*deeper_defparams, *e_deeper])
             _inline_instances(flat, elements, parent_prefix, module_map, hierarchy_map, design, element_defparams)
             continue
         expand_wildcard_connections(inst, sub)  # (`.*`; link_instances does it too, for a linked design)
@@ -1390,7 +1440,7 @@ def _param_override_map(
 
 
 def _route_defparams(
-    module: Module, instances: list[Instance], defparams: list[DefParam]
+    module: Module, instances: list[Instance], defparams: list[DefParam], design: Design | None = None
 ) -> dict[str, tuple[dict[str, Expression], list[DefParam]]]:
     """Split *module*'s defparams by the instance they reach into:
     {instance name: ({parameter: value} on that instance, defparams for instances below it)}.
@@ -1405,22 +1455,41 @@ def _route_defparams(
     if not defparams:
         return routed
     names = sorted((i.instance_name for i in instances), key=len, reverse=True)
+    arrays = {i.instance_name for i in instances if i.instance_array is not None}
+    by_name = {
+        i.instance_name: sub
+        for i in instances
+        if (sub := i.resolved_module or (design.get_module(i.module_name) if design is not None else None))
+    }
+
+    def reached(path: str) -> tuple[str, str] | None:
+        """(the instance *path* starts with, the rest of *path*), or None."""
+        for n in names:
+            if path.startswith(n + "."):
+                return n, path[len(n) + 1 :]
+            if n in arrays and (m := re.match(re.escape(n) + r"\[\s*(-?\d+)\s*\]\.", path)):
+                # (`defparam U[2].W = ...` of an instance array `m U [3:0] (...)`: its element `U[2]`)
+                return f"{n}[{m.group(1)}]", path[m.end() :]
+        return None
+
     env: dict | None = None
     for dp in defparams:
         path = dp.path
-        inst_name = next((n for n in names if path.startswith(n + ".")), None)
-        if inst_name is None and path.startswith(module.name + "."):
-            path = path[len(module.name) + 1 :]
-            inst_name = next((n for n in names if path.startswith(n + ".")), None)
+        found = reached(path)
+        if found is None and path.startswith(module.name + "."):
+            found = reached(path[len(module.name) + 1 :])
+        inst_name, rest = found if found is not None else (None, "")
         if inst_name is None:
             listed = ", ".join(sorted(names)) or "none"
             raise ValueError(
                 f"defparam {dp.path} in module '{module.name}' doesn't reach a parameter of an "
                 f"instance in it (its instances: {listed}); only paths down from the module are supported"
             )
-        rest = path[len(inst_name) + 1 :]
         own, deeper = routed.setdefault(inst_name, ({}, []))
-        if "." not in rest:
+        sub = by_name.get(inst_name.split("[")[0])
+        if "." not in rest or (sub is not None and any(p.name == rest for p in sub.parameters)):
+            # (`defparam sub.blk.p = 4;`: a named block's or task's parameter,
+            # a module parameter `blk.p` (hoist_scoped_parameters); ivtest scoped_events)
             own[rest] = dp.value
             continue
         if env is None:

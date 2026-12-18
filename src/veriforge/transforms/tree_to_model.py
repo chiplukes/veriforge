@@ -94,6 +94,7 @@ from ._declarations import (
     _extract_package_import_declaration,
     _extract_port_identifiers_with_dimensions as _extract_port_identifiers_with_dimensions_from_tree,
     _extract_port_names,
+    _extract_port_list as _extract_port_list_with,
     _extract_reg_declaration as _extract_reg_declaration_from_tree,
     _extract_struct_type as _extract_struct_type_from_tree,
     _extract_sv_type_declaration as _extract_sv_type_declaration_from_tree,
@@ -281,6 +282,7 @@ def _design_builder_callbacks() -> _DesignBuilderCallbacks:
         extract_package_import_declaration=_extract_package_import_declaration,
         extract_ports_from_declarations=_extract_ports_from_declarations,
         extract_port_names=_extract_port_names,
+        extract_port_list=_extract_port_list,
         extract_net_declaration=_extract_net_declaration,
         extract_reg_declaration=_extract_reg_declaration,
         extract_typed_variable=_extract_typed_variable,
@@ -760,6 +762,10 @@ def _build_conditional_expression(tree: Tree, source_file: str | None) -> Ternar
     Grammar: conditional_expression ::= binary_expression ? expression : expression
     """
     return _build_conditional_expression_from_tree(tree, source_file, _expression_callbacks())
+
+
+def _extract_port_list(tree: Tree, source_file: str | None) -> tuple[list[Port], dict[str, Expression | None]]:
+    return _extract_port_list_with(tree, source_file, _build_range_select)
 
 
 def _build_range_select(base: Expression, range_tree: Tree, source_file: str | None) -> Expression:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 from .base import SourceLocation, VerilogNode
+from .expressions import Expression
 from .assignments import ContinuousAssign
 from .behavioral import AlwaysBlock, InitialBlock
 from .functions import FunctionDecl, TaskDecl
@@ -42,6 +43,7 @@ class Module(VerilogNode):  # cm:b2d4f1
         "name",
         "nets",
         "parameters",
+        "port_expressions",
         "ports",
         "specify_blocks",
         "tasks",
@@ -90,6 +92,12 @@ class Module(VerilogNode):  # cm:b2d4f1
         # default lifetime of its tasks and functions; None when not written
         # (static).
         self.lifetime: str | None = None
+        # A non-ANSI header with a port that isn't a plain name (`m(d[7:0], ,
+        # {a, b})`, `m(.B(A[2:1]))`): every port, in header order, by name
+        # (`__vf_port<i>` when unnamed), to its expression over the module's
+        # own signals (None: an empty slot); otherwise empty
+        # (`transforms._declarations._extract_port_list`).
+        self.port_expressions: dict[str, Expression | None] = {}
         # Its time unit and precision as powers of ten of a second, `(-9, -12)`
         # for `timescale 1ns/1ps (IEEE 1800-2017 3.14, 22.7): from the last
         # `timescale before it in its file (`resetall: the default, (0, 0)),

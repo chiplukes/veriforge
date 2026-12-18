@@ -59,6 +59,7 @@ import time
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -171,6 +172,7 @@ class IvTest:
     kind: str  # normal, CO, CE, RE, EF, NI, ...
     srcdir: str
     args: list[str]  # (iverilog arguments; `+` plusargs dropped)
+    plusargs: list[str] = dataclass_field(default_factory=list)  # (`+option=1` as `option=1`: the simulation's)
     gold: str | None = None  # (gold/<file>)
     unordered: bool = False
     diff: bool = False  # (compared with another file, not a gold one)
@@ -211,6 +213,7 @@ def ivtest_tests(corpus: Path) -> dict[tuple[str, str], IvTest] | None:
                 continue
             kind, *args = fields[1].split(",")
             test = IvTest(kind, fields[2] if len(fields) > 2 else "", [a for a in args if not a.startswith("+")])  # noqa: PLR2004
+            test.plusargs = [a[1:] for a in args if a.startswith("+")]
             extra = fields[3] if len(fields) == 4 else fields[4] if len(fields) == 5 else None  # noqa: PLR2004
             if extra is not None:
                 if extra.startswith("gold="):
@@ -279,6 +282,7 @@ def ivtest_meta(corpus: Path, test: IvTest) -> dict:
         "include_dirs": include_dirs,
         "top": test.top,
         "oracle": ivtest_oracle(corpus, test),
+        "plusargs": test.plusargs,
         # (ivtest runs from its root: tests read `ivltests/<file>` and write
         # `work/<file>`, so `$fopen` failed from anywhere else.)
         "run_dir": {"links": [str((corpus / test.srcdir).resolve())], "dirs": ["work"]},
@@ -527,7 +531,9 @@ def run_engine(job: dict) -> dict:
     t0 = time.time()
     try:
         if job.get("testbench_time"):
-            tr = record_testbench_trace(design, job["module"], job["engine"], max_time=job["testbench_time"])
+            tr = record_testbench_trace(
+                design, job["module"], job["engine"], max_time=job["testbench_time"], plusargs=job.get("plusargs")
+            )
         else:
             tr = record_trace(design, job["module"], job["engine"], stim)
         error, setup, run = tr.error, tr.setup_seconds, tr.run_seconds
@@ -829,6 +835,9 @@ def plan_unit(  # noqa: PLR0913
                 break
         for j in jobs:
             j["cwd"] = cwd
+    if meta.get("plusargs"):
+        for j in jobs:
+            j["plusargs"] = meta["plusargs"]
     if meta.get("oracle") is not None:
         benches = [j for j in jobs if "testbench_time" in j]
         top = meta.get("top")

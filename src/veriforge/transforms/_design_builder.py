@@ -12,7 +12,7 @@ from ..model.assignments import ContinuousAssign
 from ..model.base import VerilogNode
 from ..model.behavioral import AlwaysBlock, InitialBlock
 from ..model.design import Design, Module
-from ..model.expressions import Identifier
+from ..model.expressions import Expression, Identifier
 from ..model.functions import FunctionDecl, TaskDecl
 from ..model.generate import GenerateCase, GenerateFor, GenerateIf, GenvarDecl
 from ..model.instances import DefParam, Instance
@@ -99,6 +99,7 @@ class _DesignBuilderCallbacks:
     extract_package_import_declaration: ExtractImportFn
     extract_ports_from_declarations: ExtractPortsFn
     extract_port_names: ExtractPortsFn
+    extract_port_list: Callable[[Tree, str | None], tuple[list[Port], dict[str, Expression | None]]]
     extract_net_declaration: ExtractNetDeclFn
     extract_reg_declaration: ExtractRegDeclFn
     extract_typed_variable: ExtractTypedVariableFn
@@ -201,8 +202,10 @@ class _ModuleContext:
     imports: list[ImportDecl] = None  # type: ignore[assignment]
     defparams: list[DefParam] = None  # type: ignore[assignment]
     assertions: list[AssertionItem] = None  # type: ignore[assignment]
+    port_expressions: dict[str, Expression | None] = None  # type: ignore[assignment]
 
     def __post_init__(self) -> None:
+        self.port_expressions = {}
         self.parameters = []
         self.defparams = []
         self.assertions = []
@@ -443,6 +446,7 @@ def _build_module(
     module.typedefs = ctx.typedefs
     module.imports = ctx.imports
     module.defparams = ctx.defparams
+    module.port_expressions = ctx.port_expressions
     module.assertions = ctx.assertions
     module.lifetime = _header_lifetime(tree)
     _attach_module_children(module, ctx)
@@ -579,7 +583,8 @@ def _update_module_context(
     elif child.data == "list_of_port_declarations":
         ctx.ports.extend(callbacks.extract_ports_from_declarations(child, source_file))
     elif child.data == "list_of_ports":
-        ctx.ports.extend(callbacks.extract_port_names(child, source_file))
+        ports, ctx.port_expressions = callbacks.extract_port_list(child, source_file)
+        ctx.ports.extend(ports)
     elif child.data == "module_item" and _wraps_port_declaration(child):
         # Non-ANSI (Verilog-1995 style) port: `module t(a); input [7:0] a; ...`
         # declares the bare name in the header's `list_of_ports` (handled by
