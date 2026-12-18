@@ -18,8 +18,9 @@ one there, as they do for file I/O):
 - ``s[i]`` reads character *i* from the left (0 past the end); ``s[i] = c``
   replaces it (``$__vf_str_putc``).
 - The methods ``len getc putc toupper tolower compare icompare substr atoi
-  atohex atooct atobin itoa hextoa octtoa bintoa``; ``atoreal``/``realtoa``
-  raise NotImplementedError.
+  atohex atooct atobin atoreal itoa hextoa octtoa bintoa``; ``realtoa``
+  raises NotImplementedError. ``atoreal`` (``$__vf_str_atoreal``) returns a
+  double's bits, which `reals.lower_reals` takes as a real.
 - ``$sformatf`` returns a string; ``$sformat(s, ...)`` and ``$swrite(s, ...)``
   become ``s = $sformatf(...)`` (``$swriteb``/``o``/``h``: an argument no
   format takes gets ``%b``/``%o``/``%h``).
@@ -81,11 +82,13 @@ _VALUE_METHODS = {
         "atohex",
         "atooct",
         "atobin",
+        "atoreal",
     )
 }
+ATOREAL = f"{_S}atoreal"
 # Methods that set the string from their argument (`s.itoa(5)`: `s = f(5)`).
 _SET_METHODS = {m: f"{_S}{m}" for m in ("itoa", "hextoa", "octtoa", "bintoa")}
-_UNSUPPORTED_METHODS = frozenset(("atoreal", "realtoa"))
+_UNSUPPORTED_METHODS = frozenset(("realtoa",))
 
 # The internal functions (and $sformatf), by result width.
 STRING_FUNCTION_WIDTHS: dict[str, int] = {
@@ -94,7 +97,8 @@ STRING_FUNCTION_WIDTHS: dict[str, int] = {
     PUTC: STRING_WIDTH,
     GETC: 8,
     **{f: (32 if m in ("len", "compare", "icompare") or m.startswith("ato") else STRING_WIDTH)
-       for m, f in _VALUE_METHODS.items() if m != "getc"},
+       for m, f in _VALUE_METHODS.items() if m not in ("getc", "atoreal")},
+    ATOREAL: 64,
     **{f: STRING_WIDTH for f in _SET_METHODS.values()},
 }  # fmt: skip
 STRING_FUNCTIONS = frozenset(STRING_FUNCTION_WIDTHS)
@@ -151,6 +155,20 @@ def _to_number(text: bytes, base: int) -> int:
     return n & 0xFFFFFFFF
 
 
+_STRTOD = re.compile(rb"\s*([+-]?(?:inf(?:inity)?|nan|(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?))", re.I)
+
+
+def _to_real_bits(text: bytes) -> int:
+    """``atoreal``: the leading number as C's ``strtod`` reads it (as
+    Icarus: leading whitespace, a sign, ``inf``; an underscore ends it),
+    0.0 without one; a double's bits."""
+    from .reals import CANONICAL_NAN, to_bits  # noqa: PLC0415
+
+    m = _STRTOD.match(text)
+    x = float(m.group(1)) if m else 0.0
+    return CANONICAL_NAN if x != x else to_bits(x)  # noqa: PLR0124 -- (NaN)
+
+
 def _compare(a: bytes, b: bytes) -> int:
     return (a > b) - (a < b)
 
@@ -196,6 +214,8 @@ def eval_string_function(name: str, args: list[Value], *, first_signed: bool = F
         if i is None or j is None or i < 0 or j < i or j >= len(s):
             return string_value(b"")
         return string_value(s[i : j + 1])
+    if name == ATOREAL:
+        return Value(_to_real_bits(s), width=64)
     base = {f"{_S}atoi": 10, f"{_S}atohex": 16, f"{_S}atooct": 8, f"{_S}atobin": 2}.get(name)
     if base is not None:
         return Value(_to_number(s, base), width=32)
@@ -219,6 +239,8 @@ class StringNames:
         self.scalars: set[str] = set()
         self.arrays: set[str] = set()
         self.functions = {f.name for f in module.functions if getattr(f, "return_type", None) == STRING_TYPE}
+        # (A `parameter string`: `foo.len()` of one was an unresolved call; ivtest br_gh175.)
+        self.scalars.update(p.name for p in module.parameters if p.param_type == STRING_TYPE)
         for node in iter_nodes(module, set()):
             if isinstance(node, Variable) and node.type_name == STRING_TYPE:
                 (self.arrays if node.dimensions else self.scalars).add(node.name)
@@ -335,8 +357,12 @@ def lower_strings(module: Module) -> Module:
             replacements[id(node)] = BlockingAssign(target, _call("$sformatf", *rest), loc=node.loc)
     if replacements:
         _replace_statements(module, replacements, set())
-    if not _declare(module) and not any(
-        isinstance(n, FunctionCall) and n.name in STRING_RESULT_FUNCTIONS for n in iter_nodes(module, set())
+    if (
+        not _declare(module)
+        and not any(p.param_type == STRING_TYPE for p in module.parameters)
+        and not any(
+            isinstance(n, FunctionCall) and n.name in STRING_RESULT_FUNCTIONS for n in iter_nodes(module, set())
+        )
     ):  # (no strings: a string-result call, `v.name()` (enum_methods) or `$sformatf`, still makes `{...}` one)
         return module
     names = StringNames(module)

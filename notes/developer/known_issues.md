@@ -80,7 +80,8 @@ simulation, so all four engines run them the same way (Icarus-checked,
   concatenation and replication, text comparison (`<`...), `s[i]`,
   `$sformatf`/`$sformat`/`$swrite` are internal functions only the reference
   executor implements, so a vm process or compiled always block using one
-  runs there (slower). `atoreal`/`realtoa` raise NotImplementedError;
+  runs there (slower). `realtoa` raises NotImplementedError (`atoreal`
+  is supported since 2026-12-18, as C's `strtod`);
   `byte`-typed `getc` reads unsigned. A `string`-typed continuous
   assignment through a string function raises on compiled.
 - String literals used as values don't decode escapes (`s = "a\0b"` holds 4
@@ -180,11 +181,17 @@ engines agree, but these are still wrong on reference itself:
 - A system task or function not in `system_calls.SUPPORTED` raises
   `NotImplementedError` when the Simulator is built (since 2026-11-26; it
   read x or did nothing before): `$cast`,
-  `$typename`, `$bitstoshortreal`/`$shortrealtobits`, `$fread`, `$fmonitor`,
-  `$dumpports`, and Icarus' own `$abs`, `$min`, `$max` (sv-tests
-  6.24, 20.5, 20.6, 21.7; ivtest). (`$simtime` and `$swriteb`/`o`/`h` are
-  supported since 2026-12-16.) `$ferror` always reports no
-  error (0) and leaves its message argument alone.
+  `$typename`, `$bitstoshortreal`/`$shortrealtobits`, `$fmonitor`,
+  `$dumpports` (sv-tests 6.24, 20.5, 20.6, 21.7), and Icarus' own
+  `$readmempath` (pr2509349a/b), `$countdrivers` (countdrivers1-5), the
+  stochastic queue tasks `$q_initialize`/`$q_add`/... (queue, queue_stat).
+  (`$simtime` and `$swriteb`/`o`/`h` are supported since 2026-12-16;
+  `$fread`, Icarus' `$abs`/`$min`/`$max`/`$abstime`/`$sizeof`/`$is_signed`/
+  `$ivlh_to_unsigned`/`$deposit` and Verilog-AMS `abs`/`sqrt`/... since
+  2026-12-18, `test_icarus_system_functions.py`.) `$deposit` to a net (its
+  value lasting until a driver changes: deposit, deposit_wire) raises.
+  `$ferror` always reports no error (0) and leaves its message argument
+  alone (pr2800985a checks the errors).
 - File I/O (sim/file_io.py) runs only on the reference executor: a vm
   process calling a file task or function, or a compiled always block, runs
   there (slower, as any reference coroutine). `$ungetc` steps back over the
@@ -464,10 +471,20 @@ found these; each needs its own fix:
     arguments: cfunc_assign_op_real, constfunc4/6/7/13, implicit_cast7's
     reals, localparam_type, parameter_type, mixed_width_case, pr810,
     pr1703120, cast_int, v2005_math; `test_reals.py`; and `-0`, `%E`/`%G`
-    with the display formats below: br1029a, pr1699519). Still open: `$itor` of a real argument
-    (itor_rtoi), `$bits(real)` (pr1771903), `%` of reals (pr1528093,
-    real_mod_in_ca), `$abs`/`$min`/`$max` (va_math, non-polymorphic-abs),
-    `atoreal` (br_gh175, br_gh414), constfunc12's and implicit_cast7/9's x
+    with the display formats below: br1029a, pr1699519; fixed 2026-12-18,
+    `test_icarus_system_functions.py`: `$itor` of a real, `%` of reals,
+    `$abs`/`$min`/`$max`/`$abstime` and the Verilog-AMS math functions,
+    `atoreal` and a `parameter string`'s methods, a function's real
+    argument in a call from a function lowered after it (br_mw20171108),
+    a parameter concatenating sized parameters and a string parameter in an
+    expression (concat2, fread); with `$sizeof`, `$is_signed`,
+    `$ivlh_to_unsigned`, `$deposit`, `$fread`: itor_rtoi, pr1528093,
+    real_mod_in_ca, va_math, non-polymorphic-abs, br_gh99c, vams_abs1,
+    cast_int_ams, constfunc4_ams, constfunc6_ams, br_gh175, br_gh414,
+    concat1, concat2, pr1494799, pr2428890c, br978, br_ml20150424, sysargs,
+    fread). Still open: `$bits(real)` is 64 (IEEE; Icarus says 1:
+    pr1771903, not copied), abstime (runs to 10 s, past the corpus's time
+    limit; passes), constfunc12's and implicit_cast7/9's x
     and z arguments (the constant evaluator holds no x), clog2's unsized
     negatives); x and z sharing one representation (20:
     z prints x, casez with x, `pr1701921`'s two drivers); `$simtime` (14,

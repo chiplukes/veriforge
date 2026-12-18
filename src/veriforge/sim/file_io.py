@@ -32,7 +32,7 @@ _MCD_CHANNELS = 31  # (bits 0..30; bit 31 marks a file descriptor)
 
 # The file functions (the tasks: $fclose, $fdisplay, $fwrite, $fstrobe, $fflush).
 FILE_FUNCTIONS = frozenset(
-    ("$fopen", "$feof", "$fgetc", "$ungetc", "$fgets", "$fscanf", "$ftell", "$fseek", "$rewind", "$ferror")
+    ("$fopen", "$feof", "$fgetc", "$ungetc", "$fgets", "$fread", "$fscanf", "$ftell", "$fseek", "$rewind", "$ferror")
 )
 
 # C's fopen modes (a "b" anywhere is accepted and ignored: files are binary).
@@ -164,6 +164,17 @@ class FileTable:  # cm:2f8a61
         if not data.endswith(b"\n") and len(data) < limit:
             f.eof = True
         return data.decode("latin-1")
+
+    def read(self, fd: int, count: int) -> bytes | None:
+        """``$fread``: up to *count* bytes; None when *fd* isn't open for
+        reading."""
+        f = self._reader(fd)
+        if f is None:
+            return None
+        data = f.fh.read(count)
+        if len(data) < count:
+            f.eof = True
+        return data
 
     def read_rest(self, fd: int) -> tuple[str, int] | None:
         """The text from the current position to the end, and that position

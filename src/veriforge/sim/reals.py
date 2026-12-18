@@ -8,7 +8,8 @@ vm-fast and compiled). Negation (flip the sign bit) and truthiness (any bit
 but the sign set) are plain Verilog. Operations on literals are folded here.
 
 Typing follows the LRM: an operator with a real operand is real (``+ - * /
-**``, unary ``-``/``+``, ``?:`` with a real branch); a comparison of reals
+**``, unary ``-``/``+``, ``?:`` with a real branch; also ``%``, C's
+``fmod``, which the LRM forbids and Icarus allows); a comparison of reals
 is a 1-bit integer; ``!``, ``&&``, ``||`` and conditions test ``!= 0.0``.
 An integral operand of a real operator is converted at its own
 (self-determined) width and signedness, x/z bits read as 0 -- ``(a + b) *
@@ -24,6 +25,11 @@ as in the LRM.
 turns into the ``REAL_FLAG`` / ``REAL_ALT_FLAG`` format flags (an
 unformatted real prints as C's ``%#g``, Icarus's default) or, under an
 integer specifier, into the rounded integer printed unpadded (Icarus).
+
+Icarus's ``$abs``/``$min``/``$max`` are real whatever their arguments;
+Verilog-AMS's ``abs``/``min``/``max`` (`resolve_ams_functions`) are real
+only with a real argument. ``$itor`` of a real rounds it to an integer
+first (Icarus). ``atoreal`` (sim/strings.py) returns a double's bits.
 
 A ``case`` on a real expression or item becomes ``case (1'b1)`` with real
 ``==`` items (``casez``/``casex`` of a real is an error, as in the LRM).
@@ -73,6 +79,8 @@ from veriforge.model.statements import (
 from veriforge.model.variables import Variable, VariableKind
 from veriforge.semantics import expr_signed, expr_width
 
+from .strings import ATOREAL
+
 if TYPE_CHECKING:
     from veriforge.model.design import Module
     from veriforge.model.functions import FunctionDecl, TaskDecl
@@ -108,6 +116,7 @@ ITOR_S, ITOR_U, ADD, SUB, MUL, DIV, POW, LT, LE, EQ, RTOI, TRUNC = range(12)
     ATAN2,
     HYPOT,
 ) = range(12, 32)
+FMOD = 32  # (`%` of reals: C's fmod, as Icarus)
 COMPARE_OPS = frozenset((LT, LE, EQ))  # (1-bit results; the others are 64 bits)
 MATH_FUNCTIONS = {
     "$ln": LN,
@@ -133,8 +142,21 @@ MATH_FUNCTIONS = {
     "$pow": POW,
 }
 _MATH_BINARY = frozenset((ATAN2, HYPOT, POW))
+# Verilog-AMS's math functions (Icarus's `-gverilog-ams`), as
+# `resolve_ams_functions` renames them: `abs`/`min`/`max` keep an integer
+# integral, the others are the real math functions (`log` is `$log10`).
+_AMS_FUNCTIONS = {
+    "abs": "$__vf_ams_abs",
+    "min": "$__vf_ams_min",
+    "max": "$__vf_ams_max",
+    "ln": "$ln",
+    "log": "$log10",
+    **{f: f"${f}" for f in ("exp", "sqrt", "pow", "floor", "ceil", "hypot", "atan2")},
+    **{f"{a}{f}{h}": f"${a}{f}{h}" for f in ("sin", "cos", "tan") for a in ("", "a") for h in ("", "h")},
+}
+_ABS_MIN_MAX = frozenset(("$abs", "$min", "$max", "$__vf_ams_abs", "$__vf_ams_min", "$__vf_ams_max"))
 _OUTPUT_ARG_FUNCTIONS = frozenset(("$sscanf", "$value$plusargs", "$fscanf"))
-_BINARY = {"+": ADD, "-": SUB, "*": MUL, "/": DIV, "**": POW}
+_BINARY = {"+": ADD, "-": SUB, "*": MUL, "/": DIV, "**": POW, "%": FMOD}
 _SIGN = 1 << 63
 # Every NaN a real operation makes (C and Python alike would otherwise keep
 # the hardware's sign: x86's 0.0/0.0 is -nan).
@@ -295,6 +317,8 @@ def real_op(op: int, a: int, a_mask: int, a_width: int, b: int) -> tuple[int, in
         r = _power(x, y)
     elif LN <= op <= HYPOT:
         r = _math(op, x, y)
+    elif op == FMOD:
+        r = math.nan if y == 0.0 or math.isinf(x) or math.isnan(x) or math.isnan(y) else math.fmod(x, y)
     else:
         raise ValueError(f"$__vf_real: unknown operation {op}")
     return (CANONICAL_NAN if math.isnan(r) else to_bits(r)), 64
@@ -394,6 +418,13 @@ class _Scope:
         # Parameters whose value is a literal with x/z bits (the constant
         # evaluator holds none): converted to real, those bits read as 0.
         self.xz_params: dict[str, Literal] = {}
+        # Which ports of each function and task are real, and which functions
+        # return one: taken before any is lowered (lowering one makes its real
+        # ports and result 64-bit vectors, so a call in a function lowered
+        # after it rounded its real argument: br_mw20171108).
+        subs: list[FunctionDecl | TaskDecl] = [*functions.values(), *tasks.values()]
+        self.real_ports = {sub.name: [_is_real_port(p) for p in sub.ports] for sub in subs}
+        self.real_results = {f.name for f in functions.values() if f.return_kind in ("real", "realtime")}
 
     def child(self, reals: set[str], not_real: set[str], widths: dict[str, int], signed: set[str]) -> _Scope:
         out = copy.copy(self)
@@ -559,7 +590,14 @@ class _Lowerer:
         if name == "$realtime":
             return FunctionCall(REAL_FUNC, [_lit32(ITOR_U), FunctionCall("$time", []), _lit32(64)]), True
         if name == "$itor" and args:
+            inner, is_real = self.lower(args[0])
+            if is_real:  # (Icarus rounds a real argument to an integer first; NaN and infinities give 0)
+                return FunctionCall(REAL_FUNC, [_lit32(ITOR_S), _call(RTOI, inner), _lit32(64)]), True
             return self.real(args[0]), True
+        if name in _ABS_MIN_MAX:
+            return self._abs_min_max(e)
+        if name == ATOREAL:
+            return FunctionCall(e.name, [self.integral(a) for a in args], loc=e.loc), True
         if name == "$rtoi" and args:
             return _as_signed_int(self.real(args[0]), TRUNC, 32), False
         if name == "$realtobits" and args:
@@ -591,12 +629,39 @@ class _Lowerer:
             ), False
         func = self.scope.functions.get(e.name)
         if func is not None:
-            real_ports = [_is_real_port(p) for p in func.ports]
+            real_ports = self.scope.real_ports.get(e.name, [])
             new_args = [
                 self.real(a) if i < len(real_ports) and real_ports[i] else self.integral(a) for i, a in enumerate(args)
             ]
-            return FunctionCall(e.name, new_args, loc=e.loc), func.return_kind in ("real", "realtime")
+            return FunctionCall(e.name, new_args, loc=e.loc), e.name in self.scope.real_results
         return FunctionCall(e.name, [self.integral(a) for a in args], loc=e.loc), False
+
+    def _abs_min_max(self, e: FunctionCall) -> tuple[Expression, bool]:
+        """``$abs``/``$min``/``$max`` (Icarus's, real whatever their
+        arguments: ``$abs(-3)`` is 3.0, an x argument reads 0.0) and
+        Verilog-AMS ``abs``/``min``/``max`` (`resolve_ams_functions`: of
+        integers an integer, ``abs(8'sbx)`` x)."""
+        name = e.name.lower()
+        count = 1 if name.endswith("abs") else 2
+        if len(e.arguments) != count:
+            raise ValueError(f"{e.name} takes {count} argument{'s' if count > 1 else ''}")
+        lowered = [self.lower(a) for a in e.arguments]
+        if not name.startswith("$__vf_ams_") or any(is_real for _, is_real in lowered):
+            a = self.real(e.arguments[0])
+            if count == 1:  # (fabs: the sign bit cleared)
+                return (_lit64(_lit_int(a) & ~_SIGN) if _is_lit(a) else BinaryOp("&", a, _lit64(_SIGN - 1))), True
+            b = self.real(e.arguments[1])
+            less = _call(LT, a, b) if name.endswith("min") else _call(LT, b, a)
+            if _is_lit(less):
+                return (a if _lit_int(less) else b), True
+            return TernaryOp(less, copy.deepcopy(a), copy.deepcopy(b)), True
+        (a, _), *rest = lowered
+        if count == 1:
+            negative = BinaryOp("<", a, Literal(0, width=32, signed=True, original_text="0"))
+            return TernaryOp(negative, UnaryOp("-", copy.deepcopy(a)), copy.deepcopy(a), loc=e.loc), False
+        b = rest[0][0]
+        less = BinaryOp("<", a, b) if name.endswith("min") else BinaryOp("<", b, a)
+        return TernaryOp(less, copy.deepcopy(a), copy.deepcopy(b), loc=e.loc), False
 
     def is_real_target(self, lhs: Expression) -> bool:
         if isinstance(lhs, Identifier):
@@ -634,14 +699,16 @@ class _Lowerer:
             return
         if isinstance(obj, TaskEnable):
             task = self.scope.tasks.get(obj.task_name)
+            real_ports = self.scope.real_ports.get(obj.task_name, [])
             args: list[Expression] = []
             for i, a in enumerate(obj.arguments):
                 port = task.ports[i] if task is not None and i < len(task.ports) else None
+                real_port = i < len(real_ports) and real_ports[i]
                 if port is not None and getattr(port.direction, "value", "input") != "input":
-                    if _is_real_port(port) != self.is_real_target(a):
+                    if real_port != self.is_real_target(a):
                         raise NotImplementedError("a task output port and its argument differ in real-ness")
                     args.append(self.target(a))
-                elif port is not None and _is_real_port(port):
+                elif port is not None and real_port:
                     args.append(self.real(a))
                 else:
                     args.append(self.integral(a))
@@ -741,11 +808,36 @@ def _mentions_real(module: Module) -> bool:
         if getattr(node, "return_kind", None) in ("real", "realtime"):
             return True
         if isinstance(node, FunctionCall) and (
-            node.name.lower() in ("$realtime", "$itor", "$rtoi", "$realtobits", "$bitstoreal")
+            node.name.lower() in ("$realtime", "$itor", "$rtoi", "$realtobits", "$bitstoreal", ATOREAL)
             or node.name.lower() in MATH_FUNCTIONS
+            or node.name.lower() in _ABS_MIN_MAX
         ):
             return True
     return False
+
+
+# cm:7b2e4d
+def resolve_ams_functions(module: Module) -> Module:
+    """Verilog-AMS's math functions (``abs``, ``min``, ``max``, ``sqrt``,
+    ``ln``, ``log``, ``pow``, ...; Icarus with ``-gverilog-ams``) as the
+    system functions `lower_reals` lowers, in place: a call of one of those
+    names the module doesn't declare a function of (each was an undeclared
+    function before). ``abs``/``min``/``max`` of integers stay integral
+    (``abs(8'sb1111_1011)`` is 5, ``abs`` of an x value x), unlike Icarus's
+    ``$abs``/``$min``/``$max``, which are real."""
+    from .sv_functions import iter_nodes  # noqa: PLC0415
+
+    declared = {f.name for f in module.functions}
+    for node in iter_nodes(module, set()):
+        if (
+            isinstance(node, FunctionCall)
+            and not node.is_system
+            and node.name in _AMS_FUNCTIONS
+            and node.name not in declared
+        ):
+            node.name = _AMS_FUNCTIONS[node.name]
+            node.is_system = True
+    return module
 
 
 def _width_of_decl(decl: object, env: dict[str, int]) -> int:

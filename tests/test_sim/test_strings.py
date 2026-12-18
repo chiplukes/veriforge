@@ -183,9 +183,9 @@ def test_string_ports_and_hierarchy(engine):
 
 
 def test_unsupported_methods_fail_explicitly():
-    src = "module tb; string s; real r; initial r = s.atoreal(); endmodule\n"
+    src = "module tb; string s; real r; initial s.realtoa(r); endmodule\n"
     design = parse_text(src)
-    with pytest.raises(NotImplementedError, match="atoreal"):
+    with pytest.raises(NotImplementedError, match="realtoa"):
         Simulator(design.get_module("tb"), design=design)
 
 

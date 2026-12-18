@@ -1551,7 +1551,7 @@
   "chapter-21/21.3--fread": {
    "parse": null,
    "modules": {
-    "top": "error"
+    "top": "agree"
    }
   },
   "chapter-21/21.3--fscanf": {

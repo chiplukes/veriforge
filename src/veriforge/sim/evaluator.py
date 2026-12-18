@@ -1545,6 +1545,73 @@ class ExpressionEvaluator:  # cm:7e8b5d
                 return Value(1, width=32)
         return Value(0, width=32)
 
+    def _eval_fread(self, call: FunctionCall, ctx: EvalContext) -> Value:
+        """``$fread(v, fd)`` / ``$fread(mem, fd, start, count)`` (IEEE
+        1364-2005 17.2.4.4): bytes into a variable or memory words, most
+        significant first (each word takes its width in whole bytes, its
+        excess high bits dropped); the number of bytes read. A word the
+        file ends inside keeps its unread low bits (Icarus); a memory's *start*
+        (a declared address; `lower_memory_bases` passes the base as an
+        internal fifth argument) outside it reads nothing."""
+        assert self._executor is not None
+        files = self._executor.files
+        args = call.arguments
+        if len(args) < 2:  # noqa: PLR2004
+            return Value(0, width=32)
+        fd_value = self.eval(args[1], ctx)
+        fd = 0 if fd_value.mask else fd_value.val & 0xFFFFFFFF
+
+        def word(data: bytes, width: int, size: int, old: Value | None) -> Value:
+            full = (1 << width) - 1
+            kept = ((1 << 8 * (size - len(data))) - 1) & full
+            val = int.from_bytes(data + bytes(size - len(data)), "big") & full & ~kept
+            if old is None:
+                return Value(val, width=width, mask=kept)
+            return Value(val | (old.val & kept), width=width, mask=old.mask & kept)
+
+        def number(i: int) -> int | None:
+            if len(args) <= i:
+                return None
+            value = self.eval(args[i], ctx)
+            return None if value.mask else (value.as_signed() if _expr_signed(args[i], ctx) else value.val)
+
+        target = args[0]
+        mem_name = None
+        if isinstance(target, Identifier):
+            mem_name = ".".join([*target.hierarchy, target.name]) if target.hierarchy else target.name
+        if mem_name is not None and mem_name in ctx._memory_names:
+            mem_data, width = ctx._memories[mem_name]
+            size = (width + 7) // 8
+            base = number(4) or 0
+            start = number(2)
+            slot = 0 if start is None else start - base
+            count = number(3)
+            end = len(mem_data) if count is None else min(len(mem_data), slot + max(count, 0))
+            if not 0 <= slot < len(mem_data):
+                return Value(0, width=32)
+            total = 0
+            for k in range(slot, end):
+                data = files.read(fd, size)
+                if not data:
+                    break
+                total += len(data)
+                mem_data[k] = word(data, width, size, mem_data[k])
+                if len(data) < size:
+                    break
+            if total and ctx._originals is not None and mem_name not in ctx._originals:
+                ctx._originals[mem_name] = Value(0)  # (combinational readers re-run)
+            return Value(total, width=32)
+        if not _is_lvalue(target):
+            return Value(0, width=32)
+        old = self.eval(target, ctx)
+        width = max(old.width, 1)
+        size = (width + 7) // 8
+        data = files.read(fd, size)
+        if not data:
+            return Value(0, width=32)
+        self._executor._write_target(target, word(data, width, size, old), ctx, immediate=True)
+        return Value(len(data), width=32)
+
     def _eval_file_function(  # noqa: PLR0911
         self, call: FunctionCall, name: str, args: list[Value], ctx: EvalContext
     ) -> Value:
@@ -1611,6 +1678,8 @@ class ExpressionEvaluator:  # cm:7e8b5d
     def _eval_function_call(self, call: FunctionCall, ctx: EvalContext) -> Value:
         """Evaluate built-in system function calls."""
         name = call.name.lower()
+        if name == "$fread" and self._executor is not None:
+            return self._eval_fread(call, ctx)
         # (A user function evaluates its arguments itself, at their ports'
         # widths: evaluated here too, `f(g(1))` called `g` twice; ivtest concat3.)
         args = [self.eval(a, ctx) for a in call.arguments] if name.startswith("$") else []

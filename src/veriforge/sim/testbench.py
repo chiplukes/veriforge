@@ -52,7 +52,8 @@ from .packed import lower_packed_dimensions
 from .net_drivers import DriverConflict, resolve_net_drivers
 from .scheduler import Scheduler
 from .display_format import lower_display_args, lower_empty_arguments
-from .reals import from_bits, lower_reals, to_bits
+from .reals import from_bits, lower_reals, resolve_ams_functions, to_bits
+from .icarus_functions import lower_deposits, lower_icarus_functions
 from .enum_methods import lower_enum_methods
 from .struct_members import lower_struct_member_types
 from ..model.expressions import time_value_text
@@ -328,10 +329,12 @@ class Simulator:  # cm:a5c8f4
             expand_pattern_replications(each, final=False)  # (`'{3{x}}`; a parameter count after flattening)
             resolve_subprogram_lifetimes(each)  # (`module automatic`: before any pass copies a subprogram)
             resolve_sv_imports(each, design)  # (first: imported enum typedefs, for lower_enum_methods)
+            resolve_ams_functions(each)  # (`abs`, `sqrt`, ...; after imports, which may declare such a function)
             lower_timescales(each, self._timescale)  # (after imports: a package task's delays are its own)
             lower_time_formats(each, self._timescale)  # ($timeformat; after lower_timescales: `%t` in ticks)
             expand_typedef_aliases(each)  # (after resolve_sv_imports: `typedef pkg::w_t [1:0] d_t;`)
             resolve_parameter_signedness(each)  # (after resolve_sv_imports: a value may name a package's)
+            lower_icarus_functions(each)  # ($is_signed: after resolve_parameter_signedness)
             lower_enum_methods(each)  # (before lower_strings: `v.name()` is a string)
             lower_struct_member_types(each)  # (before lower_struct_array_fields: `a[i].n` still names n)
             lower_expression_assignments(
@@ -356,6 +359,7 @@ class Simulator:  # cm:a5c8f4
             _resolve_parameterized_widths(module, only_calls=True)  # (`reg [f(3)-1:0] v` was 1 bit wide)
         _resolve_top_references(module)
         _validate_hierarchical_calls(module)
+        lower_deposits(module)  # (after flattening: `$deposit(U1.r, 1)`)
         self._module = module
         expand_pattern_replications(module, final=True)  # (`'{N{x}}`, with the instance's N)
 

@@ -123,6 +123,8 @@ cdef inline unsigned long long _vf_real_op(int op, unsigned long long a, unsigne
         r = _vf_atanh(x)
     elif op == 30:
         r = _vf_atan2(x, y)
-    else:
+    elif op == 31:
         r = _vf_hypot(x, y)
+    else:  # FMOD
+        r = _vf_fmod(x, y)
     return _vf_d_to_bits(r)

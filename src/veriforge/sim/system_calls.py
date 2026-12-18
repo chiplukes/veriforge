@@ -32,7 +32,7 @@ SUPPORTED = frozenset(
     $countbits $countones $dimensions $display $dist_chi_square $dist_erlang $dist_exponential $dist_normal
     $dist_poisson $dist_t $dist_uniform $dumpall $dumpfile $dumpflush $dumplimit $dumpoff $dumpon $dumpvars
     $error $exit $exp $fatal $fclose $fdisplay $fell $feof $ferror $fflush $fgetc $fgets $finish $floor $fopen
-    $fscanf $fseek $fstrobe $ftell $fwrite $high $hypot $increment $info $isunknown $itor $left $ln $log10
+    $fread $fscanf $fseek $fstrobe $ftell $fwrite $high $hypot $increment $info $isunknown $itor $left $ln $log10
     $low $monitor $monitoroff $monitoron $onehot $onehot0 $pow $random $readmemb $readmemh $realtime
     $realtobits $rewind $right $rose $rtoi $sformat $sformatf $signed $sin $sinh $size $sqrt $sscanf $stime
     $stop $strobe $swrite $swriteb $swriteh $swriteo $tan $tanh $test$plusargs $time $ungetc $unpacked_dimensions $unsigned

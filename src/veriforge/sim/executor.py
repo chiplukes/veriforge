@@ -1837,6 +1837,7 @@ VALUE_SYSTEM_FUNCTIONS = (
             "$fgetc",
             "$ungetc",
             "$fgets",
+            "$fread",
             "$fscanf",
             "$ftell",
             "$fseek",

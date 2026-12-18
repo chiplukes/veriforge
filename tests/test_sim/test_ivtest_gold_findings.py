@@ -123,7 +123,7 @@ def test_urandom_sequence(engine):
 @pytest.mark.parametrize("engine", ENGINES)
 @pytest.mark.parametrize(
     ("call", "name"),
-    [("x = $abs(-1);", "$abs"), ("$nosuchtask;", "$nosuchtask")],
+    [("x = $nosuchfunc(-1);", "$nosuchfunc"), ("$nosuchtask;", "$nosuchtask")],
 )
 def test_unknown_system_call_is_rejected(engine, call, name):
     src = f"module top; integer x; initial begin {call} end endmodule"

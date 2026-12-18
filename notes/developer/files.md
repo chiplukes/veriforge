@@ -109,9 +109,10 @@ src/veriforge/
 │   ├── packed.py         # Packed dimension selectors lowered to guarded word slices (lower_packed_dimensions)
 │   ├── readmem.py        # $readmemh/$readmemb file loading (1364-2005 rules: x/z digits, comments, start/end, @address in declared addresses), shared by executor and VM; $writememh/$writememb text (dump)
 │   ├── sv_functions.py   # SV query/bit functions ($size/$left/$countones/$countbits...), width casts, 2-state lowering, automatic local defaults, event-net expressions, dynamic initializers, reference-process marking
-│   ├── reals.py          # real/realtime lowering: 64-bit IEEE 754 bit patterns, $__vf_real operations incl. the real math functions (lower_reals, real_op)
+│   ├── reals.py          # real/realtime lowering: 64-bit IEEE 754 bit patterns, $__vf_real operations incl. the real math functions, real %, $abs/$min/$max, Verilog-AMS abs/sqrt/... (lower_reals, real_op, resolve_ams_functions)
+│   ├── icarus_functions.py # Icarus's own $sizeof/$is_signed/$ivlh_to_unsigned and $deposit on variables, lowered (lower_icarus_functions, lower_deposits)
 │   ├── display_format.py # $display-family formatting (Icarus conventions), %m scope names, display-arg lowering
-│   ├── file_io.py        # $fopen/$fclose/$fgetc/$fgets/$fscanf/$fseek/$feof/... file table (FileTable, C stdio semantics)
+│   ├── file_io.py        # $fopen/$fclose/$fgetc/$fgets/$fread/$fscanf/$fseek/$feof/... file table (FileTable, C stdio semantics)
 │   ├── expr_assign.py    # i++ / (a += b) used as expressions: statements or generated side-effect functions (lower_expression_assignments)
 │   ├── implication.py    # a -> b / a <-> b as !a || b / !a == !b (lower_logical_implications)
 │   ├── interfaces.py     # interfaces as modules, interface ports as a port per signal (lower_interfaces)

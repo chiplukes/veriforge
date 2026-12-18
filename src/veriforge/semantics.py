@@ -714,6 +714,7 @@ INTEGER_SYSTEM_FUNCTIONS = frozenset(
         "$fgetc",
         "$ungetc",
         "$fgets",
+        "$fread",
         "$fscanf",
         "$ftell",
         "$fseek",

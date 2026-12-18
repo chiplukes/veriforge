@@ -14,7 +14,7 @@ Each module's ``Module.timescale`` (unit, precision) scales its own code:
   units, rounded to its precision (an integer, or a real when it has a
   fraction).
 - ``$time``/``$stime`` read the module's units, rounded; ``$realtime`` the
-  exact quotient.
+  exact quotient; ``$abstime`` (Icarus) is ``$realtime`` in seconds.
 - A ``%t`` argument is multiplied up to ticks: ``%t`` prints in the finest
   precision, as Icarus's default ``$timeformat`` does.
 
@@ -120,6 +120,7 @@ def lower_timescales(module: Module, scale: TimeScale) -> Module:
     from .sv_functions import iter_local_nodes  # noqa: PLC0415
 
     _print_bare_times(module)
+    _lower_abstime(module)
     simtimes = [
         n for n in iter_local_nodes(module) if isinstance(n, FunctionCall) and n.name == "$simtime" and not n.arguments
     ]
@@ -127,6 +128,23 @@ def lower_timescales(module: Module, scale: TimeScale) -> Module:
     for call in simtimes:  # (after `$time` is scaled: these read ticks)
         call.name = "$time"
     return module
+
+
+def _lower_abstime(module: Module) -> None:
+    """``$abstime`` (Icarus, Verilog-AMS): the simulation time in seconds,
+    a real: ``$realtime`` times the module's unit."""
+    from .sv_functions import _replace_statements, iter_local_nodes  # noqa: PLC0415
+
+    unit = (module.timescale or DEFAULT)[0]
+    replacements: dict[int, object] = {
+        id(node): BinaryOp(
+            "*", FunctionCall("$realtime", [], loc=node.loc), Literal(10.0**unit, original_text=repr(10.0**unit))
+        )
+        for node in iter_local_nodes(module)
+        if isinstance(node, FunctionCall) and node.name == "$abstime" and not node.arguments
+    }
+    if replacements:
+        _replace_statements(module, replacements, set())
 
 
 def _scale_module(module: Module, scale: TimeScale) -> Module:

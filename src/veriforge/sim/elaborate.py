@@ -2809,8 +2809,9 @@ def _const_concat_part_width(part: Expression, env: dict[str, int | str]) -> int
         widths = [_const_concat_part_width(sub, env) for sub in part.parts]
         width = None if None in widths else sum(widths)  # type: ignore[arg-type]
     if width is None and isinstance(part, Identifier):
-        # (A constant function's port or local, `_const_function_widths`.)
-        known = env.get(f"$width:{part.name}")
+        # (A constant function's port or local, `_const_function_widths`; or a
+        # parameter: `x = {S1, CLR}` of sized ones read x; ivtest concat2.)
+        known = env.get(f"$width:{part.name}", env.get(f"$bits:{part.name}"))
         width = known if isinstance(known, int) else None
     if width is None and isinstance(part, BitSelect) and isinstance(part.target, Identifier):
         if env.get(f"$array:{part.target.name}"):
@@ -2866,6 +2867,9 @@ def _eval_const_expr(expr: Expression, env: dict[str, int | str]) -> int | str:
         fn = _BINARY_OPS.get(expr.op)
         if fn is None:
             raise ValueError(f"Unsupported binary operator '{expr.op}' in constant expression")
+        if isinstance(left, str) != isinstance(right, str) or (isinstance(left, str) and expr.op not in ("==", "!=")):
+            # (A string's bits: `"ab" & 9'h1ff` raised, leaving the parameter x; ivtest fread.)
+            left, right = _const_string_bits(left), _const_string_bits(right)
         lit = expr.left
         if expr.op == ">>>" and isinstance(lit, Literal) and lit.signed and lit.width and isinstance(left, int):
             # (a signed literal's value is held unsigned: `8'sb1010_1010 >>> 6`)
