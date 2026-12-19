@@ -979,7 +979,7 @@ class StatementExecutor:  # cm:c2f9a1
                         base_name, base_index, _field_msb, field_lsb, base_val = struct_target
                         idx_int = int(idx_val) - ctx._signal_bases.get(name, 0)
                         abs_idx = field_lsb + idx_int
-                        bit_val = Value(value.val & 1, width=1, mask=value.mask & 1)
+                        bit_val = Value.raw(value.val & 1, 1, value.mask & 1)
                         if immediate:
                             updated = base_val.set_range(abs_idx, abs_idx, bit_val)
                             if base_index is None:
@@ -1031,7 +1031,7 @@ class StatementExecutor:  # cm:c2f9a1
                         updated = current.set_bit(idx_int, value.val & 1, value.mask & 1)
                         ctx.write_signal(name, updated)
                     else:
-                        bit_val = Value(value.val & 1, width=1, mask=value.mask & 1)
+                        bit_val = Value.raw(value.val & 1, 1, value.mask & 1)
                         self.nba_queue.append(StructFieldNbaEntry(name, idx_int, idx_int, bit_val))
             if type(lhs.target) is BitSelect and type(lhs.target.target) is Identifier:
                 name = lhs.target.target.name
@@ -1045,7 +1045,7 @@ class StatementExecutor:  # cm:c2f9a1
                         outer_idx = int(outer_idx_val)
                         inner_idx = int(inner_idx_val) - ctx._memory_bases.get(name, 0)
                         if 0 <= outer_idx < len(mem_data) and 0 <= inner_idx < elem_w:
-                            bit_val = Value(value.val & 1, width=1, mask=value.mask & 1)
+                            bit_val = Value.raw(value.val & 1, 1, value.mask & 1)
                             if immediate:
                                 mem_data[outer_idx] = mem_data[outer_idx].set_bit(inner_idx, bit_val.val, bit_val.mask)
                                 if ctx._originals is not None and name not in ctx._originals:
@@ -1593,7 +1593,7 @@ class StatementExecutor:  # cm:c2f9a1
         def store(slot: int, val: int, mask: int) -> None:
             nonlocal loaded
             if 0 <= slot < len(mem_data):
-                mem_data[slot] = Value(val, width=elem_w, mask=mask)
+                mem_data[slot] = Value.raw(val, elem_w, mask)
                 loaded = True
 
         with open(filename) as f:
@@ -1791,17 +1791,17 @@ class StatementExecutor:  # cm:c2f9a1
 
 
 def _case_match(case_type: str, sel: Value, item: Value) -> bool:
-    """Check if a case item matches the selector.
+    """Check if a case item matches the selector (IEEE 1364-2005 9.5).
 
-    case:  4-state equality, as ``===`` (IEEE 1364-2005 9.5): an x/z bit
-           matches an x/z bit
+    case:  4-state equality, as ``===``: an x bit matches an x bit, a z bit
+           a z bit
     casex: x/z bits are don't-care in BOTH selector and item
-    casez: z bits are don't-care (x and z share one encoding, so x too)
+    casez: z bits are don't-care in both; the other bits match as ``===``
     """
     if case_type == "case":
         # (An x/z bit never matched, so `case (v) 4'bxxxx:` missed an
         # all-x `v` and took `default`; vm did the same. ivtest always3.1.6D.)
-        return sel.mask == item.mask and (sel.val & ~sel.mask) == (item.val & ~item.mask)
+        return sel.mask == item.mask and sel.val == item.val
 
     if case_type == "casex":
         # Don't-care: any bit that is x/z in either operand
@@ -1809,9 +1809,8 @@ def _case_match(case_type: str, sel: Value, item: Value) -> bool:
         return (sel.val & ~dc) == (item.val & ~dc)
 
     if case_type == "casez":
-        # Don't-care: z bits (we conflate x/z in mask, so use mask)
-        dc = sel.mask | item.mask
-        return (sel.val & ~dc) == (item.val & ~dc)
+        dc = (sel.val & sel.mask) | (item.val & item.mask)
+        return not (((sel.val ^ item.val) | (sel.mask ^ item.mask)) & ~dc)
 
     return sel.val == item.val
 

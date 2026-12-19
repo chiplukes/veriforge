@@ -16,7 +16,7 @@ from __future__ import annotations
 from ..reals import real_op
 from ..display_format import apply_format, format_value
 from .. import readmem
-from ..value import Value, _mask_for_width, _verilog_pow
+from ..value import Value, _mask_for_width, _verilog_pow, merge_xz
 from ...semantics import const_div, const_mod, ieee_random
 from .opcodes import Op
 
@@ -186,7 +186,7 @@ class Interpreter:  # cm:e3f1b4
             # ── Data movement ────────────────────────────────────
 
             if op == Op.LOAD_SIG:
-                s_append(Value(sig_val[arg1], width=sig_width[arg1], mask=sig_mask[arg1]))
+                s_append(Value.raw(sig_val[arg1], sig_width[arg1], sig_mask[arg1]))
                 continue
 
             if op == Op.LOAD_CONST:
@@ -197,7 +197,7 @@ class Interpreter:  # cm:e3f1b4
                 val = s_pop()
                 w = sig_width[arg1]
                 wmask = _mask_for_width(w)
-                new_val = val.val & wmask & ~val.mask
+                new_val = val.val & wmask
                 new_mask = val.mask & wmask
                 if sig_val[arg1] != new_val or sig_mask[arg1] != new_mask:
                     sig_val[arg1] = new_val
@@ -209,7 +209,7 @@ class Interpreter:  # cm:e3f1b4
                 val = s_pop()
                 w = sig_width[arg1]
                 wmask = _mask_for_width(w)
-                nba_val = Value(val.val & wmask, width=w, mask=val.mask & wmask)
+                nba_val = Value.raw(val.val, w, val.mask)
                 nba_queue.append((arg1, nba_val))
                 continue
 
@@ -225,7 +225,7 @@ class Interpreter:  # cm:e3f1b4
                     i = idx.val
                     w = sig_width[arg1]
                     if 0 <= i < w:
-                        current = Value(sig_val[arg1], width=w, mask=sig_mask[arg1])
+                        current = Value.raw(sig_val[arg1], w, sig_mask[arg1])
                         updated = current.set_bit(i, val.val & 1, val.mask & 1)
                         if sig_val[arg1] != updated.val or sig_mask[arg1] != updated.mask:
                             sig_val[arg1] = updated.val
@@ -240,7 +240,7 @@ class Interpreter:  # cm:e3f1b4
                     i = idx.val
                     w = sig_width[arg1]
                     if 0 <= i < w:
-                        bit_val = Value(val.val & 1, width=1, mask=val.mask & 1)
+                        bit_val = Value.raw(val.val, 1, val.mask)
                         nba_queue.append((arg1, i, i, bit_val))
                 continue
 
@@ -250,7 +250,7 @@ class Interpreter:  # cm:e3f1b4
                 val = s_pop()
                 if msb.is_defined and lsb.is_defined:
                     w = sig_width[arg1]
-                    current = Value(sig_val[arg1], width=w, mask=sig_mask[arg1])
+                    current = Value.raw(sig_val[arg1], w, sig_mask[arg1])
                     updated = current.set_range(_pos(msb), _pos(lsb), val)
                     if sig_val[arg1] != updated.val or sig_mask[arg1] != updated.mask:
                         sig_val[arg1] = updated.val
@@ -279,7 +279,7 @@ class Interpreter:  # cm:e3f1b4
 
             if op == Op.CLEAR_MASK:
                 v = s_pop()
-                s_append(Value(v.val, width=v.width) if v.mask else v)
+                s_append(Value(v.known, width=v.width) if v.mask else v)
                 continue
 
             # ── Arithmetic ───────────────────────────────────────
@@ -427,8 +427,8 @@ class Interpreter:  # cm:e3f1b4
                     # intermediate value, which can raise OverflowError
                     # (CPython caps huge int shifts) when `shift` comes from
                     # a wide self-determined operand.
-                    if (a.mask >> (width - 1)) & 1:
-                        s_append(Value.x(width))
+                    if (a.mask >> (width - 1)) & 1:  # (a z sign: z)
+                        s_append(Value.z(width) if (a.val >> (width - 1)) & 1 else Value.x(width))
                     elif (a.val >> (width - 1)) & 1:
                         s_append(Value((1 << width) - 1, width=width))
                     else:
@@ -747,10 +747,9 @@ class Interpreter:  # cm:e3f1b4
             if op == Op.CMP_CASEZ:
                 b = s_pop()
                 a = s_pop()
-                # In our 4-state model x and z share the same mask
-                # representation, so casez behaves identically to casex.
-                combined_mask = a.mask | b.mask
-                match = ((a.val ^ b.val) & ~combined_mask) == 0
+                # z bits are don't-care; the others match as `===`
+                dc = (a.val & a.mask) | (b.val & b.mask)
+                match = not (((a.val ^ b.val) | (a.mask ^ b.mask)) & ~dc)
                 s_append(Value(1 if match else 0, width=1))
                 continue
 
@@ -779,7 +778,7 @@ class Interpreter:  # cm:e3f1b4
                     addr = idx.val
                     if 0 <= addr < depth:
                         flat = base + addr
-                        s_append(Value(mem_val[flat], width=ew, mask=mem_mask[flat]))
+                        s_append(Value.raw(mem_val[flat], ew, mem_mask[flat]))
                     else:
                         ew = mem_info[arg1][0] if arg1 < len(mem_info) else 1
                         s_append(Value.x(ew))
@@ -803,7 +802,7 @@ class Interpreter:  # cm:e3f1b4
                     if 0 <= addr < depth:
                         flat = base + addr
                         wmask = _mask_for_width(ew)
-                        new_val = val.val & wmask & ~val.mask
+                        new_val = val.val & wmask
                         new_mask = val.mask & wmask
                         # Only mark the memory marker dirty if the cell actually
                         # changed; otherwise CAs that self-write the same memory
@@ -826,7 +825,7 @@ class Interpreter:  # cm:e3f1b4
                     addr = idx.val
                     if 0 <= addr < depth:
                         wmask = _mask_for_width(ew)
-                        nba_val = Value(val.val & wmask, width=ew, mask=val.mask & wmask)
+                        nba_val = Value.raw(val.val, ew, val.mask)
                         self.nba_mem_queue.append((mid, addr, ew - 1, 0, nba_val))
                 continue
 
@@ -848,9 +847,9 @@ class Interpreter:  # cm:e3f1b4
                     if 0 <= addr < depth:
                         flat = base + addr
                         wmask = _mask_for_width(ew)
-                        current = Value(mem_val[flat] & wmask, width=ew, mask=mem_mask[flat] & wmask)
+                        current = Value.raw(mem_val[flat], ew, mem_mask[flat])
                         updated = current.set_range(_pos(msb), _pos(lsb), val)
-                        new_val = updated.val & wmask & ~updated.mask
+                        new_val = updated.val & wmask
                         new_mask = updated.mask & wmask
                         # Only mark dirty on actual value change — see STORE_MEM.
                         if mem_val[flat] != new_val or mem_mask[flat] != new_mask:
@@ -928,15 +927,7 @@ class Interpreter:  # cm:e3f1b4
                     # match (see sim/evaluator.py's _merge_xz for the full
                     # rationale; confirmed against Icarus).
                     w = max(true_val.width, false_val.width)
-                    wmask = _mask_for_width(w)
-                    tv = true_val.resize(w)
-                    fv = false_val.resize(w)
-                    both_known = ~tv.mask & ~fv.mask & wmask
-                    same_value = ~(tv.val ^ fv.val) & wmask
-                    agree = both_known & same_value
-                    new_mask = ~agree & wmask
-                    new_val = tv.val & fv.val & ~new_mask & wmask
-                    s_append(Value(new_val, width=w, mask=new_mask))
+                    s_append(merge_xz(true_val.resize(w), false_val.resize(w)))
                 continue
 
             # ── Monitor ──────────────────────────────────────────

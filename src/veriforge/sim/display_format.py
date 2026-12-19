@@ -114,7 +114,7 @@ def format_value(  # noqa: PLR0913
     if spec == "d":
         sign = ""
         if mask:
-            digits = "x" if mask == full else "X"
+            digits = _unknown_digit(mask, val, full)
         else:
             number = val - (1 << width) if signed and val >> (width - 1) else val
             digits = str(abs(number))
@@ -136,13 +136,26 @@ def format_value(  # noqa: PLR0913
         if not m:
             chars.append(_DIGITS[(val >> shift) & group])
         else:
-            chars.append("x" if m == group else "X")
+            chars.append(_unknown_digit(m, (val >> shift) & group, group))
     s = "".join(chars)
     if field_width:
         return s.rjust(field_width, "0" if zero_pad else " ")
     if zero_pad:
         s = s.lstrip("0") or "0"
     return s
+
+
+def _unknown_digit(mask: int, val: int, full: int) -> str:
+    """The digit Icarus prints for a group of bits with x/z ones (IEEE
+    1364-2005 17.1.1.3): ``x``/``z`` when every bit is x/z, else ``X`` if
+    any is x, ``Z`` if only z."""
+    xbits = mask & ~val
+    if mask == full:
+        if not xbits:
+            return "z"
+        if xbits == full:
+            return "x"
+    return "X" if xbits else "Z"
 
 
 def format_real(  # noqa: PLR0913
@@ -207,15 +220,15 @@ def format_char(v: Value, field_width: int, zero_pad: bool) -> str:  # noqa: FBT
 def format_binary(v: Value, spec: str) -> str:
     """``%u``/``%z``: the value as raw bytes, 32 bits at a time from the
     least significant, each word little-endian (IEEE 1800 21.2.1.7). ``%u``
-    reads x/z bits as 0; ``%z`` gives each word's aval then bval (with x and
-    z sharing one encoding here, every x/z bit is an x: aval 1, bval 1)."""
+    reads x/z bits as 0; ``%z`` gives each word's aval then bval (x: aval 1,
+    bval 1; z: aval 0, bval 1)."""
     width = max(v.width, 1)
     full = (1 << width) - 1
     out: list[str] = []
     for k in range((width + 31) // 32):
         val = (v.val >> (32 * k)) & 0xFFFFFFFF & (full >> (32 * k))
         mask = (v.mask >> (32 * k)) & 0xFFFFFFFF & (full >> (32 * k))
-        words = [val & ~mask] if spec == "u" else [val | mask, mask]
+        words = [val & ~mask] if spec == "u" else [val ^ mask, mask]
         out.extend(word.to_bytes(4, "little").decode("latin-1") for word in words)
     return "".join(out)
 
@@ -223,11 +236,14 @@ def format_binary(v: Value, spec: str) -> str:
 def format_strength(v: Value) -> str:
     """``%v``: each bit's strength and value, MSB first, joined by ``_``.
     Drive strengths aren't modeled: every bit is a strong driver (``St0``,
-    ``St1``, ``StX``; z shares x's encoding)."""
+    ``St1``, ``StX``) or undriven (``HiZ``)."""
     width = max(v.width, 1)
     names = []
     for k in range(width - 1, -1, -1):
-        names.append("StX" if (v.mask >> k) & 1 else f"St{(v.val >> k) & 1}")
+        if (v.mask >> k) & 1:
+            names.append("HiZ" if (v.val >> k) & 1 else "StX")
+        else:
+            names.append(f"St{(v.val >> k) & 1}")
     return "_".join(names)
 
 

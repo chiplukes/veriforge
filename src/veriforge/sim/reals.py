@@ -968,6 +968,10 @@ def lower_reals(module: Module, record: set[str] | None = None) -> Module:
         if _is_real_kind(net):  # (`wire real r;`: a net of a real's 64 bits)
             if net.initial_value is not None:
                 net.initial_value = lowerer.real(net.initial_value)
+            else:
+                # An undriven real net reads 0.0 (Icarus), not z: no
+                # `net_drivers.start_nets_floating` after this.
+                net.initial_value = Literal(0, width=64, base="d", original_text="64'd0")
             net.data_type = None
             net.width = _range64()
             net.signed = False

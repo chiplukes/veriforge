@@ -111,8 +111,8 @@ def _run(src: str, engine: str) -> list[str]:
 
 @pytest.mark.parametrize("engine", ENGINES)
 def test_driver_order_and_z(engine):
-    # (Icarus: "1x 10 1x 10 1z 01 10 1 Z".)
-    assert _run(_ORDERS, engine) == ["1x 10 1x 10 1x 01 10 1 X"]
+    # (Icarus; z was printed as x before 2026-12-18)
+    assert _run(_ORDERS, engine) == ["1x 10 1x 10 1z 01 10 1 Z"]
 
 
 @pytest.mark.parametrize("engine", ENGINES)
@@ -124,8 +124,9 @@ def test_partly_driven_output_port(engine):
 
 @pytest.mark.parametrize("engine", ENGINES)
 def test_tri_state_wired_and_pull_nets(engine):
+    # (Icarus; undriven bits z)
     assert _run(_TRI, engine) == [
-        "xxxx xxxx",
+        "zzzz zzzz",
         "0101 0101",
         "xxxx xxxx",
         "1010 1010",
@@ -180,9 +181,9 @@ endmodule
 
 @pytest.mark.parametrize("engine", ENGINES)
 def test_inout_widths_and_variable_z(engine):
-    # (Icarus: "1 z1 101 01 zz...", ..., the last with bits 69:4 x.)
+    # (Icarus; the last with bits 69:4 x)
     assert _run(_INOUT_AND_VARIABLE_Z, engine) == [
-        "1 x1 101 01 xxxxxxxxxxxxxxxxxx",
+        "1 z1 101 01 zzzzzzzzzzzzzzzzzz",
         "2a0123456789abcdef",
         "15fedcba9876543210",
         "xxxxxxxxxxxxxxxxxf",
@@ -191,7 +192,8 @@ def test_inout_widths_and_variable_z(engine):
 
 @pytest.mark.parametrize("engine", ENGINES)
 def test_fill_literals_fill_every_bit(engine):
-    assert _run(_FILL, engine) == ["xxxxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxxxx"]
+    # (Icarus; z was printed as x before 2026-12-18)
+    assert _run(_FILL, engine) == ["zzzzzzzzzzzzzzzzzz xxxxxxxxxxxxxxxxxx zzzzzzzzzzzzzzzzzz"]
 
 
 def test_conflicts_are_reported(caplog):
@@ -233,9 +235,10 @@ endmodule
 
 @pytest.mark.parametrize("engine", ENGINES)
 def test_nested_tri_state_enables(engine):
+    # (Icarus)
     assert _run(_NESTED_ENABLES, engine) == [
-        "f00123456789abcdef xxxxxxxxxxxxxxxxxx",
+        "f00123456789abcdef zzzzzzzzzzzzzzzzzz",
         "f00123456789abcdef f00123456789abcdef",
         "0ffedcba9876543210 0ffedcba9876543210",
-        "xxxxxxxxxxxxxxxxxx 0ffedcba9876543210",
+        "zzzzzzzzzzzzzzzzzz 0ffedcba9876543210",
     ]

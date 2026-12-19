@@ -96,7 +96,7 @@ src/veriforge/
 │   └── to_dsl.py         # Model → Python DSL code (Verilog → DSL translator)
 ├── sim/                  # Simulation engine (Phase 6)
 │   ├── __init__.py       # Public API exports
-│   ├── value.py          # 4-state Value type (int-pair encoding, type_info slot)
+│   ├── value.py          # 4-state Value type (int-pair encoding, z = val 1 under the mask, type_info slot)
 │   ├── evaluator.py      # ExpressionEvaluator + EvalContext (struct field read, memory array access)
 │   ├── executor.py       # StatementExecutor (blocking/NBA, struct field write, memory arrays, $readmemh/$writememh, $dumpfile/$dumpvars)
 │   ├── scheduler.py      # EventQueue, Process types, Scheduler (delta cycles, struct registration, memory registration, run_step)
@@ -104,6 +104,7 @@ src/veriforge/
 │   ├── elaborate.py      # Generate elaboration, hierarchy flattening, enum/package/struct resolution, interface binding
 │   ├── ascending.py      # Range lowering: ascending [L:R] packed ranges -> descending (lower_ascending_ranges), memories rebased to start at 0 (lower_memory_bases), multi-dim unpacked arrays flattened (flatten_unpacked_arrays), sub-array assignments expanded per element
 │   ├── net_drivers.py    # Nets with several continuous drivers resolved for every engine; static conflicts (resolve_net_drivers)
+│   ├── z_values.py       # Which expressions keep z (data movement) and the compiled engine's z-capable signal analysis
 │   ├── gates.py          # Gate primitives (and/buf/bufif1/pullup/...) as continuous assignments (lower_gate_primitives)
 │   ├── udps.py           # User-defined primitive instances as assigns / always blocks (lower_udp_instances)
 │   ├── packed.py         # Packed dimension selectors lowered to guarded word slices (lower_packed_dimensions)

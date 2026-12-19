@@ -9,6 +9,7 @@ from .base import SourceLocation, VerilogNode
 from .expressions import Expression, Range
 
 if TYPE_CHECKING:
+    from .nets import NetKind
     from .sv_types import TypedefDecl
 
 
@@ -52,6 +53,7 @@ class Variable(VerilogNode):
         "lifetime",
         "loads",
         "name",
+        "net_kind",
         "packed_dim_count",
         "packed_only",
         "signed",
@@ -104,6 +106,9 @@ class Variable(VerilogNode):
         # declaration. The builder also adds it to the module's typedefs
         # (`TypedefDecl.inline`) under the invented `type_name`.
         self.anonymous_type: TypedefDecl | None = None
+        # A typed net's net type (`wire pair_t p;`, IEEE 1800-2017 6.7.1: a
+        # net of a data type, kept as a variable of the type), else None.
+        self.net_kind: NetKind | None = None
         # Connectivity — populated by Layer 3 analysis
         self.drivers: list = []
         self.loads: list = []
@@ -145,4 +150,6 @@ class Variable(VerilogNode):
             d["initial_value"] = self.initial_value.to_dict()
         if self.lifetime:
             d["lifetime"] = self.lifetime
+        if self.net_kind is not None:
+            d["net_kind"] = self.net_kind.value
         return d

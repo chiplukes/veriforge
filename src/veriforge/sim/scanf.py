@@ -56,7 +56,7 @@ def _real_prefix(text: str, i: int, limit: int) -> int:
 def plusarg_item(text: str, conv: str) -> Item | None:
     """A ``$value$plusargs`` value *text* (after its prefix) by the conversion
     letter *conv*, as Icarus reads it: the whole text, ``_`` separators
-    skipped. ``%b``/``%o``/``%h``/``%x``: digits (``x``/``z``/``?`` unknown),
+    skipped. ``%b``/``%o``/``%h``/``%x``: digits (``x``/``?`` x, ``z`` z),
     a leading ``-`` negating them; ``%d``: a signed decimal, or ``x``/``z``
     alone (every bit unknown); anything else in either is every bit x.
     ``%e``/``%f``/``%g``: the longest real at its start, 0.0 if none.
@@ -74,15 +74,16 @@ def plusarg_item(text: str, conv: str) -> Item | None:
         for c in digits:
             if c in alphabet:
                 val, mask = (val << bits) | alphabet.index(c), mask << bits
-            else:
-                val, mask = val << bits, (mask << bits) | ((1 << bits) - 1)
+            else:  # (z: val 1 under the mask; ? is x, as in Icarus)
+                full = (1 << bits) - 1
+                val, mask = (val << bits) | (full if c == "z" else 0), (mask << bits) | full
         if negative:
             return unknown if mask else Item("int", -val, 0, len(digits) * bits + 1)
         return Item("int", val, mask, max(1, len(digits) * bits))
     if conv in ("d", "t", "u"):
         digits = body.replace("_", "").lower()
         if digits in ("x", "z", "?"):
-            return unknown
+            return Item("int", 1, 1, 1) if digits == "z" else unknown
         if not digits.isdigit():
             return unknown
         return Item("int", -int(digits) if negative else int(digits), 0, 32)
@@ -159,8 +160,9 @@ def scan(text: str, fmt: str) -> ScanResult:  # noqa: PLR0912, PLR0915
                 j += 1
             start = j
             if j < n and text[j].lower() in _UNKNOWN:
+                full = (1 << 32) - 1
+                item = Item("int", full if text[j].lower() == "z" else 0, full, 32)
                 j += 1
-                item = Item("int", 0, (1 << 32) - 1, 32)
             else:
                 while j < n and j - i < limit and (text[j].isdigit() or (text[j] == "_" and j > start)):
                     j += 1
@@ -179,8 +181,9 @@ def scan(text: str, fmt: str) -> ScanResult:  # noqa: PLR0912, PLR0915
                 c = text[j].lower()
                 if c in alphabet:
                     val, mask = (val << bits) | alphabet.index(c), mask << bits
-                elif c in _UNKNOWN:
-                    val, mask = val << bits, (mask << bits) | ((1 << bits) - 1)
+                elif c in _UNKNOWN:  # (z: val 1 under the mask; ? is x, as in Icarus)
+                    full = (1 << bits) - 1
+                    val, mask = (val << bits) | (full if c == "z" else 0), (mask << bits) | full
                 elif c != "_" or j == i:
                     break
                 j += 1

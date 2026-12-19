@@ -217,6 +217,9 @@ class TraceHub:
         self._subs: list[list[tuple[_TraceSink, int]]] = []  # per hub index: (sink, sink-local index)
         self._sinks: list[_TraceSink] = []
         self._c_index: list[int] = []  # C trace slot -> hub index
+        # C trace slots whose val is read clean under the mask (compiled:
+        # not z-capable, see CompiledScheduler._signal_value)
+        self._c_clean: list[bool] = []
         # The only sink, when it traces exactly the hub's names in hub
         # order (the common case): changes go to it unregrouped.
         self._direct: _TraceSink | None = None
@@ -317,6 +320,7 @@ class TraceHub:
         for i, name in enumerate(self._names):
             sid = signal_map.get(name)
             spec: tuple[int, ...] | None = (0, sid) if sid is not None else None
+            z_ids: set[int] = getattr(sched, "_z_sids", set()) if spec is not None else getattr(sched, "_z_mems", set())
             if spec is None:
                 m = _MEM_ELEMENT_RE.match(name)
                 mid = mem_map.get(m.group(1)) if m is not None else None
@@ -328,6 +332,7 @@ class TraceHub:
             else:
                 specs.append(spec)
                 self._c_index.append(i)
+                self._c_clean.append(spec[1] not in z_ids)
         sim.trace_set(specs)
         self._sim = sim
         self._py = _PythonPoller(sched, py_names, py_index) if py_names else None
@@ -337,8 +342,8 @@ class TraceHub:
             return []
         out: list[tuple[int, int, int]] = []
         if self._sim is not None:
-            c_index = self._c_index
-            out = [(c_index[i], v, m) for i, v, m in self._sim.trace_poll()]
+            c_index, clean = self._c_index, self._c_clean
+            out = [(c_index[i], v & ~m if clean[i] else v, m) for i, v, m in self._sim.trace_poll()]
         elif self._vm is not None:
             c_index = self._c_index
             out = [(c_index[i], v, m) for i, v, m in self._vm.trace_poll()]
@@ -372,7 +377,7 @@ class TraceHub:
         ``batch_run``), grouped by time."""
         if not records:
             return
-        c_index = self._c_index
+        c_index, clean = self._c_index, self._c_clean
         batch: list[tuple[int, int, int]] = []
         cur = records[0][0]
         for t, slot, v, m in records:
@@ -380,7 +385,7 @@ class TraceHub:
                 self.dispatch(cur, batch)
                 batch = []
                 cur = t
-            batch.append((c_index[slot], v, m))
+            batch.append((c_index[slot], v & ~m if clean[slot] else v, m))
         self.dispatch(cur, batch)
 
     def _on_time_step(self, sched) -> None:
@@ -796,7 +801,7 @@ class CaptureSession(_TraceSink):
     # -- trigger evaluation ---------------------------------------------
 
     def _values(self, cur: list[tuple[int, int]]) -> dict[str, Value]:
-        return {n: Value(v, width=w, mask=m) for n, (v, m), w in zip(self._names, cur, self._widths, strict=True)}
+        return {n: Value.raw(v, w, m) for n, (v, m), w in zip(self._names, cur, self._widths, strict=True)}
 
     # -- change stream ----------------------------------------------------
 

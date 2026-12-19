@@ -556,11 +556,11 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
                     sid = sig_map.get(name)
                     if sid is not None:
                         v, m = self._cy_ctx.read_signal(sid)
-                        ref_sigs[name] = Value(v, width=sig_width[sid], mask=m)
+                        ref_sigs[name] = Value.raw(v, sig_width[sid], m)
             else:
                 for name, sid in sig_map.items():
                     v, m = self._cy_ctx.read_signal(sid)
-                    ref_sigs[name] = Value(v, width=sig_width[sid], mask=m)
+                    ref_sigs[name] = Value.raw(v, sig_width[sid], m)
         else:
             sig_val = self.compiler.sig_val
             sig_mask = self.compiler.sig_mask
@@ -568,10 +568,10 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
                 for name in names:
                     sid = sig_map.get(name)
                     if sid is not None:
-                        ref_sigs[name] = Value(sig_val[sid], width=sig_width[sid], mask=sig_mask[sid])
+                        ref_sigs[name] = Value.raw(sig_val[sid], sig_width[sid], sig_mask[sid])
             else:
                 for name, sid in sig_map.items():
-                    ref_sigs[name] = Value(sig_val[sid], width=sig_width[sid], mask=sig_mask[sid])
+                    ref_sigs[name] = Value.raw(sig_val[sid], sig_width[sid], sig_mask[sid])
         if sync_memory:
             self._sync_mem_to_ref()
 
@@ -628,13 +628,11 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
                 # memories back to X after every coroutine sync.
                 for addr in range(depth):
                     v, m = self._cy_ctx.read_mem(mid, addr)
-                    mem_data.append(Value(v, width=elem_w, mask=m))
+                    mem_data.append(Value.raw(v, elem_w, m))
             else:
                 for addr in range(depth):
                     flat = base + addr
-                    mem_data.append(
-                        Value(self.interpreter.mem_val[flat], width=elem_w, mask=self.interpreter.mem_mask[flat])
-                    )
+                    mem_data.append(Value.raw(self.interpreter.mem_val[flat], elem_w, self.interpreter.mem_mask[flat]))
             self._ref_ctx._memories[name] = (mem_data, elem_w)
             self._ref_ctx._memory_names.add(name)
 
@@ -1222,7 +1220,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
             return
         fmts = self.compiler.display_formats if self.compiler else []
         for fmt_id, _is_monitor, raw_args in events:
-            args = [Value(v, width=w, mask=m) for v, m, w in raw_args]
+            args = [Value.raw(v, w, m) for v, m, w in raw_args]
             self.display_output.append(_format_display(args, fmt_id, fmts, time))
 
     def _check_monitor_activation(self) -> None:
@@ -1575,7 +1573,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
                 return
             self.interpreter.dirty.update(dirty_set)
             for sid, val, mask in nba_list:
-                self.interpreter.nba_queue.append((sid, Value(val, width=self.compiler.sig_width[sid], mask=mask)))
+                self.interpreter.nba_queue.append((sid, Value.raw(val, self.compiler.sig_width[sid], mask)))
         else:
             for proc in procs:
                 try:
@@ -1660,7 +1658,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
             # Merge results into interpreter state so caller can read dirty
             self.interpreter.dirty.update(new_dirty)
             for sid, val, mask in nba_list:
-                self.interpreter.nba_queue.append((sid, Value(val, width=self.compiler.sig_width[sid], mask=mask)))
+                self.interpreter.nba_queue.append((sid, Value.raw(val, self.compiler.sig_width[sid], mask)))
         else:
             for proc in procs_to_run:
                 try:
@@ -1834,7 +1832,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
             if finished:
                 self._finish_requested = True
             for sid, val, mask in nba_list:
-                interp.nba_queue.append((sid, Value(val, width=self.compiler.sig_width[sid], mask=mask)))
+                interp.nba_queue.append((sid, Value.raw(val, self.compiler.sig_width[sid], mask)))
         else:
             for proc in procs:
                 try:
@@ -1924,7 +1922,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
                 # Struct field NBA: (sig_id, msb, lsb, field_val) — apply lazily
                 sig_id, msb, lsb, field_val = item
                 sig_w = self.compiler.sig_width[sig_id]
-                current = Value(sig_val[sig_id], width=sig_w, mask=sig_mask[sig_id])
+                current = Value.raw(sig_val[sig_id], sig_w, sig_mask[sig_id])
                 updated = current.set_range(msb, lsb, field_val)
                 if sig_val[sig_id] != updated.val or sig_mask[sig_id] != updated.mask:
                     sig_val[sig_id] = updated.val
@@ -1954,9 +1952,9 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
                 if 0 <= addr < depth:
                     flat = base + addr
                     wmask = _mask_for_width(ew)
-                    current = Value(mem_val[flat] & wmask, width=ew, mask=mem_mask[flat] & wmask)
+                    current = Value.raw(mem_val[flat] & wmask, ew, mem_mask[flat] & wmask)
                     updated = current.set_range(msb, lsb, val)
-                    mem_val[flat] = updated.val & wmask & ~updated.mask
+                    mem_val[flat] = updated.val & wmask
                     mem_mask[flat] = updated.mask & wmask
                     # Mark memory marker signal as changed so combo processes re-fire
                     if mem_id < len(mem_marker_sigs):
@@ -2127,7 +2125,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
                 value = Value(value, width=ew)
             flat = base + idx
             wmask = _mask_for_width(ew)
-            new_val = value.val & wmask & ~value.mask
+            new_val = value.val & wmask
             new_mask = value.mask & wmask
             self.compiler.mem_val[flat] = new_val
             self.compiler.mem_mask[flat] = new_mask
@@ -2187,7 +2185,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
                 lsb = k * ew
                 elem = value[lsb + ew - 1 : lsb]
                 flat = base + k
-                new_v = elem.val & wmask & ~elem.mask
+                new_v = elem.val & wmask
                 new_m = elem.mask & wmask
                 self.compiler.mem_val[flat] = new_v
                 self.compiler.mem_mask[flat] = new_m
@@ -2334,12 +2332,8 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
         if sid is not None:
             if self._cy_ctx is not None:
                 v, m = self._cy_ctx.read_signal(sid)
-                return Value(v, width=self.compiler.sig_width[sid], mask=m)
-            return Value(
-                self.compiler.sig_val[sid],
-                width=self.compiler.sig_width[sid],
-                mask=self.compiler.sig_mask[sid],
-            )
+                return Value.raw(v, self.compiler.sig_width[sid], m)
+            return Value.raw(self.compiler.sig_val[sid], self.compiler.sig_width[sid], self.compiler.sig_mask[sid])
         # Try memory array element: "MEM[idx]"
         if "[" in name:
             bracket = name.index("[")
@@ -2351,8 +2345,8 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
                 if 0 <= idx < depth:
                     if self._cy_ctx is not None and self.compiler.mem_count > 0:
                         v, m = self._cy_ctx.read_mem(mid, idx)
-                        return Value(v, width=ew, mask=m)
-                    return Value(self.compiler.mem_val[base + idx], width=ew, mask=self.compiler.mem_mask[base + idx])
+                        return Value.raw(v, ew, m)
+                    return Value.raw(self.compiler.mem_val[base + idx], ew, self.compiler.mem_mask[base + idx])
         else:
             # Whole-array reference (no index at all): a 2-D packed array
             # read as a single flat vector -- the mirror of the
@@ -2366,10 +2360,10 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
                     elems = []
                     for idx in range(depth):
                         v, m = self._cy_ctx.read_mem(mid, idx)
-                        elems.append(Value(v, width=ew, mask=m))
+                        elems.append(Value.raw(v, ew, m))
                 else:
                     elems = [
-                        Value(self.compiler.mem_val[base + idx], width=ew, mask=self.compiler.mem_mask[base + idx])
+                        Value.raw(self.compiler.mem_val[base + idx], ew, self.compiler.mem_mask[base + idx])
                         for idx in range(depth)
                     ]
                 result = elems[-1]
@@ -2420,12 +2414,8 @@ class _VMEvalContext:
         if sid is not None:
             if self._cy_ctx is not None:
                 v, m = self._cy_ctx.read_signal(sid)
-                return Value(v, width=self._compiler.sig_width[sid], mask=m)
-            return Value(
-                self._compiler.sig_val[sid],
-                width=self._compiler.sig_width[sid],
-                mask=self._compiler.sig_mask[sid],
-            )
+                return Value.raw(v, self._compiler.sig_width[sid], m)
+            return Value.raw(self._compiler.sig_val[sid], self._compiler.sig_width[sid], self._compiler.sig_mask[sid])
         # Try memory array element: "MEM[idx]"
         if "[" in name:
             bracket = name.index("[")
@@ -2437,8 +2427,8 @@ class _VMEvalContext:
                 if 0 <= idx < depth:
                     if self._cy_ctx is not None and self._compiler.mem_count > 0:
                         v, m = self._cy_ctx.read_mem(mid, idx)
-                        return Value(v, width=ew, mask=m)
-                    return Value(self._compiler.mem_val[base + idx], width=ew, mask=self._compiler.mem_mask[base + idx])
+                        return Value.raw(v, ew, m)
+                    return Value.raw(self._compiler.mem_val[base + idx], ew, self._compiler.mem_mask[base + idx])
         return Value.x(1)
 
     def write_signal(self, name: str, value: Value) -> None:
@@ -2465,7 +2455,7 @@ class _VMEvalContext:
                 return
             flat = base + idx
             wmask = _mask_for_width(ew)
-            self._compiler.mem_val[flat] = value.val & wmask & ~value.mask
+            self._compiler.mem_val[flat] = value.val & wmask
             self._compiler.mem_mask[flat] = value.mask & wmask
             if self._cy_ctx is not None and self._compiler.mem_count > 0:
                 self._cy_ctx.sync_mem_from_lists(self._compiler.mem_val, self._compiler.mem_mask)

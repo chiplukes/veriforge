@@ -126,8 +126,8 @@ endmodule
 @pytest.mark.parametrize("engine", ENGINES)
 def test_write_tasks_and_fscanf(engine, tmp_path, monkeypatch):
     # (Clocked $fdisplay and $fstrobe: vm and compiled run that always block
-    # on the reference executor. Icarus prints the all-z `%h` scan as z; z is
-    # x in this 4-state model.)
+    # on the reference executor. The all-z `%h` scan prints as z, as in
+    # Icarus.)
     monkeypatch.chdir(tmp_path)
     (tmp_path / "data.txt").write_text("3f_0123456789abcdef0 -12\nzz 7\n")
     assert _run(_WRITES, engine) == [
@@ -135,7 +135,7 @@ def test_write_tasks_and_fscanf(engine, tmp_path, monkeypatch):
         "both 5",
         "to stdout via fd",
         "n=2 w=30123456789abcdef0 v=-12",
-        "n=2 w=xxxxxxxxxxxxxxxxxx v=7",
+        "n=2 w=zzzzzzzzzzzzzzzzzz v=7",
         "n=0 eof=1",
     ]
     assert (tmp_path / "mcd.txt").read_text() == "both 5\nxxxxxxxxxxxxxxxxxx\n"

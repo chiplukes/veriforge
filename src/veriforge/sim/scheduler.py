@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 from veriforge.model.assignments import ContinuousAssign
 from veriforge.model.behavioral import AlwaysBlock, InitialBlock, SensitivityType
 from veriforge.model.ports import PortDirection
+from veriforge.sim.net_drivers import starts_floating
 from veriforge.model.expressions import (
     AssignmentPattern,
     BinaryOp,
@@ -406,7 +407,8 @@ class Scheduler:  # cm:9a7f2c
                     depth, elem_width = shape
                     if lsb != 0:
                         self.ctx._memory_bases[net.name] = lsb
-                    mem_data = [Value.x(elem_width) for _ in range(depth)]
+                    init = Value.z(elem_width) if starts_floating(net) else Value.x(elem_width)
+                    mem_data = [init for _ in range(depth)]
                     self.ctx._memories[net.name] = (mem_data, elem_width)
                     self.ctx._memory_names.add(net.name)
                     if net.signed:
@@ -437,6 +439,8 @@ class Scheduler:  # cm:9a7f2c
                         self.ctx._memory_bases[var.name] = lsb
                     # A 2-state memory (`byte m [0:3]`) starts at 0.
                     init = Value(0, width=elem_width) if is_two_state(var) else Value.x(elem_width)
+                    if starts_floating(var):
+                        init = Value.z(elem_width)
                     mem_data = [init for _ in range(depth)]
                     self.ctx._memories[var.name] = (mem_data, elem_width)
                     self.ctx._memory_names.add(var.name)
@@ -1377,7 +1381,7 @@ class Scheduler:  # cm:9a7f2c
         old_x = old.mask & 1
         if new.mask & 1:
             # 0->x is a posedge and 1->x a negedge (IEEE 1364 9.7.2); they
-            # used to be ignored. x->x (incl. z->x, one encoding) isn't.
+            # used to be ignored. Between x and z isn't.
             if old_x:
                 return None
             return "negedge" if old_bit else "posedge"

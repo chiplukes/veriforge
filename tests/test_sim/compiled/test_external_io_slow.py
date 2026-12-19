@@ -8,6 +8,14 @@ from __future__ import annotations
 from ._shared import *  # noqa: F401,F403
 
 
+def _floating(value: Value, builder_name: str) -> Value:
+    """*value* with its x bits z for a memory only an `assign` writes (a
+    net to Icarus: its undriven bits are z), else as is."""
+    if not builder_name.endswith("_cont"):
+        return value
+    return Value.raw(value.val | value.mask, value.width, value.mask)
+
+
 @pytest.mark.slow
 class TestWideSignalExternalIO:
     """Validate compiled external signal access for widths beyond 64 bits.
@@ -4262,7 +4270,7 @@ class TestWideSignalExternalIO:
             }
 
         assert results["reference"]["out_bits"] == expected_out
-        assert results["reference"]["mem[1]"] == expected_mem
+        assert results["reference"]["mem[1]"] == _floating(expected_mem, builder_name)
         assert results["compiled"] == results["reference"]
         assert results["vm"] == results["reference"]
 
@@ -4453,7 +4461,7 @@ class TestWideSignalExternalIO:
             results[eng] = sim.read("mem[0]")
 
         expected = Value(1 << 64, width=65, mask=(1 << 63) - 1)
-        assert results["reference"] == expected
+        assert results["reference"] == _floating(expected, builder_name)
         assert results["compiled"] == results["reference"]
         assert results["vm"] == results["reference"]
 
@@ -4485,7 +4493,7 @@ class TestWideSignalExternalIO:
             results[eng] = sim.read("mem[0]")
 
         expected = Value(1 << 64, width=65, mask=(1 << 64) - 1)
-        assert results["reference"] == expected
+        assert results["reference"] == _floating(expected, builder_name)
         assert results["compiled"] == results["reference"]
         assert results["vm"] == results["reference"]
 
@@ -4530,7 +4538,7 @@ class TestWideSignalExternalIO:
             results[eng] = sim.read("mem[0]")
 
         expected = Value(1 << 64, width=65, mask=(1 << 63) - 1)
-        assert results["reference"] == expected
+        assert results["reference"] == _floating(expected, builder_name)
         assert results["compiled"] == results["reference"]
         assert results["vm"] == results["reference"]
 

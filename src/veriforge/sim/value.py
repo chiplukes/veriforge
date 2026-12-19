@@ -6,10 +6,17 @@ Each bit is encoded as a pair of bits across two integers (val, mask):
         0           0          0
         1           1          0
         x           0          1
-        z           0          1
+        z           1          1
 
 When mask == 0 (the common case — pure 0/1 signals), val is just a plain
 Python int and arithmetic maps directly to integer operations.
+
+z survives only data movement (IEEE 1364-2005 5.1: an operator's x/z operand
+gives x): ``Value(val, mask=m)`` clears val under the mask, so every
+operator's result is x there, while `Value.raw` and the selects,
+concatenation, replication, shifts, resize/sign-extension and bit/range
+writes keep z bits. Code that wants the x/z-as-0 view reads `known`, not
+`val`. (Until 2026-12-18 z was stored as x.)
 
 Uses __slots__ throughout for Cython compatibility and memory efficiency.
 """
@@ -129,7 +136,7 @@ class Value:  # cm:c8a1e6
     """4-state bit-vector value for Verilog simulation.
 
     Attributes:
-        val:   Integer holding the 0/1 bit values.
+        val:   Integer holding the 0/1 bit values (1 under the mask: z).
         mask:  Integer where set bits indicate x or z.
         width: Bit width of the value.
     """
@@ -152,6 +159,18 @@ class Value:  # cm:c8a1e6
     # ── Construction helpers ───────────────────────────────────────────
 
     @classmethod
+    def raw(cls, val: int, width: int, mask: int, type_info: object | None = None) -> Value:
+        """A value whose val bits under *mask* are kept: those bits are z
+        (the constructor clears them, making them x)."""
+        v = cls.__new__(cls)
+        wmask = _mask_for_width(width)
+        v.mask = mask & wmask
+        v.val = val & wmask
+        v.width = width
+        v.type_info = type_info
+        return v
+
+    @classmethod
     def from_int(cls, n: int, width: int = 32) -> Value:
         """Create a fully-defined value from a Python int."""
         return cls(n, width=width)
@@ -169,9 +188,9 @@ class Value:  # cm:c8a1e6
 
     @classmethod
     def z(cls, width: int = 1) -> Value:
-        """Create an all-z value of given width (cached for common widths)."""
-        # z and x share the same representation in our 4-state model.
-        return cls.x(width)
+        """Create an all-z value of given width."""
+        m = _mask_for_width(width)
+        return cls.raw(m, width, m)
 
     @classmethod
     def from_verilog(cls, text: str) -> Value:
@@ -211,8 +230,10 @@ class Value:  # cm:c8a1e6
         elif base_ch == "h":
             return cls._xz_extend(cls._parse_hex(digits, width), digits, 4)
         elif base_ch == "d":
-            # Decimal doesn't support x/z per digit in Verilog
-            if any(c in digits.lower() for c in "xz?"):
+            # (a decimal x/z digit is the whole value: `'dz`, `8'dx`)
+            if any(c in digits.lower() for c in "z?"):
+                return cls.z(width)
+            if "x" in digits.lower():
                 return cls.x(width)
             return cls(int(digits), width=width)
         else:
@@ -233,11 +254,13 @@ class Value:  # cm:c8a1e6
         return m is not None
 
     def xz_fill_to(self, width: int) -> Value:
-        """This value widened to *width* with every new high bit x."""
+        """This value widened to *width* with every new high bit a copy of
+        its top bit's x or z."""
         if width <= self.width:
             return self
         fill = ((1 << width) - 1) ^ ((1 << self.width) - 1)
-        return Value(self.val, width=width, mask=self.mask | fill)
+        zfill = fill if (self.val >> (self.width - 1)) & 1 else 0
+        return Value.raw(self.val | zfill, width, self.mask | fill)
 
     @classmethod
     def _xz_extend(cls, value: Value, digits: str, bits_per_digit: int) -> Value:
@@ -249,7 +272,8 @@ class Value:  # cm:c8a1e6
         if digits[:1].lower() not in ("x", "z", "?") or value.width <= n_bits:
             return value
         fill = ((1 << value.width) - 1) ^ ((1 << n_bits) - 1)
-        return cls(value.val, width=value.width, mask=value.mask | fill)
+        zfill = fill if digits[:1] in "zZ?" else 0
+        return cls.raw(value.val | zfill, value.width, value.mask | fill)
 
     @classmethod
     def _parse_binary(cls, digits: str, width: int) -> Value:
@@ -260,10 +284,13 @@ class Value:  # cm:c8a1e6
             mask <<= 1
             if ch == "1":
                 val |= 1
-            elif ch in ("x", "z", "?"):
+            elif ch == "x":
                 mask |= 1
+            elif ch in ("z", "?"):
+                mask |= 1
+                val |= 1
             # '0' is default
-        return cls(val, width=width, mask=mask)
+        return cls.raw(val, width, mask)
 
     @classmethod
     def _parse_hex(cls, digits: str, width: int) -> Value:
@@ -272,11 +299,14 @@ class Value:  # cm:c8a1e6
         for ch in digits.lower():
             val <<= 4
             mask <<= 4
-            if ch in ("x", "z", "?"):
+            if ch == "x":
                 mask |= 0xF
+            elif ch in ("z", "?"):
+                mask |= 0xF
+                val |= 0xF
             else:
                 val |= int(ch, 16)
-        return cls(val, width=width, mask=mask)
+        return cls.raw(val, width, mask)
 
     @classmethod
     def _parse_octal(cls, digits: str, width: int) -> Value:
@@ -285,11 +315,14 @@ class Value:  # cm:c8a1e6
         for ch in digits.lower():
             val <<= 3
             mask <<= 3
-            if ch in ("x", "z", "?"):
+            if ch == "x":
                 mask |= 0x7
+            elif ch in ("z", "?"):
+                mask |= 0x7
+                val |= 0x7
             else:
                 val |= int(ch, 8)
-        return cls(val, width=width, mask=mask)
+        return cls.raw(val, width, mask)
 
     # ── Properties ─────────────────────────────────────────────────────
 
@@ -302,6 +335,29 @@ class Value:  # cm:c8a1e6
     def is_x(self) -> bool:
         """True if any bits are x/z."""
         return self.mask != 0
+
+    @property
+    def known(self) -> int:
+        """The 0/1 bits, x and z read as 0."""
+        return self.val & ~self.mask
+
+    @property
+    def zbits(self) -> int:
+        """The bits that are z."""
+        return self.val & self.mask
+
+    @property
+    def xbits(self) -> int:
+        """The bits that are x."""
+        return self.mask & ~self.val
+
+    def z_to_x(self) -> Value:
+        """This value with every z bit x (what an operator reads)."""
+        return (
+            Value(self.val, width=self.width, mask=self.mask, type_info=self.type_info)
+            if self.val & self.mask
+            else self
+        )
 
     # ── Conversion ─────────────────────────────────────────────────────
 
@@ -327,7 +383,7 @@ class Value:  # cm:c8a1e6
         chars = []
         for i in range(self.width - 1, -1, -1):
             if (self.mask >> i) & 1:
-                chars.append("x")
+                chars.append("z" if (self.val >> i) & 1 else "x")
             elif (self.val >> i) & 1:
                 chars.append("1")
             else:
@@ -373,7 +429,7 @@ class Value:  # cm:c8a1e6
                 return Value.x(1)
             bit_v = (self.val >> index) & 1
             bit_m = (self.mask >> index) & 1
-            return Value(bit_v, width=1, mask=bit_m)
+            return Value.raw(bit_v, 1, bit_m)
         if isinstance(index, slice):
             # slice.start = MSB, slice.stop = LSB (Verilog order)
             msb = index.start if index.start is not None else self.width - 1
@@ -397,28 +453,27 @@ class Value:  # cm:c8a1e6
                 oor |= full & ~((1 << max(0, self.width - lsb)) - 1)
             if lsb < 0:
                 oor |= (1 << min(w, -lsb)) - 1
-            return Value(v & ~oor & full, width=w, mask=(m | oor) & full)
+            return Value.raw(v & ~oor & full, w, (m | oor) & full)
         raise TypeError(f"Invalid index type: {type(index)}")
 
     def set_bit(self, index: int, bit_val: int, bit_mask: int = 0) -> Value:
         """Return a new Value with bit at index set to 0, 1, or (with
-        *bit_mask*) x. (Writes passed no mask, so `r[i] = 1'bx` stored 0.)"""
+        *bit_mask*) x, or z when *bit_val* is 1 too. (Writes passed no
+        mask, so `r[i] = 1'bx` stored 0.)"""
         if index < 0 or index >= self.width:
             raise IndexError(f"Bit index {index} out of range for width {self.width}")
         new_mask = (self.mask & ~(1 << index)) | ((bit_mask & 1) << index)
-        if bit_mask & 1:
-            bit_val = 0
-        if bit_val:
+        if bit_val & 1:
             new_val = self.val | (1 << index)
         else:
             new_val = self.val & ~(1 << index)
-        return Value(new_val, width=self.width, mask=new_mask)
+        return Value.raw(new_val, self.width, new_mask)
 
     def set_range(self, msb: int, lsb: int, part: Value) -> Value:
         """Return a new Value with bits [msb:lsb] replaced by part (only the
         bits within the value: a part-select partly out of range)."""
         if lsb < 0:
-            part = Value(part.val >> -lsb, width=max(part.width + lsb, 1), mask=part.mask >> -lsb)
+            part = Value.raw(part.val >> -lsb, max(part.width + lsb, 1), part.mask >> -lsb)
             lsb = 0
         if msb < lsb:
             return self
@@ -426,7 +481,7 @@ class Value:  # cm:c8a1e6
         range_mask = _mask_for_width(w) << lsb
         new_val = (self.val & ~range_mask) | ((part.val & _mask_for_width(w)) << lsb)
         new_mask = (self.mask & ~range_mask) | ((part.mask & _mask_for_width(w)) << lsb)
-        return Value(new_val, width=self.width, mask=new_mask)
+        return Value.raw(new_val, self.width, new_mask)
 
     # ── Arithmetic operators ───────────────────────────────────────────
 
@@ -548,7 +603,7 @@ class Value:  # cm:c8a1e6
         if other >= self.width:
             return Value(0, width=self.width)
         if self.mask:
-            return Value(self.val << other, width=self.width, mask=self.mask << other)
+            return Value.raw(self.val << other, self.width, self.mask << other)
         return Value(self.val << other, width=self.width)
 
     def __rshift__(self, other: Value | int) -> Value:
@@ -559,7 +614,7 @@ class Value:  # cm:c8a1e6
         if other >= self.width:
             return Value(0, width=self.width)
         if self.mask:
-            return Value(self.val >> other, width=self.width, mask=self.mask >> other)
+            return Value.raw(self.val >> other, self.width, self.mask >> other)
         return Value(self.val >> other, width=self.width)
 
     # ── Comparison operators (return 1-bit Value) ──────────────────────
@@ -731,7 +786,7 @@ class Value:  # cm:c8a1e6
             result_val = (result_val << other.width) | other.val
             result_mask = (result_mask << other.width) | other.mask
             total_width += other.width
-        return Value(result_val, width=total_width, mask=result_mask)
+        return Value.raw(result_val, total_width, result_mask)
 
     def replicate(self, count: int) -> Value:
         """Verilog {count{self}} — replication."""
@@ -741,7 +796,7 @@ class Value:  # cm:c8a1e6
         for _ in range(count):
             result_val = (result_val << self.width) | self.val
             result_mask = (result_mask << self.width) | self.mask
-        return Value(result_val, width=total_width, mask=result_mask)
+        return Value.raw(result_val, total_width, result_mask)
 
     def stream_reverse(self, slice_size: int) -> Value:
         """IEEE 1800-2017 SS11.4.14.1 `{<<slice_size{...}}` chunk reversal.
@@ -770,22 +825,22 @@ class Value:  # cm:c8a1e6
 
     def resize(self, new_width: int) -> Value:
         """Zero-extend or truncate to new width."""
-        return Value(self.val, width=new_width, mask=self.mask)
+        return Value.raw(self.val, new_width, self.mask)
 
     def sign_extend(self, new_width: int) -> Value:
         """Sign-extend to new width (MSB is sign bit)."""
         if new_width <= self.width:
-            return Value(self.val, width=new_width, mask=self.mask)
+            return Value.raw(self.val, new_width, self.mask)
         if self.mask:
-            # If sign bit is x/z, all extended bits are x/z
+            ext = _mask_for_width(new_width) & ~_mask_for_width(self.width)
+            # If sign bit is x/z, all extended bits are that x/z
             if (self.mask >> (self.width - 1)) & 1:
-                ext_mask = _mask_for_width(new_width) & ~_mask_for_width(self.width)
-                return Value(self.val, width=new_width, mask=self.mask | ext_mask)
+                zext = ext if (self.val >> (self.width - 1)) & 1 else 0
+                return Value.raw(self.val | zext, new_width, self.mask | ext)
             # Sign bit is defined
             if (self.val >> (self.width - 1)) & 1:
-                ext = _mask_for_width(new_width) & ~_mask_for_width(self.width)
-                return Value(self.val | ext, width=new_width, mask=self.mask)
-            return Value(self.val, width=new_width, mask=self.mask)
+                return Value.raw(self.val | ext, new_width, self.mask)
+            return Value.raw(self.val, new_width, self.mask)
         # No x/z
         if (self.val >> (self.width - 1)) & 1:
             ext = _mask_for_width(new_width) & ~_mask_for_width(self.width)
@@ -822,6 +877,29 @@ class Value:  # cm:c8a1e6
             return Value.x(w)
         result = _verilog_pow(self.val, other.val, w)
         return Value.x(w) if result is None else Value(result, width=w)
+
+
+def merge_xz(a: Value, b: Value) -> Value:  # cm:7d2e4a
+    """Merge two Values — bits that agree are kept, others become x.
+
+    Used when a ternary condition is x/z: take the bitwise agreement
+    of both branches (IEEE 1364-2005 Table 5-4). A bit only "agrees" when
+    it is KNOWN (not x/z) in BOTH operands and has the same value -- two
+    x/z bits do NOT agree just because their (val, mask) representation
+    happens to match (mask=1 pairs with a placeholder val=0 in this
+    codebase's Value encoding); confirmed against Icarus: merging two x/z
+    branches must stay x, not collapse to a defined 0. A bit that is z in
+    both stays z (Icarus: ``c ? 4'bz : 'bz`` with an x ``c`` is z).
+    """
+    w = max(a.width, b.width)
+    wmask = (1 << w) - 1
+    both_known = ~a.mask & ~b.mask & wmask
+    same_value = ~(a.val ^ b.val) & wmask
+    agree = both_known & same_value
+    new_mask = ~agree & wmask
+    both_z = a.val & a.mask & b.val & b.mask & wmask
+    new_val = (a.val & b.val & ~new_mask) | both_z
+    return Value.raw(new_val, w, new_mask)
 
 
 def _coerce(v: Value | int, width: int) -> Value:

@@ -45,6 +45,7 @@ from veriforge.model.statements import (
     WhileLoop,
 )
 from veriforge.sim.event_queue import add_edge
+from veriforge.sim.z_values import isolate_operators
 from veriforge.sim.compiled._codegen_utils import (
     _WORD_BITS,
     _cy_lit,
@@ -385,6 +386,11 @@ class _ProcessCompilerMixin:
         if lhs_sid is None:
             return  # skip unsupported LHS
         lhs_w = self._signal_widths[lhs_sid]
+        if lhs_sid in self._z_sids and self._resolve_struct_access(assign.lhs.name) is None:
+            lines = self._emit_z_store_lines(lhs_sid, assign.rhs, 1, is_nba=False)
+            if lines is not None:
+                self._processes.append((sensitivity, lines))
+                return
 
         if isinstance(assign.lhs, Identifier) and isinstance(assign.rhs, Identifier):
             rhs_name = assign.rhs.name
@@ -1541,7 +1547,8 @@ class _ProcessCompilerMixin:
                 self._processes.append((sensitivity, wide_lines))
                 return
 
-            setup, rhs_val, rhs_mask = self._emit_rhs_low_word(assign.rhs, elem_w, 1)
+            mem_rhs = isolate_operators(assign.rhs) if mid in self._z_mems else assign.rhs
+            setup, rhs_val, rhs_mask = self._emit_rhs_low_word(mem_rhs, elem_w, 1)
             lines = setup + self._emit_scalar_mem_write_lines(
                 mid, idx, rhs_val, rhs_mask, elem_w, marker_sid=marker_sid, indent=1, is_nba=False, track_change=True
             )
@@ -1603,12 +1610,15 @@ class _ProcessCompilerMixin:
         if sig_base != 0:
             idx = f"(({idx}) - {sig_base})"
         # (The mask tracks x/z through ternaries correctly.)
-        setup, rhs_val, mask_expr = self._emit_scoped_value_mask(assign.rhs, 1, "    ")
+        raw = sid in self._z_sids  # (keep a z: see _emit_z_store_lines)
+        rhs = isolate_operators(assign.rhs) if raw else assign.rhs
+        setup, rhs_val, mask_expr = self._emit_scoped_value_mask(rhs, 1, "    ")
 
         if self._signal_widths[sid] > _WORD_BITS:
+            helper = "_whole_assign_insert_word_raw" if raw else "_whole_assign_insert_word"
             lines = [
                 *setup,
-                f"    _whole_assign_insert_word(c, {sid}, <int>({idx}), 1, <unsigned long long>(({rhs_val}) & 1), <unsigned long long>(({mask_expr}) & 1))",
+                f"    {helper}(c, {sid}, <int>({idx}), 1, <unsigned long long>(({rhs_val}) & 1), <unsigned long long>(({mask_expr}) & 1))",
             ]
             self._processes.append((sensitivity, lines))
             return
@@ -1626,7 +1636,7 @@ class _ProcessCompilerMixin:
             f"    cdef long long new_val = (c.val[{sid}] & ~(1LL << idx)) | (rval << idx)",
             f"    cdef long long new_mask = c.mask[{sid}] & ~(1LL << idx)",
             "    if m:",
-            f"        new_val = c.val[{sid}] & ~(1LL << idx)",  # (canonical x: value bit 0)
+            *([] if raw else [f"        new_val = c.val[{sid}] & ~(1LL << idx)"]),  # (canonical x: value bit 0)
             f"        new_mask = c.mask[{sid}] | (1LL << idx)",
             f"    if new_val != c.val[{sid}] or new_mask != c.mask[{sid}]:",
             f"        c.val[{sid}] = new_val",

@@ -93,13 +93,19 @@ class TestCodegen:
         pyx = cg.generate(_make_write_with_format_always())
         assert "_out_char(c, 97)" in pyx
         assert "_out_char(c, 61)" in pyx
-        assert "_out_fmt1(c, <unsigned long long>(c.val[0]), <unsigned long long>(c.mask[0]), 8, 100, 0, 0, 0)" in pyx
+        assert (
+            "_out_fmt1(c, <unsigned long long>((c.val[0]) & ~(c.mask[0])), <unsigned long long>(c.mask[0]), 8, 100, 0, 0, 0)"
+            in pyx
+        )
 
     def test_write_without_format_codegen(self):
         """Unformatted $write emits space-separated argument output directly."""
         cg = CythonCodegen()
         pyx = cg.generate(_make_write_without_format_always())
-        assert "_out_fmt1(c, <unsigned long long>(c.val[0]), <unsigned long long>(c.mask[0]), 8, 100, 0, 0, 0)" in pyx
+        assert (
+            "_out_fmt1(c, <unsigned long long>((c.val[0]) & ~(c.mask[0])), <unsigned long long>(c.mask[0]), 8, 100, 0, 0, 0)"
+            in pyx
+        )
         assert "_out_char(c, 32)" in pyx
         assert "_out_char(c, 111)" in pyx
         assert "_out_char(c, 107)" in pyx

@@ -49,7 +49,7 @@ from .ascending import (
     lower_signed_indices,
 )
 from .packed import lower_packed_dimensions
-from .net_drivers import DriverConflict, resolve_net_drivers
+from .net_drivers import DriverConflict, resolve_net_drivers, start_nets_floating
 from .scheduler import Scheduler
 from .display_format import lower_display_args, lower_empty_arguments
 from .reals import from_bits, lower_reals, resolve_ams_functions, to_bits
@@ -153,7 +153,7 @@ class SignalHandle:  # cm:2e7d3b
         elif isinstance(new_val, str):
             new_val = Value.from_verilog(new_val)
         if self._two_state and new_val.mask:
-            new_val = Value(new_val.val, width=new_val.width)
+            new_val = Value(new_val.known, width=new_val.width)
         self._sched.drive_signal(self._name, new_val)
 
     @property
@@ -435,6 +435,7 @@ class Simulator:  # cm:a5c8f4
         flatten_unpacked_arrays(module, self._memory_shapes)  # after lower_memory_bases: 0-based dims
         # Several continuous drivers of one net: resolved, the same on every
         # engine (they used to keep the last one to run); static conflicts logged.
+        start_nets_floating(module)
         self.driver_conflicts: list[DriverConflict] = resolve_net_drivers(module)
         for conflict in self.driver_conflicts:
             _log.warning("Module '%s': %s", module.name, conflict.message())
@@ -822,7 +823,7 @@ class Simulator:  # cm:a5c8f4
                 raise TypeError(f"drive({name!r}, {value!r}): only a real signal takes a float")
             value = Value(to_bits(value), width=64)
         if name in self._two_state_inputs and isinstance(value, Value) and value.mask:
-            value = Value(value.val, width=value.width)
+            value = Value(value.known, width=value.width)
         self._sched.drive_signal(self._slot_name(name), value)
 
     def read_real(self, name: str) -> float:

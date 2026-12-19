@@ -274,7 +274,7 @@ cdef void _out_fmt_body(SimCtx *c, const unsigned long long *v, const unsigned l
                         int w, int spec, int fw, int zp, int sgn,
                         char *buf, unsigned long long *t) noexcept nogil:
     cdef unsigned long long rem, cur, gm, gv, carry, full
-    cdef int n = 0, i, d, nw, bits, ndig, gw, natural, neg = 0, any_m = 0, all_m = 1
+    cdef int n = 0, i, d, nw, bits, ndig, gw, natural, neg = 0, any_m = 0, all_m = 1, any_x = 0, all_x = 1
     nw = (w + 63) >> 6
     for i in range(nw):
         gw = w - i * 64
@@ -284,9 +284,14 @@ cdef void _out_fmt_body(SimCtx *c, const unsigned long long *v, const unsigned l
             any_m = 1
         if gm != full:
             all_m = 0
+        if gm & ~v[i]:  # (an x bit: mask 1, val 0; z: mask 1, val 1)
+            any_x = 1
+        if (gm & ~v[i]) != full:
+            all_x = 0
     if spec == 100:  # 'd'
         if any_m:
-            buf[0] = 120 if all_m else 88  # 'x' / 'X'
+            # 'x'/'z' when every bit is x/z, else 'X' with an x bit, 'Z'
+            buf[0] = (120 if all_x else (122 if not any_x else 88)) if all_m else (88 if any_x else 90)
             n = 1
         else:
             for i in range(nw):
@@ -346,7 +351,12 @@ cdef void _out_fmt_body(SimCtx *c, const unsigned long long *v, const unsigned l
             gw = bits
         gm = _fmt_bits(m, d * bits, gw)
         if gm:
-            buf[n] = 120 if gm == (<unsigned long long>1 << gw) - 1 else 88
+            gv = gm & ~_fmt_bits(v, d * bits, gw)  # (the x bits)
+            if gm == (<unsigned long long>1 << gw) - 1 and (gv == 0 or gv == gm):
+                buf[n] = 122 if gv == 0 else 120  # 'z' / 'x'
+            else:
+                buf[n] = 88 if gv else 90  # 'X' / 'Z'
+
         else:
             gv = _fmt_bits(v, d * bits, gw)
             buf[n] = <char>(48 + gv if gv < 10 else 87 + gv)

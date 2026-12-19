@@ -1335,6 +1335,14 @@ def _create_prefixed_signals(flat: Module, sub: Module, prefix: str) -> None:
             # happened to recover via a different X-convergence path
             # through the surrounding feedback logic, masking the gap).
             port_initial_value = initializer(port.default_value) if port.direction != PortDirection.INPUT else None
+            if (
+                port_initial_value is None
+                and port.direction != PortDirection.INPUT
+                and (port.data_type in ("reg", "integer", "time") or getattr(port, "net_type", None) == "logic")
+            ):
+                # (`output reg q`: a variable, so it starts x -- as a plain
+                # net here, `net_drivers.start_nets_floating` started it z.)
+                port_initial_value = Literal(0, original_text="'x", is_x=True)
             if port.data_type in _TWO_STATE_PORT_TYPES or port.data_type in ("real", "realtime", "string"):
                 # (`input byte a`: a 2-state variable -- as a plain net it
                 # kept the x/z driven into it and started at x. `input real

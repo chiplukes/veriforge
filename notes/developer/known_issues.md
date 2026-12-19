@@ -390,8 +390,6 @@ by name (`syntax_errors.py`: `UNSUPPORTED_CONSTRUCTS`, `_misplaced`), not as
 output (`--corpus=ivtest`, `gold` in `tests/test_corpus/baselines/ivtest.json`)
 found these; each needs its own fix:
 
-- **x and z share one encoding**, so `case` matches `4'b1x0z` against
-  `4'b1x0x` and `casez` treats x as don't-care too.
 - **`` `unconnected_drive pull0/pull1 ``** is not modeled: a floating input
   reads x (uncon_drive; it passed by accident before 2026-11-27, when an
   instance's `top.pass = 0` wrote nothing).
@@ -420,10 +418,6 @@ found these; each needs its own fix:
   Inputs that change at once are taken
   one at a time in port order (Icarus: in its own event order). Drive
   strengths aren't modeled.
-- **A scalar continuous assignment changing to x takes the turn-off delay**,
-  not the smallest one: with x and z in one encoding, `lower_assign_delays`
-  can't tell a change to x from one to z, and takes it for z (the case
-  `en ? a : 1'bz` needs).
 - contrib/pic runs since 2026-11-26 and diverges (pictest, piccpu): not yet
   investigated.
 - **compiled: `itrig * $time` in a continuous assignment** fails the Cython
@@ -524,7 +518,8 @@ found these; each needs its own fix:
     limit; passes), constfunc12's and implicit_cast7/9's x
     and z arguments (the constant evaluator holds no x), clog2's unsized
     negatives); x and z sharing one representation (20:
-    z prints x, casez with x, `pr1701921`'s two drivers); `$simtime` (14,
+    z prints x, casez with x, `pr1701921`'s two drivers; fixed 2026-12-18,
+    the next section); `$simtime` (14,
     fixed 2026-12-16 with Icarus' printing of a bare `$time`-family argument
     and `$swriteb`/`o`/`h`: `test_timescale.py`);
     display formatting details (14; fixed 2026-12-17, one shared formatter
@@ -538,7 +533,7 @@ found these; each needs its own fix:
     engine): pr2476430, test_width, param_string, pr1699519, pr923,
     pr3366217f, br1029a, br1029b, pr2971207, format, eofmt_percent;
     `test_display_format.py`. Still open (swrite, sformatf): `%v` strengths (no drive strengths),
-    `%z` of z (x and z share one encoding), `%u` of a string literal (Icarus
+    `%u` of a string literal (Icarus
     writes its bytes in source order), a `$sformat` format held in a
     variable (swrite), and sformatf's `%v`/`%u`/`%z`); the constant evaluator (10, above); automatic
     tasks run concurrently shared their locals and arguments (9, fixed
@@ -627,30 +622,69 @@ Also, in one fuzz design (seed 26133), Verilator unpacked `{<<65{r5, r6}}
 stream, which veriforge and Verilator agree on for the others. A Verilator
 bug with a 65-bit slice; the fuzzer's streaming targets don't use 65.
 
-### x and z share one representation (3-state, not 4-state)
+### x and z: distinct values (since 2026-12-18), with a few limits
 
-**Status**: By design — documented limitation.
+**Status**: Partly open. Every engine keeps z apart from x: `Value` encodes
+z as mask 1 with val 1 (x: mask 1, val 0; `Value.raw`, `Value.zbits`). As
+in Icarus, every operator turns z into x, and data movement keeps it: copy,
+select, concatenation, replication, shifts, resizing, sign extension (a z
+sign bit fills with z), `$signed`/`$unsigned`, and a `?:` with an unknown
+condition (a bit that is z in both branches stays z, `merge_xz`). `===`,
+`case` and the display formats see it (`%d`/`%h`/`%o`: `z`/`Z` digits,
+`%v`: `HiZ`, `%z`: aval = val ^ mask); `casez` treats z bits as don't-care.
 
-`sim/value.py` encodes x and z identically (`Value.z()` returns `Value.x()`).
-Consequences: `===`/`!==` cannot distinguish x from z, tristate buses,
-pullups, and high-impedance detection are not simulatable. This is a
-deliberate RTL-subset trade-off (consistent with the support matrix's
-"strength and tristate resolution: low priority"), but note that docs and
-docstrings describing the simulator as "4-state" overstate it slightly.
+A net bit nothing drives reads z (`net_drivers.start_nets_floating` gives
+every net a `'z` initial value): a partly driven or unconnected net, a net
+array's elements, a packed net, a typed net (`wire s_t w;`,
+`Variable.net_kind`), and a variable or `logic` only continuous
+assignments write (a struct connected to output ports: Icarus makes it a
+net). The model keeps every `logic` as a net of kind `logic`: one a
+procedural statement writes starts x. A flattened submodule's `output
+reg`/`output logic` (a net here) starts x too (`flatten_module` gives it an
+x initial value). Not the test bench's inputs (driven from Python, they
+start x), a `trireg` (starts x), a supply or a real net (`lower_reals`
+gives an undriven one 0.0). A gate drives a z input as x (`buf`, `bufif`:
+`in | 1'b0`). `$sscanf`/`$fscanf`/`$value$plusargs` read a `z` digit as z
+(`?` as x, as Icarus does). Forcing part of a driven net merges the forced
+bits into the driver by concatenation, so the driver's z bits stay z.
 
-Nets with several drivers are resolved anyway (`sim/net_drivers.py`,
-2026-12-10): a driver's z is taken from the source -- z digits of a literal,
-the tri-state idiom `c ? e : 'z`, a bit read from a net nothing drives -- so
-a tri-state bus, a partly driven port and `wire w; assign w = 'z; assign w =
-a;` resolve as in Icarus (z then shows as x). A driver that reads variables only
-(`assign bus = drv;`) drives nothing on its unknown bits -- a variable's z is
-stored as x -- so there a genuine x loses to another driver's 0/1. Not seen: a z computed at run
-time through a variable, strengths, and nets with a procedural writer or a
-variable-index target (those keep the last writer). A `tri0`/`tri1` net or a
-`pullup`/`pulldown`ed bit reads 0/1 while undriven, with any number of
-drivers (it read x with one driver or none until 2026-12-15); an output port
-connection whose child side can be z makes one net of both sides, so a pull
-on the parent's net shows through it. A gate's x output is a driven x.
+The compiled engine's operator code leaves junk val bits under the mask, so
+it keeps z only where static analysis says it can reach
+(`sim/z_values.py`: `z_capable_signals`, seeded by z literals, z initial
+values, z-valued parameters, function ports a z argument binds, and the
+file/plusarg readers). It stores raw only into those signals, with each
+operator result inside the stored expression cleaned (`$__z2x`), and
+z-sensitive readers read raw only for expressions with a z-capable leaf.
+Limits, on the compiled engine only:
+
+- A z returned by a user function reads as x (the call is not followed; a
+  z argument reaches the function's body).
+- A memory with elements wider than 64 bits stores z as x, and so does a
+  part- or bit-select write into any memory.
+- A z driven from Python (`drive_signal`) reads as x unless the signal is
+  z-capable: the top's input ports don't seed the analysis, since nearly
+  every signal would follow and z-capable stores skip the specialized store
+  paths.
+
+Nets with several drivers are resolved (`sim/net_drivers.py`, 2026-12-10):
+a driver's z is taken from the source -- z digits of a literal, the
+tri-state idiom `c ? e : 'z`, a bit read from a net nothing drives -- so a
+tri-state bus, a partly driven port and `wire w; assign w = 'z; assign w =
+a;` resolve as in Icarus. A resolved bit no driver drives is z, picked bit
+by bit with a `?:` (on a net wider than 256 bits it is still x). A driver
+that reads variables only (`assign bus = drv;`) drives nothing on its z
+bits; its x bits are a driven x. Not seen: a z computed at run time through
+an operator-free expression that isn't a plain variable read, strengths,
+and nets with a procedural writer or a variable-index target (those keep
+the last writer). A `tri0`/`tri1` net or a `pullup`/`pulldown`ed bit reads
+0/1 while undriven, with any number of drivers (it read x with one driver or
+none until 2026-12-15); an output port connection whose child side can be z
+makes one net of both sides, so a pull on the parent's net shows through
+it. A gate's x output is a driven x.
+
+ivtest pr2172606b expects x for `sel ? z : z` with an unknown `sel` unless
+`__ICARUS__` is defined (then z, Icarus's answer, which every engine gives);
+the corpus harness doesn't define `__ICARUS__`, so it fails there.
 
 ### Icarus: `**` with a negative exponent and 64-bit-or-wider operands
 

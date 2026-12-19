@@ -58,6 +58,7 @@ from veriforge.model.statements import (
 )
 from veriforge.sim.evaluator import evaluate_constant
 from veriforge.sim.sv_functions import is_two_state, reference_subprograms
+from veriforge.sim.net_drivers import starts_floating
 from veriforge.sim.compiled._codegen_utils import delta_engine_mode  # noqa: F401 -- re-exported for compiled_scheduler
 from veriforge.sim.compiled._codegen_utils import (
     _WORD_BITS,
@@ -193,6 +194,11 @@ def _memory_shape_layout(
 # Memory file tasks: the reference executor runs them and generated code
 # never evaluates their arguments (see `_emit_system_task`).
 _MEMORY_FILE_TASKS = frozenset({"$readmemh", "$readmemb", "$writememh", "$writememb"})
+# Tasks that write a value read from outside (a file, a string, the command
+# line) into an argument: it may be z.
+_Z_SOURCE_TASKS = frozenset(
+    {"$readmemh", "$readmemb", "$fscanf", "$sscanf", "$fread", "$value$plusargs", "$fgets", "$sreadmemh", "$sreadmemb"}
+)
 
 
 def _task_value_arguments(stmt: TaskEnable | SystemTaskCall) -> list[tuple[int, Expression]]:
@@ -235,6 +241,7 @@ class CythonCodegen(
         "_impure_cont_words",
         "_initial_lines",
         "_local_vars",
+        "_mem_floating",
         "_mem_info",
         "_mem_layouts",
         "_mem_map",
@@ -272,10 +279,14 @@ class CythonCodegen(
         "_temp_var_counter",
         "_timing_diagnostics",
         "_var_init",
+        "_z_mems",
+        "_z_sids",
     )
 
     def __init__(self) -> None:
         self._body_tainted_sids: set[int] | None = None
+        self._z_sids: set[int] = set()  # signals that may hold z (`_scan_z_signals`)
+        self._z_mems: set[int] = set()
         self._signal_map: dict[str, int] = {}
         self._signal_names: list[str] = []
         self._signal_widths: list[int] = []
@@ -318,6 +329,7 @@ class CythonCodegen(
         self._param_init: dict[int, int] = {}
         self._param_env: dict[str, int] = {}
         self._mem_two_state: set[int] = set()
+        self._mem_floating: set[int] = set()  # net arrays: start at z
         self._var_init: dict[int, tuple[int, int]] = {}
         self._struct_signal_types: dict[str, object] = {}
         self._struct_type_map: dict[str, object] = {}
@@ -1774,6 +1786,63 @@ class CythonCodegen(
                 self._remap_local_identifiers(body, {port.name for port in task.ports}, f"__task_{task.name}")
                 self._scan_wide_intermediates_stmt(body)
 
+    def _scan_z_signals(self, module: Module) -> None:
+        """`_z_sids`/`_z_mems`: the signals and memories that may hold z
+        (`sim.z_values.z_capable_signals`). Only stores into them keep raw
+        bits (`_emit_z_store_lines`); everywhere else val is clean, or read
+        clean, under the mask."""
+        from veriforge.model.assignments import ContinuousAssign  # noqa: PLC0415
+        from veriforge.model.statements import NonblockingAssign, ProceduralContinuousAssign  # noqa: PLC0415
+        from veriforge.sim.z_values import z_capable_signals  # noqa: PLC0415
+
+        def bases(lhs: Expression) -> list[str]:
+            if isinstance(lhs, Identifier):
+                return [".".join([*lhs.hierarchy, lhs.name]) if lhs.hierarchy else lhs.name]
+            if isinstance(lhs, (BitSelect, RangeSelect, PartSelect)):
+                return bases(lhs.target)
+            if isinstance(lhs, Concatenation):
+                return [name for part in lhs.parts for name in bases(part)]
+            return []
+
+        assignments: list[tuple[list[str], Expression]] = []
+        # (Not the top's input ports: nearly every signal would follow, and
+        # stores into z-capable signals skip the specialized store paths. A z
+        # driven into one from Python reads as x here.)
+        seeds: set[str] = set()
+        functions = {f.name: f for f in module.functions}
+        # A function's body, by its locals' signals (`__func_f.x`); a call's
+        # arguments bind its ports. (Its return value carries no z.)
+        roots: list = [module]
+        for func in module.functions:
+            if func.body is not None:
+                body = copy.deepcopy(func.body)
+                names = {port.name for port in func.ports} | {var.name for var in func.locals} | {func.name}
+                self._remap_local_identifiers(body, names, f"__func_{func.name}")
+                roots.append(body)
+        for node in (n for root in roots for n in root.walk()):
+            if isinstance(node, (BlockingAssign, NonblockingAssign, ContinuousAssign, ProceduralContinuousAssign)):
+                if node.rhs is not None:
+                    assignments.append((bases(node.lhs), node.rhs))
+            elif isinstance(node, FunctionCall) and node.name in functions:
+                ports = functions[node.name].ports
+                for port, arg in zip(ports, node.arguments, strict=False):
+                    assignments.append(([f"__func_{node.name}.{port.name}"], arg))
+            elif isinstance(node, SystemTaskCall) and node.task_name.lower() in _Z_SOURCE_TASKS:
+                for arg in node.arguments:
+                    seeds.update(bases(arg))
+            elif isinstance(node, FunctionCall) and node.name.lower() in _Z_SOURCE_TASKS:
+                for arg in node.arguments:
+                    seeds.update(bases(arg))
+        for decl in (*module.nets, *module.variables):
+            if decl.initial_value is not None:
+                assignments.append(([decl.name], decl.initial_value))
+        for param in module.parameters:  # (`localparam [7:0] p = 8'b10zz0000;`)
+            if param.default_value is not None:
+                assignments.append(([param.name], param.default_value))
+        names = z_capable_signals(assignments, seeds)
+        self._z_sids = {sid for name, sid in self._signal_map.items() if name in names}
+        self._z_mems = {mid for name, mid in self._mem_map.items() if name in names}
+
     def generate(self, module: Module, *, delta_limit: int = 10_000) -> str:
         """Generate a complete .pyx source string for *module*."""
         self._module = module
@@ -1799,6 +1868,7 @@ class CythonCodegen(
         self._func_reach = _function_reach(module.functions)
         self._task_map = {t.name: t for t in module.tasks}
         self._register_func_task_signals(module)
+        self._scan_z_signals(module)
         self._validate_wide_transport_only(module)
         self._scan_call_guards(module)
         self._compile_continuous_assigns(module)
@@ -1855,6 +1925,7 @@ class CythonCodegen(
         self._func_reach = _function_reach(module.functions)
         self._task_map = {t.name: t for t in module.tasks}
         self._register_func_task_signals(module)
+        self._scan_z_signals(module)
         self._validate_wide_transport_only(module)
         self._scan_call_guards(module)
         self._compile_continuous_assigns(module)
@@ -1983,6 +2054,7 @@ class CythonCodegen(
         self._func_reach = _function_reach(module.functions)
         self._task_map = {t.name: t for t in module.tasks}
         self._register_func_task_signals(module)
+        self._scan_z_signals(module)
         self._validate_wide_transport_only(module)
         self._scan_call_guards(module)
         self._compile_continuous_assigns(module)
@@ -2275,7 +2347,8 @@ __vf_init_workers()
                     except (ValueError, TypeError):
                         # (`'z`: every bit -- it had only 32.)
                         bits = width if Value.is_unsized_xz_literal(expr.original_text) else (expr.width or 32)
-                        return (0, ((1 << bits) - 1) & wmask)
+                        m = ((1 << bits) - 1) & wmask
+                        return (m if expr.is_z else 0, m)
                 if isinstance(expr.value, (int, float)):
                     return (int(expr.value) & wmask, 0)
                 if isinstance(expr.value, str):
@@ -2343,7 +2416,9 @@ __vf_init_workers()
                 if lsb != 0:
                     self._memory_bases[net.name] = lsb
                 elem_width, depth, dims = _memory_shape_layout(net.dimensions, w, senv, net.packed_dim_count)
-                self._register_memory(net.name, elem_width, depth, dims)
+                mid = self._register_memory(net.name, elem_width, depth, dims)
+                if starts_floating(net):
+                    self._mem_floating.add(mid)  # starts at z, see _gen_sections
             else:
                 if lsb != 0:
                     self._signal_bases[net.name] = lsb
@@ -2366,6 +2441,8 @@ __vf_init_workers()
                     self._memory_bases[var.name] = lsb
                 elem_width, depth, dims = _memory_shape_layout(var.dimensions, w, senv, var.packed_dim_count)
                 mid = self._register_memory(var.name, elem_width, depth, dims)
+                if starts_floating(var):
+                    self._mem_floating.add(mid)  # starts at z, see _gen_sections
                 if is_two_state(var):
                     self._mem_two_state.add(mid)  # starts at 0, see _gen_sections
             else:

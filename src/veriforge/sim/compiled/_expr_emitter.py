@@ -44,6 +44,7 @@ from veriforge.sim.compiled._codegen_utils import (
 )
 from veriforge.semantics import INTEGER_SYSTEM_FUNCTIONS, literal_width
 from veriforge.sim.value import Value, signed_literal_width
+from veriforge.sim.z_values import Z_TO_X_CALL, data_leaves, isolate_operators, literal_has_z, strip_z_to_x
 
 if TYPE_CHECKING:
     from veriforge.model.design import Module
@@ -154,6 +155,33 @@ class _ExprEmitterMixin:
         # freed could otherwise pass its id() on to another one.)
         self._et_node_vals[key] = (expr, text)
         return text
+
+    def _z_visible(self, expr: Expression) -> bool:
+        """Whether *expr* may carry a z bit: a data-movement path from a z
+        literal or a signal or memory that may hold z (`_z_sids`)."""
+        for leaf in data_leaves(expr):
+            if isinstance(leaf, Literal):
+                if literal_has_z(leaf):
+                    return True
+                continue
+            name = ".".join([*leaf.hierarchy, leaf.name]) if leaf.hierarchy else leaf.name
+            sid = self._signal_map.get(name)
+            if sid is not None and sid in self._z_sids:
+                return True
+            mid = self._mem_map.get(name)
+            if mid is not None and mid in self._z_mems:
+                return True
+        return False
+
+    def _z_read_expr(self, expr: Expression) -> tuple[Expression, bool]:
+        """*expr* for a reader that sees z (display, ``===``, ``case``):
+        (the expression to emit, whether its val must be cleared under the
+        mask). A z-visible one keeps its raw bits, each operator result in it
+        cleaned (`isolate_operators`); any other may hold junk val bits under
+        the mask (the operators' code), read as x."""
+        if self._z_visible(expr):
+            return isolate_operators(expr), False
+        return expr, True
 
     def _emit_mask_expr(self, expr: Expression, width: int, signed_override: bool | None = None) -> str:
         """Return a Cython mask expression string for *expr*; see `_emit_expr`
@@ -1015,10 +1043,14 @@ class _ExprEmitterMixin:
             # even though IEEE governs `a2`'s OWN extension by its own
             # declared type here, independent of the ternary.
             t_signed_override = (
-                None if isinstance(expr.true_expr, BinaryOp) and expr.true_expr.op in ("+", "-", "*") else own_signed
+                None
+                if isinstance(b := strip_z_to_x(expr.true_expr), BinaryOp) and b.op in ("+", "-", "*")
+                else own_signed
             )
             f_signed_override = (
-                None if isinstance(expr.false_expr, BinaryOp) and expr.false_expr.op in ("+", "-", "*") else own_signed
+                None
+                if isinstance(b := strip_z_to_x(expr.false_expr), BinaryOp) and b.op in ("+", "-", "*")
+                else own_signed
             )
             # The branches are context-determined (IEEE 5.4.1): evaluated at
             # the wider of `width` and both branches (`width_mask` below cuts
@@ -1091,7 +1123,9 @@ class _ExprEmitterMixin:
             # of x.
             def _mask_needs_outer_width(branch: Expression) -> bool:
                 # (`**` and the shifts too: `o7[0] ** 2'd3` of an x `o7`
-                # is x in all 16 bits, not just bit 0.)
+                # is x in all 16 bits, not just bit 0.) Through a
+                # `Z_TO_X_CALL` wrapper: transparent.
+                branch = strip_z_to_x(branch)
                 if isinstance(branch, BinaryOp) and branch.op in _CONTEXT_ARITH_OPS:
                     return True
                 # `cond ? 64'd1 : 'bx` -- an unsized x/z literal x-extends
@@ -1147,6 +1181,10 @@ class _ExprEmitterMixin:
             return None
         known_mask = f"((~((({true_expr}) ^ ({false_expr})) | ({true_mask}) | ({false_mask}))) & {width_mask})"
         merged_value = f"(({true_expr}) & ({known_mask}))"
+        if self._z_visible(expr.true_expr) and self._z_visible(expr.false_expr):
+            # (a bit z in both branches stays z; see sim.value.merge_xz)
+            both_z = f"({true_expr}) & ({true_mask}) & ({false_expr}) & ({false_mask})"
+            merged_value = f"({merged_value} | ({both_z} & {width_mask}))"
         merged_mask = f"(({width_mask}) ^ ({known_mask}))"
         # A known-1 bit anywhere in the condition makes it definitely true
         # regardless of unrelated x/z bits elsewhere (mirrors Value.reduce_or
@@ -1249,7 +1287,7 @@ class _ExprEmitterMixin:
 
         if etype is FunctionCall:
             name = expr.name.lower()
-            if name == "$__2state" and len(expr.arguments) == 1:
+            if name in {"$__2state", Z_TO_X_CALL} and len(expr.arguments) == 1:
                 inner_v = self._emit_py_expr(expr.arguments[0], width)
                 inner_m = self._emit_py_mask_expr(expr.arguments[0], width)
                 if inner_v is None or inner_m is None:
@@ -1532,6 +1570,10 @@ class _ExprEmitterMixin:
             name = expr.name.lower()
             if name in {"$__2state", "$__vf_real"} and expr.arguments:
                 return "0"  # (`$__vf_real`: a real is 2-state)
+            if name == Z_TO_X_CALL and len(expr.arguments) == 1:
+                # Transparent: its operand takes the context width (an x
+                # ternary merge of a `**` branch is x across all of it).
+                return self._emit_py_mask_expr(expr.arguments[0], width)
             if name in {"$signed", "$unsigned"} and len(expr.arguments) == 1:
                 return self._emit_py_mask_expr(expr.arguments[0], self._expr_width(expr.arguments[0]))
             return None
@@ -1726,14 +1768,20 @@ class _ExprEmitterMixin:
         if op_width > _WORD_BITS:
             return None
         ov = self._expr_signed(expr.left) and self._expr_signed(expr.right)
-        lv = self._emit_expr(expr.left, op_width, ov)
-        rv = self._emit_expr(expr.right, op_width, ov)
-        lm = self._emit_mask_expr(expr.left, op_width, ov)
-        rm = self._emit_mask_expr(expr.right, op_width, ov)
+        # (Each side raw where it may carry z, else val cleared under the
+        # mask: an x bit (val 0) and a z bit (val 1) differ.)
+        left, l_clean = self._z_read_expr(expr.left)
+        right, r_clean = self._z_read_expr(expr.right)
+        lv = self._emit_expr(left, op_width, ov)
+        rv = self._emit_expr(right, op_width, ov)
+        lm = self._emit_mask_expr(left, op_width, ov)
+        rm = self._emit_mask_expr(right, op_width, ov)
+        if l_clean:
+            lv = f"({lv}) & ~({lm})"
+        if r_clean:
+            rv = f"({rv}) & ~({rm})"
         wm = f"wmask({op_width})"
-        same = (
-            f"(((({lm}) & {wm}) == (({rm}) & {wm})) and (((({lv}) & ~({lm})) & {wm}) == ((({rv}) & ~({rm})) & {wm})))"
-        )
+        same = f"(((({lm}) & {wm}) == (({rm}) & {wm})) and ((({lv}) & {wm}) == (({rv}) & {wm})))"
         return f"(1 if {same} else 0)" if expr.op == "===" else f"(0 if {same} else 1)"
 
     def _own_width_above_context(self, expr: BinaryOp, width: int) -> int | None:
@@ -2172,6 +2220,12 @@ class _ExprEmitterMixin:
         # >= 64 must saturate to the sign bit replicated across all bits
         # (0 if non-negative, -1/all-ones if negative) rather than wrap —
         # same native-shift-instruction footgun as the `>>`/`<<` guard above.
+        if c_op == ">>_ARITH":
+            # (An x/z amount: val 0, see the guard on the other shifts below.)
+            amt_m = self._emit_mask_expr(expr.right, self._shift_amount_width(expr.right))
+            if amt_m != "0":
+                right = f"(64 if ({amt_m}) else ({right}))"
+                left = f"(0 if ({amt_m}) else ({left}))"
         if c_op == ">>_ARITH" and not (
             signed_override if signed_override is not None else self._expr_signed(expr.left)
         ):
@@ -2385,6 +2439,13 @@ class _ExprEmitterMixin:
             core = f"((<long long>({left})) {c_op} ({right}))"
         else:
             core = f"(({left}) {c_op} ({right}))"
+        if expr.op in ("<<", ">>", "<<<", ">>>"):
+            # An x/z amount: the result is all x, val 0 (it shifted by the
+            # amount's val bits, junk that a z-keeping store read as z; a
+            # literal amount's mask is a constant, "0" without x/z).
+            amt_m = self._emit_mask_expr(expr.right, self._shift_amount_width(expr.right))
+            if amt_m != "0":
+                core = f"(0 if ({amt_m}) else {core})"
         if expr.op == "^":
             # Unlike `&`/`|` (see the XNOR comment above for why those are
             # self-safe), plain XOR has no absorbing bit value: an x bit's
@@ -3264,9 +3325,10 @@ class _ExprEmitterMixin:
 
     def _emit_func_call(self, call: FunctionCall, width: int, signed_override: bool | None = None) -> str:  # noqa: PLR0911
         name = call.name.lower()
-        if name == "$__2state" and call.arguments:
+        if name in {"$__2state", Z_TO_X_CALL} and call.arguments:
             # Assignment to a 2-state variable (sv_functions.lower_two_state):
-            # transparent, then x/z bits -> 0 (the mask side emits 0).
+            # transparent, then x/z bits -> 0 (the mask side emits 0). A
+            # `Z_TO_X_CALL` keeps the mask: its val is clean under it.
             arg = call.arguments[0]
             val = self._emit_expr(arg, width, signed_override)
             mask = self._emit_mask_expr(arg, width, signed_override)
@@ -3636,6 +3698,8 @@ class _ExprEmitterMixin:
                 self._bind_wide_func_arg(func, port, a, w)
                 args.extend(("0", "0"))
                 continue
+            if self._signal_map.get(f"__func_{func.name}.{port.name}") in self._z_sids:
+                a = isolate_operators(a)  # (the port keeps raw bits: no junk val under the mask)
             wide = self._emit_wide_arg_to_value(a, w)
             if wide is not None:
                 args.append(wide[0])
@@ -3760,7 +3824,7 @@ class _ExprEmitterMixin:
             return len(expr.value) * 8
         if etype is FunctionCall:
             name = expr.name.lower()
-            if name in {"$signed", "$unsigned", "$__2state"} and expr.arguments:
+            if name in {"$signed", "$unsigned", "$__2state", Z_TO_X_CALL} and expr.arguments:
                 return self._expr_width(expr.arguments[0])
             if name in {"$time", "$realtime"}:
                 return 64
@@ -3845,7 +3909,7 @@ class _ExprEmitterMixin:
                 result = True
             elif name == "$unsigned":
                 result = False
-            elif name == "$__2state" and expr.arguments:
+            elif name in {"$__2state", Z_TO_X_CALL} and expr.arguments:
                 result = self._expr_signed(expr.arguments[0])
             elif name in INTEGER_SYSTEM_FUNCTIONS:
                 result = True
@@ -4261,6 +4325,12 @@ class _ExprEmitterMixin:
                 # means the result is a definite `0`, not ambiguous).
                 lv = self._emit_expr(expr.left, op_width)
                 rv = self._emit_expr(expr.right, op_width)
+                # (A z bit's val is 1, under the mask: cleared, or an
+                # undriven net read as known-true.)
+                if self._z_visible(expr.left):
+                    lv = f"(({lv}) & ~({lm}))"
+                if self._z_visible(expr.right):
+                    rv = f"(({rv}) & ~({rm}))"
                 ambiguous = f"(1 if (({lm}) or ({rm})) else 0)"
                 if expr.op == "||":
                     return f"(0 if (({lv}) or ({rv})) else {ambiguous})"
@@ -4875,6 +4945,8 @@ class _ExprEmitterMixin:
             fname = expr.name.lower()
             if fname == "$__2state":
                 return "0"  # 2-state: never x/z (see _emit_func_call)
+            if fname == Z_TO_X_CALL and len(expr.arguments) == 1:
+                return self._emit_mask_expr(expr.arguments[0], width, signed_override)
             if fname in ("$bits", "$time", "$realtime", "$stime", "$__vf_real", "$__vf_random", "$__vf_random_seed"):
                 # Never x: `$bits(a)` of an x `a` used to fall to the
                 # argument-mask fallback below and print x.

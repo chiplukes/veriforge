@@ -54,7 +54,7 @@ from veriforge.semantics import (
     literal_width,
 )
 
-from .value import Value, _verilog_pow, signed_literal_width
+from .value import Value, _verilog_pow, merge_xz, signed_literal_width
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -1341,7 +1341,7 @@ class ExpressionEvaluator:  # cm:7e8b5d
                 # Assignment to a 2-state variable (sim/sv_functions.py:
                 # lower_two_state): transparent, except that x/z bits read 0.
                 v = self.eval(expr.arguments[0], ctx, width, signed_override)
-                return Value(v.val, width=v.width) if v.mask else v
+                return Value(v.known, width=v.width) if v.mask else v
             if fname in ("$signed", "$unsigned") and expr.arguments:
                 # $signed/$unsigned are transparent to VALUE -- they only
                 # mark the expression's signedness for the ENCLOSING
@@ -1465,7 +1465,7 @@ class ExpressionEvaluator:  # cm:7e8b5d
 
         # All-x or all-z literal
         if lit.is_x or lit.is_z:
-            return Value.x(width)
+            return Value.z(width) if lit.is_z else Value.x(width)
 
         # Numeric value
         if isinstance(lit.value, (int, float)):
@@ -1521,11 +1521,14 @@ class ExpressionEvaluator:  # cm:7e8b5d
                 value = Value(int.from_bytes(data, "big") & full if data else 0, width=width)
             else:
                 mask = item.mask & full
+                val = item.val & full
                 if item.width < width and item.mask >> (item.width - 1) & 1:
-                    # (an x-led value: its leading x fills the rest, as Icarus
-                    # fills a `%h` of "zz" into a 70-bit register)
-                    mask = full & ~((1 << (item.width - 1)) - 1) | mask
-                value = Value(item.val & full & ~mask, width=width, mask=mask & full)
+                    # (an x/z-led value: its leading x or z fills the rest, as
+                    # Icarus fills a `%h` of "zz" into a 70-bit register)
+                    fill = full & ~((1 << (item.width - 1)) - 1)
+                    mask |= fill
+                    val = val | fill if item.val >> (item.width - 1) & 1 else val & ~fill
+                value = Value.raw(val, width, mask)
             self._executor._write_target(target, value, ctx, immediate=True)
 
     def _eval_plusargs(self, call: FunctionCall, name: str, args: list[Value], ctx: EvalContext) -> Value:
@@ -2396,7 +2399,7 @@ def _eval_binary_op(op: str, left: Value, right: Value) -> Value:
             # can raise OverflowError (CPython caps huge int shifts) when
             # `shift` comes from a wide self-determined operand.
             if (left.mask >> (width - 1)) & 1:
-                return Value.x(width)
+                return Value.z(width) if (left.val >> (width - 1)) & 1 else Value.x(width)  # (a z sign: z)
             if (left.val >> (width - 1)) & 1:
                 return Value((1 << width) - 1, width=width)
             return Value(0, width=width)
@@ -2468,24 +2471,8 @@ def _eval_unary_op(op: str, operand: Value) -> Value:
 
 
 def _merge_xz(a: Value, b: Value) -> Value:
-    """Merge two Values — bits that agree are kept, others become x.
-
-    Used when a ternary condition is x/z: take the bitwise agreement
-    of both branches (IEEE 1364-2005 Table 5-4). A bit only "agrees" when
-    it is KNOWN (not x/z) in BOTH operands and has the same value -- two
-    x/z bits do NOT agree just because their (val, mask) representation
-    happens to match (mask=1 pairs with a placeholder val=0 in this
-    codebase's Value encoding); confirmed against Icarus: merging two x/z
-    branches must stay x, not collapse to a defined 0.
-    """
-    w = max(a.width, b.width)
-    wmask = (1 << w) - 1
-    both_known = ~a.mask & ~b.mask & wmask
-    same_value = ~(a.val ^ b.val) & wmask
-    agree = both_known & same_value
-    new_mask = ~agree & wmask
-    new_val = a.val & b.val & ~new_mask
-    return Value(new_val, width=w, mask=new_mask)
+    """`merge_xz` (a ternary with an x/z condition)."""
+    return merge_xz(a, b)
 
 
 # Variable kinds that are signed by default, with their implicit widths.

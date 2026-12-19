@@ -157,9 +157,9 @@ def test_countbits(engine):
         zeros = 101 - ones - xs
         assert int(sim.read("w0")) == zeros
         assert int(sim.read("w1")) == ones
-        assert int(sim.read("wx")) == xs  # (x and z share one representation)
+        assert int(sim.read("wx")) == xs
         assert int(sim.read("w01")) == zeros + ones
-        assert int(sim.read("wz")) == xs + zeros + (8 - s.bit_count())
+        assert int(sim.read("wz")) == zeros + (8 - s.bit_count())  # (the x bits aren't z)
         if not m & 0xFF:
             assert int(sim.read("n")) == 8 - (s ^ x & 0xFF).bit_count()  # (control: the LSB, 0)
         assert int(sim.read("c1")) == 0

@@ -119,8 +119,8 @@ class Stimulus:
 class Trace:
     """Value changes of named signals: ``changes[name] = [(time, bits), ...]``.
 
-    *bits* is an MSB-first string over ``01x`` (z is folded into x, as the
-    engines represent both with one encoding). *labels* names sample times
+    *bits* is an MSB-first string over ``01x`` (z is folded into x, as a
+    VCD's is: traces from any source compare alike). *labels* names sample times
     (``"cycle 3 posedge"``) when the trace was recorded in-process.
     """
 

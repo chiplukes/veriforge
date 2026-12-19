@@ -9,8 +9,7 @@ them the same way:
   (20.9) become ordinary expressions with Icarus's x semantics: x/z bits are
   not counted as ones (``x === 1'b1`` per bit), and ``$isunknown`` is
   ``(^e) === 1'bx``. ``$countbits(e, c, ...)`` counts the bits equal (``===``)
-  to any of its constant control bits; x and z share one representation in
-  this simulator, so a ``'x`` or ``'z`` control counts both.
+  to any of its constant control bits (a ``'z`` control counts z bits only).
 
 Before this, no engine implemented them: reference returned x and compiled
 silently 0.
@@ -1155,19 +1154,18 @@ _CONTROL_LITERALS = {
     "0": lambda: Literal(0, width=1, original_text="1'b0"),
     "1": lambda: Literal(1, width=1, original_text="1'b1"),
     "x": lambda: Literal(0, width=1, is_x=True, original_text="1'bx"),
+    "z": lambda: Literal(0, width=1, is_z=True, original_text="1'bz"),
 }
 
 
 def _control_bit(arg: Expression, env) -> str | None:
-    """A ``$countbits`` control argument's bit: "0", "1" or "x" (z is x
-    here), or None if it isn't a constant. Its least significant bit counts
-    (IEEE 1800 20.9)."""
+    """A ``$countbits`` control argument's bit: "0", "1", "x" or "z", or
+    None if it isn't a constant. Its least significant bit counts (IEEE 1800
+    20.9)."""
     if isinstance(arg, Literal):
-        text = (arg.original_text or "").strip().lower().replace("_", "")
+        text = (arg.original_text or "").strip().lower().replace("_", "").replace("?", "z")
         if text in ("'0", "'1", "'x", "'z"):
-            return {"z": "x"}.get(text[1], text[1])
-        if arg.is_x or arg.is_z:
-            return "x"
+            return text[1]
         if text:
             from veriforge.sim.value import Value  # noqa: PLC0415
 
@@ -1176,7 +1174,9 @@ def _control_bit(arg: Expression, env) -> str | None:
             except ValueError:
                 lit = None
             if lit is not None:
-                return "x" if lit.mask & 1 else str(lit.val & 1)
+                return ("z" if lit.val & 1 else "x") if lit.mask & 1 else str(lit.val & 1)
+        if arg.is_x or arg.is_z:
+            return "z" if arg.is_z else "x"
     value = const_int(arg, env)
     return None if value is None else str(value & 1)
 
@@ -1200,7 +1200,8 @@ def _count_bits(arg: Expression, decls, env, width_of, controls: list[str]) -> E
         left, right = target[0][1]
         bits = [BitSelect(arg, Literal(i, width=32)) for i in range(min(left, right), max(left, right) + 1)]
     else:
-        # Any other expression: bit i is (arg >> i) & 1.
+        # Any other expression: bit i is (arg >> i) & 1 (so a z bit there
+        # reads x: `&` makes it x).
         w = expr_width(arg, width_of, env)
         bits = [BinaryOp("&", BinaryOp(">>", arg, Literal(i, width=32)), Literal(1, width=1)) for i in range(w)]
     total: Expression = Literal(0, width=32, original_text="32'd0")
@@ -2499,7 +2500,8 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
         SeqBlock,
         Statement,
     )
-    from veriforge.model.nets import NetKind  # noqa: PLC0415
+    from veriforge.model.assignments import ContinuousAssign  # noqa: PLC0415
+    from veriforge.model.nets import Net, NetKind  # noqa: PLC0415
     from veriforge.model.variables import Variable, VariableKind  # noqa: PLC0415
 
     from .net_drivers import pull_value  # noqa: PLC0415
@@ -2733,6 +2735,7 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
     for task in module.tasks:
         task.body = _map_statements(task.body, rewrite)
 
+    extra: list[ContinuousAssign] = []  # (the forced nets' driver values: `__vf_forcedrv_*`)
     for name, kinds in exprs.items():
         if name in templates:
             continue  # (re-applied with its variable's other selects, below)
@@ -2743,13 +2746,22 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
             net_name, full, low, width = net_selects[name]
             holder = f"__vf_forceval_{safe(name)}"
             module.variables.append(Variable(holder, kind=VariableKind.REG, width=_range(width)))
-            mask = ((1 << width) - 1) << low
-            keep = Literal(((1 << full) - 1) & ~mask, width=full)
-            placed = BinaryOp("<<", Identifier(holder), Literal(low, width=32))
             for assign in drivers:
                 if isinstance(assign.lhs, Identifier) and assign.lhs.name == net_name and not assign.lhs.hierarchy:
-                    merged = BinaryOp("|", BinaryOp("&", assign.rhs, keep), placed)
-                    assign.rhs = TernaryOp(eq(sel[name, "force"], 0, "!="), merged, assign.rhs)
+                    # (The driver's value through a net of its own, the holder
+                    # in place of its forced bits: a concatenation keeps a z,
+                    # as `(rhs & keep) | holder << low` didn't.)
+                    drv_net = f"__vf_forcedrv_{safe(name)}_{len(extra)}"
+                    module.nets.append(Net(drv_net, NetKind.WIRE, width=_range(full)))
+                    extra.append(ContinuousAssign(Identifier(drv_net), assign.rhs, loc=assign.loc))
+                    pieces: list[Expression] = []
+                    if low + width < full:
+                        pieces.append(RangeSelect(Identifier(drv_net), Literal(full - 1), Literal(low + width)))
+                    pieces.append(Identifier(holder))
+                    if low > 0:
+                        pieces.append(RangeSelect(Identifier(drv_net), Literal(low - 1), Literal(0)))
+                    merged = Concatenation(pieces)
+                    assign.rhs = TernaryOp(eq(sel[name, "force"], 0, "!="), merged, Identifier(drv_net))
         elif name in net_elements:  # (a forced net array element: its own driver selects this value)
             holder = f"__vf_forceval_{safe(name)}"
             array = net_elements[name]
@@ -2798,6 +2810,7 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
             module.always_blocks.append(
                 AlwaysBlock(body, sensitivity_list=[], sensitivity_type=SensitivityType.COMBINATIONAL)
             )
+    module.continuous_assigns.extend(extra)
     for var in parts:
         # (Reads the variable, so another process's write wakes it.)
         guard = BinaryOp("===", Identifier(var), Identifier(var))

@@ -38,7 +38,12 @@ class _GenWideSectionsMixin:
             "    int n, int wildcards) noexcept nogil:",
             "    cdef int i",
             "    for i in range(n):",
-            "        if wildcards:",
+            # (wildcards: 1 casex -- x/z bits don't care; 2 casez -- z bits,
+            # mask 1 with val 1, don't care)
+            "        if wildcards == 2:",
+            "            if (((sv[i] ^ vv[i]) | (sm[i] ^ vm[i])) & ~((sv[i] & sm[i]) | (vv[i] & vm[i]))) != 0:",
+            "                return 0",
+            "        elif wildcards:",
             "            if ((sv[i] ^ vv[i]) & ~(sm[i] | vm[i])) != 0:",
             "                return 0",
             "        elif sv[i] != vv[i] or sm[i] != vm[i]:",
@@ -104,6 +109,23 @@ class _GenWideSectionsMixin:
             "        tail_mask = _word_mask64(remaining_w)",
             "        dv[i] = out_v & tail_mask",
             "        dm[i] = out_m & tail_mask",
+            "",
+        ]
+
+        # ── wide_place: OR in a concatenation part (disjoint bits, so each
+        # bit's val and mask copy over as they are: a z stays z) ──────────
+        L += [
+            "cdef inline void wide_place(",
+            "    unsigned long long *dv, unsigned long long *dm,",
+            "    unsigned long long *av, unsigned long long *am,",
+            "    unsigned long long *bv, unsigned long long *bm,",
+            "    int n, int dst_width) noexcept nogil:",
+            "    cdef int i",
+            "    cdef unsigned long long tail_mask",
+            "    for i in range(n):",
+            "        tail_mask = _word_mask64(dst_width - i * 64)",
+            "        dv[i] = (av[i] | bv[i]) & tail_mask",
+            "        dm[i] = (am[i] | bm[i]) & tail_mask",
             "",
         ]
 
@@ -463,7 +485,9 @@ class _GenWideSectionsMixin:
             "    int n) noexcept nogil:",
             "    cdef int i, equal = 1",
             "    for i in range(n):",
-            "        if am[i] != bm[i] or (av[i] & ~am[i]) != (bv[i] & ~bm[i]):",
+            # (val in full: an x bit is val 0, a z bit val 1; the emitter
+            # cleans a side that can't carry z)
+            "        if am[i] != bm[i] or av[i] != bv[i]:",
             "            equal = 0",
             "            break",
             "    dv[0] = equal",
@@ -631,16 +655,27 @@ class _GenWideSectionsMixin:
             # the outcome. Only `cond_m == 0` (fully defined, and since the
             # known-1 check above already failed, definitely zero) selects
             # `b` outright.
+            # (The chosen branch's raw bits: a `?:` moves data, so a z
+            # stays z. `wide_copy` clears val under the mask.)
             "    if (cond_v & ~cond_m) != 0:",
-            "        wide_copy(dv, dm, av, am, n, dst_width)",
+            "        for i in range(n):",
+            "            tail_mask = _word_mask64(dst_width - i * 64)",
+            "            dv[i] = av[i] & tail_mask",
+            "            dm[i] = am[i] & tail_mask",
             "    elif cond_m == 0:",
-            "        wide_copy(dv, dm, bv, bm, n, dst_width)",
+            "        for i in range(n):",
+            "            tail_mask = _word_mask64(dst_width - i * 64)",
+            "            dv[i] = bv[i] & tail_mask",
+            "            dm[i] = bm[i] & tail_mask",
             "    else:",
             "        for i in range(n):",
             "            remaining_w = dst_width - i * 64",
             "            tail_mask = _word_mask64(remaining_w)",
             "            agree_known = ~am[i] & ~bm[i] & ~(av[i] ^ bv[i]) & tail_mask",
-            "            dv[i] = av[i] & agree_known",
+            # (a bit z in both branches stays z: sim.value.merge_xz; a junk
+            # val bit under the mask, from operator code, is read as x
+            # wherever z isn't expected)
+            "            dv[i] = (av[i] & agree_known) | (av[i] & am[i] & bv[i] & bm[i] & tail_mask)",
             "            dm[i] = tail_mask & ~agree_known",
             "",
         ]
@@ -1355,6 +1390,67 @@ class _GenWideSectionsMixin:
             "        c.nba_mask[sid] = <long long>c.wide_nba_mask[off]",
             "    else:",
             "        c.nba_val[sid]  = <long long>(sv[0] & <unsigned long long>wmask(w) & ~sm[0])",
+            "        c.nba_mask[sid] = <long long>(sm[0] & <unsigned long long>wmask(w))",
+            "    mark_nba(c, sid)",
+            "    c.nba_pending   = 1",
+            "",
+        ]
+
+        # ── wide_store_signal_raw / wide_stage_signal_raw (val kept under the mask: z) ──────────────────────────────────────────────────
+        # Blocking assign: write scratch → SimCtx, update dirty flag.
+        # Mirrors val[sid]/mask[sid] from the low word of the wide array.
+        L += [
+            "cdef inline void wide_store_signal_raw(",
+            "    SimCtx *c, int sid,",
+            "    unsigned long long *sv, unsigned long long *sm, int n) noexcept nogil:",
+            "    cdef int i, words = c.wide_words[sid]",
+            "    cdef int off = c.wide_offset[sid]",
+            "    cdef int w = c.width[sid]",
+            "    cdef unsigned long long tail_mask, sv_w, sm_w",
+            "    cdef long long new_v, new_m",
+            "    cdef int changed = 0",
+            "    if words > 0:",
+            "        for i in range(words):",
+            "            tail_mask = _word_mask64(w - i * 64)",
+            "            sv_w = sv[i] & tail_mask",
+            "            sm_w = sm[i] & tail_mask",
+            "            if sv_w != c.wide_val[off + i] or sm_w != c.wide_mask[off + i]:",
+            "                c.wide_val[off + i] = sv_w",
+            "                c.wide_mask[off + i] = sm_w",
+            "                changed = 1",
+            "        new_v = <long long>c.wide_val[off]",
+            "        new_m = <long long>c.wide_mask[off]",
+            "    else:",
+            "        new_v = <long long>(sv[0] & <unsigned long long>wmask(w))",
+            "        new_m = <long long>(sm[0] & <unsigned long long>wmask(w))",
+            "    if new_v != c.val[sid] or new_m != c.mask[sid]:",
+            "        c.val[sid] = new_v",
+            "        c.mask[sid] = new_m",
+            "        changed = 1",
+            "    if changed:",
+            "        mark_dirty(c, sid)",
+            "",
+        ]
+
+        # ── wide_stage_signal ──────────────────────────────────────────────────
+        # Non-blocking assign: write scratch → NBA staging buffers.
+        L += [
+            "cdef inline void wide_stage_signal_raw(",
+            "    SimCtx *c, int sid,",
+            "    unsigned long long *sv, unsigned long long *sm, int n) noexcept nogil:",
+            "    cdef int i, words = c.wide_words[sid]",
+            "    cdef int off = c.wide_offset[sid]",
+            "    cdef int w = c.width[sid]",
+            "    cdef unsigned long long tail_mask",
+            "    if words > 0:",
+            "        for i in range(words):",
+            "            tail_mask = _word_mask64(w - i * 64)",
+            "            c.wide_nba_val[off + i]  = sv[i] & tail_mask",
+            "            c.wide_nba_mask[off + i] = sm[i] & tail_mask",
+            "        c.nba_val[sid]  = <long long>c.wide_nba_val[off]",
+            "        c.nba_mask[sid] = <long long>c.wide_nba_mask[off]",
+            "    else:",
+            "        c.nba_val[sid]  = <long long>(sv[0] & <unsigned long long>wmask(w))",
             "        c.nba_mask[sid] = <long long>(sm[0] & <unsigned long long>wmask(w))",
             "    mark_nba(c, sid)",
             "    c.nba_pending   = 1",

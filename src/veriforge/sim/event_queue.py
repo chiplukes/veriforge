@@ -440,7 +440,7 @@ class SignalDictBase:  # cm:6c4a9f
         if sid is None:
             return default
         v, m, w = self._read_sid(sid)
-        return Value(v, width=w, mask=m)
+        return Value.raw(v, w, m)
 
     def __getitem__(self, name: str) -> Value:
         v = self.get(name)
@@ -463,7 +463,7 @@ class SignalDictBase:  # cm:6c4a9f
         """Yield (name, Value) pairs for all signals."""
         for name, sid in self._sig_map().items():
             v, m, w = self._read_sid(sid)
-            yield name, Value(v, width=w, mask=m)
+            yield name, Value.raw(v, w, m)
 
     def keys(self):
         return self._sig_map().keys()

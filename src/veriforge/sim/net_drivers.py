@@ -8,8 +8,8 @@ parent's own ``assign`` of the same wire). A net's value is the resolution of
 all of its drivers (IEEE 1364-2005 7.10, IEEE 1800-2017 6.6.1).
 
 :func:`resolve_net_drivers` rewrites the flattened module before the engines
-see it, so all four agree. ``Value`` has no z of its own (x and z share the
-mask), so a driver's z is found in the source instead:
+see it, so all four agree. A driver's z is found in the source (operators
+would turn a run-time z into x on the way):
 
 - a z digit of a literal (``4'b10zz``, ``'z``), also inside a concatenation;
 - the tri-state idiom ``c ? e : 'z`` (or ``c ? 'z : e``): the driver is on
@@ -20,7 +20,9 @@ mask), so a driver's z is found in the source instead:
 A bit with drivers on more than one assignment (z-only ones included) is
 resolved: bits driven by one driver take its value, bits driven by several
 the agreed value or x (``wand``/``triand``: AND, ``wor``/``trior``: OR),
-undriven bits x (``tri0``: 0, ``tri1``: 1). An ``inout`` port connection --
+undriven bits z (``tri0``: 0, ``tri1``: 1), picked bit by bit with a ``?:``
+so the z survives (above 256 bits, x). :func:`start_nets_floating` starts
+every net at z, so a bit nothing drives reads z. An ``inout`` port connection --
 the pair ``assign child = parent; assign parent = child`` flattening makes --
 is an alias: both sides are one net, with the drivers of each.
 
@@ -58,6 +60,7 @@ from veriforge.model.expressions import (
     UnaryOp,
 )
 from veriforge.model.nets import Net, NetKind
+from veriforge.model.statements import ProceduralContinuousAssign
 from veriforge.model.variables import Variable, VariableKind
 from veriforge.semantics import const_int, expr_width
 
@@ -117,8 +120,8 @@ class _Driver:
     """The tri-state idiom's condition (``c`` of ``c ? e : 'z``), or None."""
     alias: bool = False
     from_variable: bool = False
-    """Its value is a variable's bits (``assign bus = drv;``): an unknown
-    bit of it is taken as z, since a variable's z is stored as x."""
+    """Its value is a variable's bits (``assign bus = drv;``): it drives
+    only its bits that aren't z."""
 
 
 def resolve_net_drivers(module: Module) -> list[DriverConflict]:  # cm:3b6f0d
@@ -393,12 +396,15 @@ def _base_name(node: Expression, names: set[str], struct_signals) -> str | None:
 
 
 def _procedural_targets(module: Module, iter_nodes, base_name) -> set[str]:
-    """Signals some statement writes (not a net, or a forced one: left as is)."""
+    """Signals some statement writes. A ``force`` or ``release`` doesn't
+    count: it applies to nets."""
     out: set[str] = set()
     roots = [*module.always_blocks, *module.initial_blocks, *module.functions, *module.tasks]
     seen: set[int] = set()
     for root in roots:
         for node in iter_nodes(root, seen):
+            if isinstance(node, ProceduralContinuousAssign) and node.kind in ("force", "release"):
+                continue
             lhs = getattr(node, "lhs", None)
             if isinstance(lhs, Expression):
                 for target in lhs.parts if isinstance(lhs, Concatenation) else [lhs]:
@@ -787,12 +793,11 @@ def _generate(  # noqa: PLR0913
             )
         elif drv.from_variable and width <= _MAX_KNOWN_MASK:
             # (A test bench's `reg [7:0] drv = 'z; assign bus = drv;`: on
-            # where its bit is known. A genuine x there loses to another
-            # driver's 0/1 -- Value can't tell x from z.)
+            # where its bit isn't z; an x bit is a driven x.)
             enable_of[index] = fresh("nde")
             known = Concatenation(
                 [
-                    BinaryOp("!==", BitSelect(_ident(value_of[index]), Literal(k, width=32)), _literal("x"))
+                    BinaryOp("!==", BitSelect(_ident(value_of[index]), Literal(k, width=32)), _literal("z"))
                     for k in reversed(range(width))
                 ]
             )
@@ -839,6 +844,16 @@ def _generate(  # noqa: PLR0913
         resolved = fresh("nres")
         if acc is None:
             final: Expression = _literal(fill_digits)
+        elif width <= _MAX_KNOWN_MASK and set(fill_digits) != {"0"}:
+            # (Bit by bit, a ?: -- data movement keeps an undriven bit's z.)
+            names = []
+            for part, stem in ((acc[0], "nrv"), (acc[1], "nre")):
+                if not isinstance(part, Identifier):
+                    name = fresh(stem)
+                    out.append(ContinuousAssign(net(name, width), part))
+                    part = _ident(name)
+                names.append(part.name)
+            final = _select_fill(names[0], names[1], fill_digits)
         else:
             final = _finish(acc[0], acc[1], fill_digits)
         out.append(ContinuousAssign(net(resolved, width), final))
@@ -856,7 +871,7 @@ def _generate(  # noqa: PLR0913
 
 
 def _undriven_digit(kind: NetKind | None) -> str:
-    return str(_PULL_KINDS[kind]) if kind in _PULL_KINDS else "x"
+    return str(_PULL_KINDS[kind]) if kind in _PULL_KINDS else "z"
 
 
 def _combine(va, ea, vb, eb, width: int, kind: NetKind | None) -> Expression:
@@ -888,6 +903,87 @@ def _finish(v: Expression, e: Expression, fill_digits: str) -> Expression:
     if set(fill_digits) == {"0"}:
         return driven
     return BinaryOp("|", driven, BinaryOp("&", _literal(fill_digits), UnaryOp("~", copy.deepcopy(e))))
+
+
+def _select_fill(value: str, enable: str, fill_digits: str) -> Expression:
+    """``{enable[k] ? value[k] : fill[k], ...}`` (MSB first), a value bit where
+    its enable is on and the fill digit (``z``, or a pull's ``0``/``1``) where
+    it's off; an x enable merges the two (x unless both are z)."""
+    width = len(fill_digits)
+    bits: list[Expression] = []
+    for k in reversed(range(width)):
+        sel = Literal(k, width=32)
+        bits.append(
+            TernaryOp(
+                BitSelect(_ident(enable), sel),
+                BitSelect(_ident(value), copy.deepcopy(sel)),
+                _literal(fill_digits[width - 1 - k]),
+            )
+        )
+    return _concat(bits)
+
+
+def start_nets_floating(module: Module) -> None:  # cm:5e8b2d
+    """Give every plain net of *module* (flat) without an initial value a
+    ``'z`` one: a net bit nothing drives reads z (IEEE 1364-2005 4.6.1), on
+    every engine -- also a net the driver pass can't place bit by bit, a
+    typed net (`Variable.net_kind`), and a variable or ``logic`` only
+    continuous assignments write; a net array's elements too
+    (`starts_floating`). Not the test bench's inputs
+    (driven from Python), a ``trireg`` (it starts x), a supply or a real net."""
+    outside = {p.name for p in module.ports if p.direction.name != "OUTPUT"}
+    from .elaborate import _build_struct_env  # noqa: PLC0415
+    from .sv_functions import is_two_state, iter_nodes  # noqa: PLC0415
+
+    names = {*(n.name for n in module.nets), *(v.name for v in module.variables), *(p.name for p in module.ports)}
+    _, struct_signals = _build_struct_env(module)
+
+    def base_name(node: Expression) -> str | None:
+        return _base_name(node, names, struct_signals)
+
+    continuous = {
+        base_name(part)
+        for ca in module.continuous_assigns
+        for part in (ca.lhs.parts if isinstance(ca.lhs, Concatenation) else [ca.lhs])
+    }
+    procedural = _procedural_targets(module, iter_nodes, base_name)
+
+    def assign_only(name: str) -> bool:
+        return name in continuous and name not in procedural
+
+    for net in module.nets:
+        if (
+            net.initial_value is None
+            and net.name not in outside
+            and net.kind not in _SKIP_KINDS
+            # `logic` is a variable (the model keeps it as a net): Icarus
+            # makes it a net only when continuous assignments alone write it.
+            and (net.kind != NetKind.LOGIC or assign_only(net.name))
+            and getattr(net, "data_type", None) != "real"
+        ):
+            net.initial_value = Literal(0, original_text="'z", is_z=True)
+    # A typed net (`wire pair_t p;`), and a variable only continuous
+    # assignments write (`foo_s v;` connected to output ports: Icarus makes
+    # it a net).
+    for var in module.variables:
+        kind = getattr(var, "net_kind", None)
+        net_like = kind is not None or assign_only(var.name)
+        if (
+            net_like
+            and var.initial_value is None
+            and var.name not in outside
+            and kind not in _SKIP_KINDS
+            and var.kind in (VariableKind.LOGIC, VariableKind.REG)
+            and not is_two_state(var)
+        ):
+            var.initial_value = Literal(0, original_text="'z", is_z=True)
+
+
+def starts_floating(decl: Net | Variable) -> bool:
+    """Whether *decl*'s elements (a net array, or a variable array only
+    continuous assignments write) start at z: see `start_nets_floating`."""
+    iv = decl.initial_value
+    return isinstance(iv, Literal) and iv.is_z and iv.width is None
 
 
 def pull_value(ca: ContinuousAssign) -> int | None:  # cm:8c3d51

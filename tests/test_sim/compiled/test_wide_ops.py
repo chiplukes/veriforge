@@ -710,7 +710,7 @@ class TestWideUnifiedPhase1Extended:
         lines = self._scratch(cg, expr, dst_width=128)
         assert lines is not None
         joined = "\n".join(lines)
-        assert "wide_or" in joined
+        assert "wide_place" in joined  # (disjoint parts: bits copied, a z kept)
         assert "wide_shl" in joined
 
     def test_concat_zeros_slot_first(self):
@@ -729,7 +729,7 @@ class TestWideUnifiedPhase1Extended:
         assert "_sc0_m[0] = 0" in joined
 
     def test_concat_lsb_part_has_no_shift(self):
-        """The LSB (last Verilog part) is ORed in with no shift — no wide_shl before first wide_or."""
+        """The LSB (last Verilog part) is ORed in with no shift — no wide_shl before the first wide_place."""
         cg = self._cg(128)
         part_hi = RangeSelect(Identifier("a"), Literal(127, width=32), Literal(64, width=32))
         part_lo = RangeSelect(Identifier("a"), Literal(63, width=32), Literal(0, width=32))
@@ -737,8 +737,8 @@ class TestWideUnifiedPhase1Extended:
         lines = self._scratch(cg, expr, dst_width=128)
         assert lines is not None
         joined = "\n".join(lines)
-        # wide_or should appear before any wide_shl (LSB part is zero-offset)
-        first_or = joined.find("wide_or")
+        # wide_place should appear before any wide_shl (LSB part is zero-offset)
+        first_or = joined.find("wide_place")
         first_shl = joined.find("wide_shl")
         assert first_or != -1
         assert first_shl != -1

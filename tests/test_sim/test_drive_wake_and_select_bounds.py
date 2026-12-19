@@ -165,4 +165,6 @@ def test_wide_memory_continuous_select_with_x_then_driven_index(engine, sel, tmp
     sim.drive("din", (1 << rhs_w) - 1)
     sim.run(max_time=0)
     written = {"[bi]": 1 << 64, "[bi +: 2]": 1 << 64, "[bi -: 2]": 3 << 63}[sel]
-    assert sim.read("mem[0]") == Value(written, width=65, mask=((1 << 65) - 1) & ~written)
+    # A memory written only by `assign` is a net to Icarus: its other bits are z.
+    full = (1 << 65) - 1
+    assert sim.read("mem[0]") == Value.raw(full, 65, full & ~written)

@@ -192,6 +192,25 @@ x/z masks via `_emit_mask_expr()`. For ternary expressions (`cond ? a : b`),
 only the selected branch's mask propagates — preventing false X from unselected
 branches with uninitialized signals.
 
+### z: val 1 under the mask
+
+Every engine stores z apart from x: a masked bit is x with val 0 and z with
+val 1 (`Value.raw` keeps it; the plain `Value(val, mask=...)` constructor
+clears val under the mask, giving x). Operators produce x; data movement
+keeps the raw bits. reference, vm and vm-fast store and load raw bits
+everywhere. The compiled engine's operator code leaves junk val bits under
+the mask, so it keeps z only in the signals and memories that
+`z_values.z_capable_signals` finds (`CythonCodegen._scan_z_signals`:
+`_z_sids`, `_z_mems`). Stores into those keep raw bits with each operator
+result inside cleaned (`$__z2x`), z-sensitive readers (display, `===`, case,
+the `?:` merge) read raw only for expressions with a z-capable leaf, truth
+readers (an `if`/`for` condition, `&&`, `||`; vm-fast's `&&`/`||` too)
+clear val under the mask of such an expression, and
+`CompiledScheduler` reads other signals with val cleared. A net starts at z
+(`net_drivers.start_nets_floating` sets a `'z` initial value; a net array's
+elements start at z through `starts_floating`: `_mem_floating` on compiled).
+See [known issues](../developer/known_issues.md) for the limits.
+
 ### Bootstrap Guard
 
 Initial blocks and always-with-timing scheduling run only once (guarded by

@@ -17,7 +17,7 @@ from ..model.functions import FunctionDecl, TaskDecl
 from ..model.generate import GenerateCase, GenerateFor, GenerateIf, GenvarDecl
 from ..model.instances import DefParam, Instance
 from ..model.interface import Interface, Modport, ModportPort
-from ..model.nets import Net
+from ..model.nets import Net, NetKind
 from ..model.statements import ElaborationTask
 from ..model.package import ImportDecl, Package
 from ..model.primitives import Primitive
@@ -27,6 +27,7 @@ from ..model.assertions import AssertionItem
 from ..model.specify import SpecifyBlock
 from ..model.sv_types import ANONYMOUS_TYPE_PREFIX, TypedefDecl
 from ..model.variables import Variable, VariableKind
+from ._declarations import _net_kind_from_tree
 from ._assertions import ASSERTION_ITEM_NODES, extract_assertion_item
 from ._primitives import build_primitive
 from ._tree_utils import _loc_from_tree
@@ -952,7 +953,9 @@ def _typed_net_declaration(
         _append_optional(items.typedefs, typedef)
     else:
         variables = callbacks.extract_sv_type_declaration(decl, source_file)
+    net_kind = _net_kind_from_tree(node.children[0]) if isinstance(node.children[0], Tree) else NetKind.WIRE
     for var in variables:
+        var.net_kind = net_kind
         if var.initial_value is not None:
             items.continuous_assigns.append(
                 ContinuousAssign(lhs=Identifier(var.name), rhs=var.initial_value, loc=var.loc)

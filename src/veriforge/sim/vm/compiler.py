@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from veriforge.model.assignments import ContinuousAssign
 from veriforge.model.behavioral import AlwaysBlock, InitialBlock, SensitivityType
+from veriforge.sim.net_drivers import starts_floating
 from veriforge.model.expressions import (
     AssignmentPattern,
     BinaryOp,
@@ -460,8 +461,11 @@ class Compiler:  # cm:8c1e4a
         self._compile_always_blocks(module)
         self._compile_initial_blocks(module)
 
-    def _register_memory(self, name: str, elem_width: int, depth: int, *, two_state: bool = False) -> int:
-        """Register a memory array and return its mem_id."""
+    def _register_memory(
+        self, name: str, elem_width: int, depth: int, *, two_state: bool = False, floating: bool = False
+    ) -> int:
+        """Register a memory array and return its mem_id (its elements x; 0 if
+        *two_state*, z if *floating*: a net array)."""
         if name in self.mem_map:
             return self.mem_map[name]
         mid = self.mem_count
@@ -480,7 +484,7 @@ class Compiler:  # cm:8c1e4a
         # Initialize all elements to x
         wmask = (1 << elem_width) - 1
         for _ in range(depth):
-            self.mem_val.append(0)
+            self.mem_val.append(wmask if floating else 0)
             self.mem_mask.append(0 if two_state else wmask)  # a 2-state memory starts at 0
         return mid
 
@@ -706,7 +710,7 @@ class Compiler:  # cm:8c1e4a
                 if lsb != 0:
                     self._memory_bases[net.name] = lsb
                 depth, elem_width = _memory_shape(net.dimensions, width, senv, net.packed_dim_count)
-                self._register_memory(net.name, elem_width, depth)
+                self._register_memory(net.name, elem_width, depth, floating=starts_floating(net))
             else:
                 if lsb != 0:
                     self._signal_bases[net.name] = lsb
@@ -726,7 +730,9 @@ class Compiler:  # cm:8c1e4a
                 if lsb != 0:
                     self._memory_bases[var.name] = lsb
                 depth, elem_width = _memory_shape(var.dimensions, width, senv, var.packed_dim_count)
-                self._register_memory(var.name, elem_width, depth, two_state=is_two_state(var))
+                self._register_memory(
+                    var.name, elem_width, depth, two_state=is_two_state(var), floating=starts_floating(var)
+                )
             else:
                 if lsb != 0:
                     self._signal_bases[var.name] = lsb
@@ -1991,7 +1997,7 @@ class Compiler:  # cm:8c1e4a
                 pass
 
         if lit.is_x or lit.is_z:
-            return Value.x(width)
+            return Value.z(width) if lit.is_z else Value.x(width)
 
         if isinstance(lit.value, (int, float)):
             return Value(int(lit.value), width=width)

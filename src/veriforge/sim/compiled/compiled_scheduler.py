@@ -389,6 +389,8 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
         "_time",
         "_trace_hub",
         "_write_buffer",
+        "_z_mems",
+        "_z_sids",
         "ctx",
         "delta_limit",
         "display_output",
@@ -404,6 +406,8 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
         self._sig_widths: list[int] = []
         self._sig_signed: list[bool] = []
         self._mem_map: dict[str, int] = {}
+        self._z_sids: set[int] = set()  # signals that may hold z (CythonCodegen._scan_z_signals)
+        self._z_mems: set[int] = set()
         self._time: int = 0
         self._event_queue: list[TimedEvent] = []
         self._event_seq: int = 0
@@ -488,7 +492,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
         if source_files and get_env("NO_COMPILE_CACHE", "") != "1":
             elab_hash = _compute_elab_hash(module, source_files, delta_limit=self.delta_limit)
             cached = _load_elab_cache(self._compiler.cache_dir, elab_hash)
-            if cached is not None:
+            if cached is not None and "z_sids" in cached:
                 mod = self._compiler.load_cached(cached["keyed_name"])
                 if mod is not None:
                     log.info("Codegen cache hit for %s (hash %s)", module.name, elab_hash)
@@ -498,6 +502,8 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
                     self._sig_widths = cached["sig_widths"]
                     self._sig_signed = cached["sig_signed"]
                     self._mem_map = cached["mem_map"]
+                    self._z_sids = set(cached["z_sids"])
+                    self._z_mems = set(cached["z_mems"])
                     # Create a lightweight codegen metadata holder for _CompEvalContext
                     self._codegen = _CodegenMeta(
                         cached["signal_map"],
@@ -531,6 +537,8 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
         self._sig_widths = list(self._codegen.signal_widths)
         self._sig_signed = list(self._codegen.signal_signed)
         self._mem_map = dict(self._codegen.mem_map)
+        self._z_sids = set(self._codegen._z_sids)
+        self._z_mems = set(self._codegen._z_mems)
 
         # Save to codegen cache
         if elab_hash is not None:
@@ -548,6 +556,8 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
                     "mem_info": list(self._codegen.mem_info),
                     "n_sigs": self._codegen.n_sigs,
                     "n_mems": self._codegen.n_mems,
+                    "z_sids": sorted(self._z_sids),
+                    "z_mems": sorted(self._z_mems),
                 },
             )
 
@@ -591,7 +601,9 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
         self._sync_ref_ctx()
 
         # Create EvalContext wrapper for testbench signal access
-        self.ctx = _CompEvalContext(self._signal_map, self._sig_widths, self._sim, self._codegen)
+        self.ctx = _CompEvalContext(
+            self._signal_map, self._sig_widths, self._sim, self._codegen, self._z_sids, self._z_mems
+        )
 
         # Pre-compute per-coroutine sync name sets for targeted sync.
         # This avoids syncing all 273+ signals when a timing block only touches a few.
@@ -638,12 +650,19 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
             for name in names:
                 sid = self._signal_map.get(name)
                 if sid is not None:
-                    v, m = self._sim_read_signal(sid)
-                    ref_sigs[name] = Value(v, width=self._sig_widths[sid], mask=m)
+                    ref_sigs[name] = self._signal_value(sid)
         else:
             for name, sid in self._signal_map.items():
-                v, m = self._sim_read_signal(sid)
-                ref_sigs[name] = Value(v, width=self._sig_widths[sid], mask=m)
+                ref_sigs[name] = self._signal_value(sid)
+
+    def _signal_value(self, sid: int) -> Value:
+        """A signal's value: its raw bits when it may hold z (`_z_sids`),
+        else with val cleared under the mask (the compiled operators' code
+        leaves junk val bits there, which would read as z)."""
+        v, m = self._sim_read_signal(sid)
+        if sid in self._z_sids:
+            return Value.raw(v, self._sig_widths[sid], m)
+        return Value(v, width=self._sig_widths[sid], mask=m)
 
     def _sync_from_ref_ctx(self, names: set[str] | None = None) -> None:
         """Copy signal values from reference EvalContext → compiled sim.
@@ -660,6 +679,8 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
                     sid = self._signal_map.get(name)
                     if sid is not None:
                         old_v, old_m = self._sim_read_signal(sid)
+                        if sid not in self._z_sids:
+                            old_v &= ~old_m
                         if self._sig_widths[sid] > 64:
                             vv = v.val
                             vm = v.mask
@@ -673,6 +694,8 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
                 v = ref_sigs.get(name)
                 if v is not None:
                     old_v, old_m = self._sim_read_signal(sid)
+                    if sid not in self._z_sids:
+                        old_v &= ~old_m
                     if self._sig_widths[sid] > 64:
                         vv = v.val
                         vm = v.mask
@@ -696,7 +719,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
             mem_data: list[Value] = []
             for addr in range(depth):
                 v, m = self._sim.mem_read(mid, addr)
-                mem_data.append(Value(v, width=elem_w, mask=m))
+                mem_data.append(Value.raw(v, elem_w, m) if mid in self._z_mems else Value(v, width=elem_w, mask=m))
             self._ref_ctx._memories[name] = (mem_data, elem_w)
             self._ref_ctx._memory_names.add(name)
 
@@ -963,8 +986,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
         """Read a signal value.  Supports ``"MEM[idx]"`` syntax."""
         sid = self._signal_map.get(name)
         if sid is not None:
-            v, m = self._sim_read_signal(sid)
-            return Value(v, width=self._sig_widths[sid], mask=m)
+            return self._signal_value(sid)
         # Try memory array element: "MEM[idx]"
         if "[" in name and self._codegen is not None:
             bracket = name.index("[")
@@ -975,7 +997,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
                 idx = int(name[bracket + 1 : -1])
                 if 0 <= idx < depth:
                     v, m = self._sim.mem_read(mid, idx)
-                    return Value(v, width=ew, mask=m)
+                    return Value.raw(v, ew, m) if mid in self._z_mems else Value(v, width=ew, mask=m)
         elif self._codegen is not None:
             # Whole-array reference (no index at all): a 2-D packed array
             # read as a single flat vector -- the mirror of the
@@ -986,9 +1008,11 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
                 if depth == 0:
                     return Value.x(0)
                 elems = [self._sim.mem_read(mid, idx) for idx in range(depth)]
-                result = Value(elems[-1][0], width=ew, mask=elems[-1][1])
+                if mid not in self._z_mems:
+                    elems = [(v & ~m, m) for v, m in elems]
+                result = Value.raw(elems[-1][0], ew, elems[-1][1])
                 for v, m in reversed(elems[:-1]):
-                    result = result.concat(Value(v, width=ew, mask=m))
+                    result = result.concat(Value.raw(v, ew, m))
                 return result
         if "." in name and self._ref_ctx is not None and self._ref_evaluator is not None:
             self._sync_ref_ctx()
@@ -1550,14 +1574,24 @@ class _CompEvalContext:
     as a dict. This wrapper translates dict operations to compiled sim calls.
     """
 
-    __slots__ = ("_codegen", "_sig_widths", "_signal_map", "_signals", "_sim")
+    __slots__ = ("_codegen", "_sig_widths", "_signal_map", "_signals", "_sim", "_z_mems", "_z_sids")
 
-    def __init__(self, signal_map: dict[str, int], sig_widths: list[int], sim, codegen=None) -> None:
+    def __init__(  # noqa: PLR0913
+        self,
+        signal_map: dict[str, int],
+        sig_widths: list[int],
+        sim,
+        codegen=None,
+        z_sids: set[int] | None = None,
+        z_mems: set[int] | None = None,
+    ) -> None:
         self._signal_map = signal_map
         self._sig_widths = sig_widths
         self._sim = sim
         self._codegen = codegen
-        self._signals = _CompSignalDict(signal_map, sig_widths, sim)
+        self._z_sids = z_sids or set()  # (see CompiledScheduler._signal_value)
+        self._z_mems = z_mems or set()
+        self._signals = _CompSignalDict(signal_map, sig_widths, sim, self._z_sids)
 
     def read_signal(self, name: str) -> Value:
         sid = self._signal_map.get(name)
@@ -1566,7 +1600,9 @@ class _CompEvalContext:
                 v, m = self._sim.read_wide(sid)
             else:
                 v, m = self._sim.read(sid)
-            return Value(v, width=self._sig_widths[sid], mask=m)
+            if sid not in self._z_sids:
+                v &= ~m
+            return Value.raw(v, self._sig_widths[sid], m)
         # Try memory array element: "MEM[idx]"
         if "[" in name and self._codegen is not None:
             bracket = name.index("[")
@@ -1577,7 +1613,7 @@ class _CompEvalContext:
                 idx = int(name[bracket + 1 : -1])
                 if 0 <= idx < depth:
                     v, m = self._sim.mem_read(mid, idx)
-                    return Value(v, width=ew, mask=m)
+                    return Value.raw(v, ew, m) if mid in self._z_mems else Value(v, width=ew, mask=m)
         return Value.x(1)
 
     def write_signal(self, name: str, value: Value) -> None:
@@ -1611,12 +1647,13 @@ class _CompSignalDict(SignalDictBase):
     validation harnesses that access ``sched.ctx._signals``.
     """
 
-    __slots__ = ("_sig_widths", "_signal_map", "_sim")
+    __slots__ = ("_sig_widths", "_signal_map", "_sim", "_z_sids")
 
-    def __init__(self, signal_map: dict[str, int], sig_widths: list[int], sim) -> None:
+    def __init__(self, signal_map: dict[str, int], sig_widths: list[int], sim, z_sids: set[int] | None = None) -> None:
         self._signal_map = signal_map
         self._sig_widths = sig_widths
         self._sim = sim
+        self._z_sids = z_sids or set()  # (see CompiledScheduler._signal_value)
 
     def _sig_map(self) -> dict[str, int]:
         return self._signal_map
@@ -1626,6 +1663,8 @@ class _CompSignalDict(SignalDictBase):
             v, m = self._sim.read_wide(sid)
         else:
             v, m = self._sim.read(sid)
+        if sid not in self._z_sids:
+            v &= ~m
         return (v, m, self._sig_widths[sid])
 
     def _write_sid(self, sid: int, val: int, mask: int) -> None:

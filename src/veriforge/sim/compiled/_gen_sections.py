@@ -2571,7 +2571,9 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
                     lines.append(
                         f"                    c.mem_{mid}_val[{addr_expr}] ="
                         f" (c.mem_{mid}_val[{addr_expr}] & ~_rmr_mask)"
-                        f" | (((c.nba_mem_range_val[i] & ~c.nba_mem_range_mask[i]) << _rmr_lsb) & _rmr_mask)"
+                        # (a memory that may hold z keeps val under the mask)
+                        f" | (((c.nba_mem_range_val[i]{'' if mid in self._z_mems else ' & ~c.nba_mem_range_mask[i]'})"
+                        " << _rmr_lsb) & _rmr_mask)"
                     )
                     lines.append(
                         f"                    c.mem_{mid}_mask[{addr_expr}] ="
@@ -3173,7 +3175,12 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
             if elem_w > _WORD_BITS:
                 words = self._mem_words(mid)
                 lines.append(f"        for i in range({depth * words}):")
-                lines.append(f"            self.ctx.wide_mem_{mid}_val[i] = 0")
+                if mid in self._mem_floating:  # (z: val = mask)
+                    lines.append(
+                        f"            self.ctx.wide_mem_{mid}_val[i] = _word_mask64(MEM_{mid}_WIDTH - ((i % MEM_{mid}_WORDS) * 64))"
+                    )
+                else:
+                    lines.append(f"            self.ctx.wide_mem_{mid}_val[i] = 0")
                 if mid in self._mem_two_state:
                     lines.append(f"            self.ctx.wide_mem_{mid}_mask[i] = 0")  # 2-state
                 else:
@@ -3192,7 +3199,8 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
                 lines.append(f"            self.ctx.wide_mem_{mid}_snap_mask[i] = self.ctx.wide_mem_{mid}_mask[i]")
             else:
                 lines.append(f"        for i in range({depth}):")
-                lines.append(f"            self.ctx.mem_{mid}_val[i] = 0")
+                mem_val = f"wmask(MEM_{mid}_WIDTH)" if mid in self._mem_floating else "0"  # (z: val = mask)
+                lines.append(f"            self.ctx.mem_{mid}_val[i] = {mem_val}")
                 mem_mask = "0" if mid in self._mem_two_state else f"wmask(MEM_{mid}_WIDTH)"  # 2-state: 0
                 lines.append(f"            self.ctx.mem_{mid}_mask[i] = {mem_mask}")
                 lines.append(f"            self.ctx.mem_{mid}_snap_val[i] = 0")

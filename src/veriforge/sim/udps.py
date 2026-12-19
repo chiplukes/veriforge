@@ -7,7 +7,7 @@ one-bit wire (``__vf_udpN_iK``, the terminal's LSB), then:
 
 - a combinational UDP is ``assign out = row1 ? v1 : row2 ? v2 : ... : 1'bx``,
   each row's condition the inputs' ``=== 1'b0``/``=== 1'b1``/``=== 1'bx``
-  (``b``: ``!== 1'bx``; ``?``: any);
+  (``x`` also ``=== 1'bz``; ``b``: ``=== 1'b0 || === 1'b1``; ``?``: any);
 - a sequential one keeps its state in ``reg __vf_udpN_q`` (its ``initial``
   value, else x) and each input's last value in ``reg __vf_udpN_pK``, updated
   by ``always @(i0 or i1 ...)``: for each input that changed, in order, one
@@ -17,7 +17,7 @@ one-bit wire (``__vf_udpN_iK``, the terminal's LSB), then:
 
 The instance's delay (``#(rise, fall)``) is the output assignment's, and its
 x a driven x, as a gate's. Strengths aren't modeled. A z input reads as x
-(x and z share one representation; IEEE 1364 also reads it as x).
+(IEEE 1364 8.1.4): a row's ``x`` matches x or z.
 """
 
 from __future__ import annotations
@@ -67,6 +67,8 @@ def _edge_pairs(symbol: str) -> list[tuple[str, str]]:
 def _bit(digit: str) -> Literal:
     if digit == "x":
         return Literal("x", width=1, base="b", is_x=True, original_text="1'bx")
+    if digit == "z":
+        return Literal("z", width=1, base="b", is_z=True, original_text="1'bz")
     return Literal(int(digit), width=1, base="b", original_text=f"1'b{digit}")
 
 
@@ -81,7 +83,13 @@ def _match(symbol: str, name: str) -> Expression | None:
     if symbol == "?":
         return None
     if symbol == "b":
-        return BinaryOp("!==", Identifier(name), _bit("x"))
+        return BinaryOp(
+            "||", BinaryOp("===", Identifier(name), _bit("0")), BinaryOp("===", Identifier(name), _bit("1"))
+        )
+    if symbol == "x":  # (a z input reads as x)
+        return BinaryOp(
+            "||", BinaryOp("===", Identifier(name), _bit("x")), BinaryOp("===", Identifier(name), _bit("z"))
+        )
     return BinaryOp("===", Identifier(name), _bit(symbol))
 
 

@@ -6205,7 +6205,7 @@ cdef inline void _whole_stage_const_word(SimCtx *c, int dst_sid, unsigned long l
     mark_nba(c, dst_sid)
     c.nba_pending = 1
 
-cdef inline void _whole_stage_insert_word(SimCtx *c, int dst_sid, int lsb, int width, unsigned long long word_v, unsigned long long word_m) noexcept nogil:
+cdef inline void _whole_stage_insert_word_impl(SimCtx *c, int dst_sid, int lsb, int width, unsigned long long word_v, unsigned long long word_m, bint raw) noexcept nogil:
     cdef int remaining = width
     cdef int src_shift = 0
     cdef int bit = lsb
@@ -6243,7 +6243,7 @@ cdef inline void _whole_stage_insert_word(SimCtx *c, int dst_sid, int lsb, int w
         chunk = remaining if remaining < (64 - word_shift) else (64 - word_shift)
         chunk_mask = _word_mask64(chunk)
         clear_mask = ~(chunk_mask << word_shift)
-        out_v = (((word_v >> src_shift) & chunk_mask) & ~((word_m >> src_shift) & chunk_mask)) << word_shift
+        out_v = (((word_v >> src_shift) & chunk_mask) & (~<unsigned long long>0 if raw else ~((word_m >> src_shift) & chunk_mask))) << word_shift
         out_m = (((word_m >> src_shift) & chunk_mask)) << word_shift
         if c.wide_words[dst_sid] > 0:
             dst_offset = c.wide_offset[dst_sid] + word_idx
@@ -6264,6 +6264,13 @@ cdef inline void _whole_stage_insert_word(SimCtx *c, int dst_sid, int lsb, int w
         c.nba_mask[dst_sid] = <long long>c.wide_nba_mask[c.wide_offset[dst_sid]]
     mark_nba(c, dst_sid)
     c.nba_pending = 1
+
+cdef inline void _whole_stage_insert_word(SimCtx *c, int dst_sid, int lsb, int width, unsigned long long word_v, unsigned long long word_m) noexcept nogil:
+    _whole_stage_insert_word_impl(c, dst_sid, lsb, width, word_v, word_m, 0)
+
+cdef inline void _whole_stage_insert_word_raw(SimCtx *c, int dst_sid, int lsb, int width, unsigned long long word_v, unsigned long long word_m) noexcept nogil:
+    # (Keeps val bits under the mask: z. See _emit_z_store_lines.)
+    _whole_stage_insert_word_impl(c, dst_sid, lsb, width, word_v, word_m, 1)
 
 cdef inline void _whole_stage_repeat_word(SimCtx *c, int dst_sid, unsigned long long word_v, unsigned long long word_m, int elem_width, int count) noexcept nogil:
     cdef int i
@@ -6428,7 +6435,7 @@ cdef inline void _whole_assign_insert_signal_slice(SimCtx *c, int dst_sid, int d
         _whole_assign_insert_word(c, dst_sid, dst_lsb + src_bit, chunk, word_v, word_m)
         src_bit += chunk
 
-cdef inline void _whole_assign_insert_word(SimCtx *c, int dst_sid, int lsb, int width, unsigned long long word_v, unsigned long long word_m) noexcept nogil:
+cdef inline void _whole_assign_insert_word_impl(SimCtx *c, int dst_sid, int lsb, int width, unsigned long long word_v, unsigned long long word_m, bint raw) noexcept nogil:
     cdef int remaining = width
     cdef int src_shift = 0
     cdef int bit = lsb
@@ -6456,7 +6463,7 @@ cdef inline void _whole_assign_insert_word(SimCtx *c, int dst_sid, int lsb, int 
         chunk = remaining if remaining < (64 - word_shift) else (64 - word_shift)
         chunk_mask = _word_mask64(chunk)
         clear_mask = ~(chunk_mask << word_shift)
-        out_v = (((word_v >> src_shift) & chunk_mask) & ~((word_m >> src_shift) & chunk_mask)) << word_shift
+        out_v = (((word_v >> src_shift) & chunk_mask) & (~<unsigned long long>0 if raw else ~((word_m >> src_shift) & chunk_mask))) << word_shift
         out_m = (((word_m >> src_shift) & chunk_mask)) << word_shift
         if c.wide_words[dst_sid] > 0:
             dst_offset = c.wide_offset[dst_sid] + word_idx
@@ -6485,6 +6492,13 @@ cdef inline void _whole_assign_insert_word(SimCtx *c, int dst_sid, int lsb, int 
         c.mask[dst_sid] = <long long>c.wide_mask[c.wide_offset[dst_sid]]
     if changed:
         mark_dirty(c, dst_sid)
+
+cdef inline void _whole_assign_insert_word(SimCtx *c, int dst_sid, int lsb, int width, unsigned long long word_v, unsigned long long word_m) noexcept nogil:
+    _whole_assign_insert_word_impl(c, dst_sid, lsb, width, word_v, word_m, 0)
+
+cdef inline void _whole_assign_insert_word_raw(SimCtx *c, int dst_sid, int lsb, int width, unsigned long long word_v, unsigned long long word_m) noexcept nogil:
+    # (Keeps val bits under the mask: z. See _emit_z_store_lines.)
+    _whole_assign_insert_word_impl(c, dst_sid, lsb, width, word_v, word_m, 1)
 
 cdef inline void _whole_stage_slice_width_signal(SimCtx *c, int dst_sid, int src_sid, int lsb, int src_width) noexcept nogil:
     cdef int dst_words = c.wide_words[dst_sid]

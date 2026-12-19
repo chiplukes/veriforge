@@ -10,7 +10,9 @@ the module that holds it, before its instances are inlined:
 - ``buf``/``not`` ``(out, ..., in)``: one ``assign`` per output;
 - ``bufif0``/``bufif1``/``notif0``/``notif1`` ``(out, in, ctrl)``: the
   tri-state idiom ``ctrl ? in : 1'bz``, which `net_drivers` resolves against
-  the net's other drivers (a control of x gives x: L and H aren't modeled);
+  the net's other drivers (a control of x gives x: L and H aren't modeled).
+  A gate drives a z input as x: ``buf``'s and ``bufif``'s input is
+  ``in | 1'b0``;
 - ``pullup``/``pulldown`` ``(net, ...)``: ``assign net = __vf_pull1;``
   (``__vf_pull0``), which `resolve_net_drivers` takes for the value of those
   bits (a whole net or a select) while every other driver is off.
@@ -178,6 +180,12 @@ def _bit(digit: str) -> Literal:
     return Literal(int(digit), width=1, base="b", original_text=f"1'b{digit}")
 
 
+def _driven(source: Expression, gate: Instance) -> Expression:
+    """*source* as a gate drives it: ``source | 1'b0``, a z input x (``buf``
+    of z is x; a copy would pass the z on)."""
+    return BinaryOp("|", copy.deepcopy(source), _bit("0"), loc=gate.loc)
+
+
 def _assigns(gate: Instance, terminals: list[Expression]) -> list[ContinuousAssign]:
     from .net_drivers import GATE_OUTPUT_ATTR  # noqa: PLC0415
 
@@ -191,12 +199,12 @@ def _assigns(gate: Instance, terminals: list[Expression]) -> list[ContinuousAssi
     elif kind in _N_OUTPUT:
         source = terminals[-1]
         pairs = [
-            (target, UnaryOp("~", copy.deepcopy(source), loc=gate.loc) if invert else copy.deepcopy(source))
+            (target, UnaryOp("~", copy.deepcopy(source), loc=gate.loc) if invert else _driven(source, gate))
             for target in terminals[:-1]
         ]
     else:  # (bufif0/1, notif0/1)
         target, data, control = terminals
-        value: Expression = UnaryOp("~", data, loc=gate.loc) if invert else data
+        value: Expression = UnaryOp("~", data, loc=gate.loc) if invert else _driven(data, gate)
         on, off = (value, _bit("z")) if kind.endswith("1") else (_bit("z"), value)
         pairs = [(target, TernaryOp(control, on, off, loc=gate.loc))]
     strength = gate.strength or []

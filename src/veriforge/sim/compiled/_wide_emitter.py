@@ -34,6 +34,7 @@ from veriforge.sim.compiled._codegen_utils import (
     _REDUCTION_OPS,
 )
 from veriforge.sim.value import Value
+from veriforge.sim.z_values import Z_TO_X_CALL, strip_z_to_x
 
 
 # cm:901398
@@ -285,7 +286,10 @@ class _WideEmitterMixin:
         is_nba: bool,
         track_change: bool,
     ) -> list[str]:
+        """A whole-element write of a narrow memory; val bits under the mask
+        are kept (z) when the memory may hold z (`_z_mems`), else cleared."""
         pad = "    " * indent
+        raw = mid in self._z_mems
         if is_nba:
             return [
                 f"{pad}c.nba_mem_range_mid[c.nba_mem_range_count] = {mid}",
@@ -303,7 +307,7 @@ class _WideEmitterMixin:
                 f"{pad}cdef long long idx = ({idx_expr})",
                 f"{pad}cdef long long rval = ({rhs_val_expr}) & wmask({elem_w})",
                 f"{pad}cdef long long rmask = ({rhs_mask_expr}) & wmask({elem_w})",
-                f"{pad}rval = rval & ~rmask",
+                *([] if raw else [f"{pad}rval = rval & ~rmask"]),
                 f"{pad}if c.mem_{mid}_val[idx] != rval or c.mem_{mid}_mask[idx] != rmask:",
                 f"{pad}    c.mem_{mid}_val[idx] = rval",
                 f"{pad}    c.mem_{mid}_mask[idx] = rmask",
@@ -313,7 +317,9 @@ class _WideEmitterMixin:
 
         return [
             f"{pad}_mwi = ({idx_expr})",
-            f"{pad}_mwv = (({rhs_val_expr}) & ~({rhs_mask_expr})) & wmask({elem_w})",
+            f"{pad}_mwv = ({rhs_val_expr}) & wmask({elem_w})"
+            if raw
+            else f"{pad}_mwv = (({rhs_val_expr}) & ~({rhs_mask_expr})) & wmask({elem_w})",
             f"{pad}_mwm = ({rhs_mask_expr}) & wmask({elem_w})",
             f"{pad}if c.mem_{mid}_val[_mwi] != _mwv or c.mem_{mid}_mask[_mwi] != _mwm:",
             f"{pad}    c.mem_{mid}_val[_mwi] = _mwv",
@@ -399,7 +405,7 @@ class _WideEmitterMixin:
                 f"{pad}    c.nba_mem_range_addr[c.nba_mem_range_count] = ({idx_expr})",
                 f"{pad}    c.nba_mem_range_msb[c.nba_mem_range_count] = ({bit_expr})",
                 f"{pad}    c.nba_mem_range_lsb[c.nba_mem_range_count] = ({bit_expr})",
-                f"{pad}    c.nba_mem_range_val[c.nba_mem_range_count] = ({rhs_val_expr}) & 1",
+                f"{pad}    c.nba_mem_range_val[c.nba_mem_range_count] = ({rhs_val_expr}) & ~({rhs_mask_expr}) & 1",
                 f"{pad}    c.nba_mem_range_mask[c.nba_mem_range_count] = ({rhs_mask_expr}) & 1",
                 f"{pad}    _nba_mem_push(c)",
                 f"{pad}    c.nba_pending = 1",
@@ -3731,8 +3737,8 @@ class _WideEmitterMixin:
             mask_int = value.mask
         elif (hasattr(expr, "is_x") and expr.is_x) or (hasattr(expr, "is_z") and expr.is_z):
             lit_w = expr.width or 32
-            val_int = 0
             mask_int = (1 << lit_w) - 1
+            val_int = mask_int if getattr(expr, "is_z", False) else 0  # (z: val 1 under the mask)
         else:
             if isinstance(expr.value, (int, float)):
                 val_int = int(expr.value)
@@ -3968,7 +3974,7 @@ class _WideEmitterMixin:
                 # `q[99:70] = '0;` into a wide signal used to stop the build
                 # with "RHS shape not yet supported".
                 full = (1 << dst_width) - 1
-                val_int = full if fill == "'1" else 0
+                val_int = full if fill in ("'1", "'z") else 0  # (z: val 1 under the mask)
                 mask_int = full if fill in ("'x", "'z") else 0
                 lines = []
                 for wi in range(n_words):
@@ -3984,9 +3990,10 @@ class _WideEmitterMixin:
                 return None
             val_words, mask_words = words
             if Value.is_unsized_xz_literal(expr.original_text):
-                # x-extends to the context width (see is_unsized_xz_literal).
-                fill = Value(0, width=32).xz_fill_to(dst_width).mask
-                mask_words = [m | ((fill >> (wi * 64)) & 0xFFFF_FFFF_FFFF_FFFF) for wi, m in enumerate(mask_words)]
+                # x/z-extends to the context width (see is_unsized_xz_literal).
+                ext = Value.from_verilog(expr.original_text).xz_fill_to(dst_width)
+                val_words = [(ext.val >> (wi * 64)) & 0xFFFF_FFFF_FFFF_FFFF for wi in range(n_words)]
+                mask_words = [(ext.mask >> (wi * 64)) & 0xFFFF_FFFF_FFFF_FFFF for wi in range(n_words)]
             lines: list[str] = []
             for wi in range(n_words):
                 lines.append(f"{pad}_sc{slot}_v[{wi}] = {_cy_u64_hex(val_words[wi])}")
@@ -4988,6 +4995,13 @@ class _WideEmitterMixin:
                 )
                 left_expr = expr.left.arguments[0] if left_is_signed_call else expr.left
                 right_expr = expr.right.arguments[0] if right_is_signed_call else expr.right
+                clean_sides: tuple[bool, bool] = (False, False)
+                if op in ("===", "!=="):
+                    # (Each side raw where it may carry z, else val cleared
+                    # under the mask; `wide_case_eq` compares val in full.)
+                    left_expr, l_clean = self._z_read_expr(left_expr)
+                    right_expr, r_clean = self._z_read_expr(right_expr)
+                    clean_sides = (l_clean, r_clean)
                 lslot = self._alloc_scratch()
                 rslot = self._alloc_scratch()
                 lw = self._expr_width(left_expr)
@@ -5044,6 +5058,9 @@ class _WideEmitterMixin:
                     self._free_scratch(lslot, rslot)
                     return None
                 lines = llines + rlines
+                for side_slot, side_clean in zip((lslot, rslot), clean_sides, strict=True):
+                    if side_clean:
+                        lines += [f"{pad}_sc{side_slot}_v[{i}] &= ~_sc{side_slot}_m[{i}]" for i in range(n_operands)]
                 a_slot, b_slot = (rslot, lslot) if swap else (lslot, rslot)
                 if use_signed:
                     signed_prim = prim + "_signed"
@@ -5288,10 +5305,14 @@ class _WideEmitterMixin:
             if (ctx_w + 63) // 64 > n_words:
                 ctx_w = dst_width
             t_signed_override = (
-                None if isinstance(expr.true_expr, BinaryOp) and expr.true_expr.op in ("+", "-", "*") else own_signed
+                None
+                if isinstance(b := strip_z_to_x(expr.true_expr), BinaryOp) and b.op in ("+", "-", "*")
+                else own_signed
             )
             f_signed_override = (
-                None if isinstance(expr.false_expr, BinaryOp) and expr.false_expr.op in ("+", "-", "*") else own_signed
+                None
+                if isinstance(b := strip_z_to_x(expr.false_expr), BinaryOp) and b.op in ("+", "-", "*")
+                else own_signed
             )
             tlines = self._emit_wide_expr_to_scratch(
                 expr.true_expr, tslot, n_words, ctx_w, indent, signed_override=t_signed_override
@@ -5504,7 +5525,7 @@ class _WideEmitterMixin:
                 )
                 if out_pos == 0:
                     lines.append(
-                        f"{pad}wide_or(_sc{slot}_v, _sc{slot}_m,"
+                        f"{pad}wide_place(_sc{slot}_v, _sc{slot}_m,"
                         f" _sc{slot}_v, _sc{slot}_m,"
                         f" _sc{cslot}_v, _sc{cslot}_m, {n_words}, {dst_width})"
                     )
@@ -5516,7 +5537,7 @@ class _WideEmitterMixin:
                         f" {out_pos}, {n_words}, {dst_width})"
                     )
                     lines.append(
-                        f"{pad}wide_or(_sc{slot}_v, _sc{slot}_m,"
+                        f"{pad}wide_place(_sc{slot}_v, _sc{slot}_m,"
                         f" _sc{slot}_v, _sc{slot}_m,"
                         f" _sc{tmpslot}_v, _sc{tmpslot}_m, {n_words}, {dst_width})"
                     )
@@ -5559,7 +5580,7 @@ class _WideEmitterMixin:
                 if bit_offset == 0:
                     # First (LSB) part — no shift; OR into zeroed slot
                     lines.append(
-                        f"{pad}wide_or(_sc{slot}_v, _sc{slot}_m,"
+                        f"{pad}wide_place(_sc{slot}_v, _sc{slot}_m,"
                         f" _sc{slot}_v, _sc{slot}_m,"
                         f" _sc{pslot}_v, _sc{pslot}_m, {n_words}, {dst_width})"
                     )
@@ -5572,7 +5593,7 @@ class _WideEmitterMixin:
                         f" {bit_offset}, {n_words}, {dst_width})"
                     )
                     lines.append(
-                        f"{pad}wide_or(_sc{slot}_v, _sc{slot}_m,"
+                        f"{pad}wide_place(_sc{slot}_v, _sc{slot}_m,"
                         f" _sc{slot}_v, _sc{slot}_m,"
                         f" _sc{tmpslot}_v, _sc{tmpslot}_m, {n_words}, {dst_width})"
                     )
@@ -5626,8 +5647,9 @@ class _WideEmitterMixin:
         # narrower Identifier operand -- otherwise transparent) ──
         if et is FunctionCall:
             fname = expr.name.lower()
-            if fname == "$__2state" and len(expr.arguments) == 1:
-                # Assignment to a 2-state variable: transparent, then x/z -> 0.
+            if fname in {"$__2state", Z_TO_X_CALL} and len(expr.arguments) == 1:
+                # Assignment to a 2-state variable: transparent, then x/z ->
+                # 0. (`Z_TO_X_CALL`: keeps the mask, clears val under it.)
                 lines = self._emit_wide_expr_to_scratch(
                     expr.arguments[0], slot, n_words, dst_width, indent, signed_override=signed_override
                 )
@@ -5635,7 +5657,8 @@ class _WideEmitterMixin:
                     return None
                 for i in range(n_words):
                     lines.append(f"{pad}_sc{slot}_v[{i}] &= ~_sc{slot}_m[{i}]")
-                    lines.append(f"{pad}_sc{slot}_m[{i}] = 0")
+                    if fname == "$__2state":
+                        lines.append(f"{pad}_sc{slot}_m[{i}] = 0")
                 return lines
             if fname in {"$signed", "$unsigned"} and len(expr.arguments) == 1:
                 # $signed/$unsigned are themselves SELF-DETERMINED (IEEE
@@ -5921,8 +5944,10 @@ class _WideEmitterMixin:
         indent: int,
         *,
         is_nba: bool,
+        raw: bool = False,
     ) -> list[str] | None:
-        """Emit a wide assignment via the new recursive scratch-space emitter.
+        """Emit a wide assignment via the new recursive scratch-space emitter
+        (*raw*: keep val bits under the mask, z; see `_emit_z_store_lines`).
 
         Returns None if this assignment is not yet handled by the new path —
         the caller falls through to the existing wide pattern matchers.
@@ -5979,10 +6004,11 @@ class _WideEmitterMixin:
 
         pad = "    " * indent
         lines = [f"{pad}{t}" for t in et_pending] + lines
+        suffix = "_raw" if raw else ""
         if is_nba:
-            lines.append(f"{pad}wide_stage_signal(c, {dst_sid}, _sc{slot}_v, _sc{slot}_m, {n_words})")
+            lines.append(f"{pad}wide_stage_signal{suffix}(c, {dst_sid}, _sc{slot}_v, _sc{slot}_m, {n_words})")
         else:
-            lines.append(f"{pad}wide_store_signal(c, {dst_sid}, _sc{slot}_v, _sc{slot}_m, {n_words})")
+            lines.append(f"{pad}wide_store_signal{suffix}(c, {dst_sid}, _sc{slot}_v, _sc{slot}_m, {n_words})")
 
         self._reset_scratch()
         return lines

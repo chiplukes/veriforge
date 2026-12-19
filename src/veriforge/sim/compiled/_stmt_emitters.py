@@ -47,6 +47,7 @@ from veriforge.model.statements import (
 from veriforge.sim.display_format import REAL_ALT_FLAG, REAL_FLAG, SIGNED_FLAG
 from veriforge.sim.severity import severity_display
 from veriforge.sim.sv_functions import output_start
+from veriforge.sim.z_values import isolate_operators
 from veriforge.sim.compiled._codegen_utils import (
     _WORD_BITS,
     _PROCESS_LOOP_LIMIT,
@@ -543,6 +544,10 @@ class _StmtEmittersMixin:
                     "not a module signal or local loop variable."
                 )
             lhs_w = self._signal_widths[sid]
+            if sid in self._z_sids and self._resolve_struct_access(name) is None:
+                lines = self._emit_z_store_lines(sid, rhs, indent, is_nba=is_nba)
+                if lines is not None:
+                    return lines
             if isinstance(rhs, Identifier):
                 lines = self._emit_wide_signal_copy_lines(sid, rhs, indent=indent, is_nba=is_nba)
                 if lines is not None:
@@ -733,6 +738,9 @@ class _StmtEmittersMixin:
                 sig_base = self._signal_bases.get(self._identifier_name(lhs.target), 0)
                 if sig_base != 0:
                     idx = f"(({idx}) - {sig_base})"
+                raw = sid in self._z_sids  # (keep a z: see _emit_z_store_lines)
+                if raw:
+                    rhs = isolate_operators(rhs)
                 setup, rhs_val, rhs_mask = self._emit_rhs_low_word(rhs, 1, indent)
                 if lhs_w > _WORD_BITS:
                     helper = "_whole_stage_insert_word" if is_nba else "_whole_assign_insert_word"
@@ -757,6 +765,7 @@ class _StmtEmittersMixin:
                         "_rmw_msb",
                         pad + "    ",
                         is_nba,
+                        raw=raw,
                     ),
                 ]
             raise NotImplementedError(
@@ -839,6 +848,40 @@ class _StmtEmittersMixin:
         raise NotImplementedError(
             f"Compiled engine does not support LHS type {lhs_type.__name__!r}. Use engine='vm' for this construct."
         )
+
+    def _emit_z_store_lines(self, sid: int, rhs: Expression, indent: int, *, is_nba: bool) -> list[str] | None:
+        """A whole-signal store into a signal that may hold z (`_z_sids`):
+        the raw bits of data movement, with val cleared under the mask for
+        each operator result in it (`isolate_operators`), so a z survives as
+        it does on the other engines. None: not handled (the caller's own
+        paths store x for z)."""
+        pad = "    " * indent
+        rhs = isolate_operators(rhs)
+        w = self._signal_widths[sid]
+        if w > _WORD_BITS or self._rhs_needs_wide_eval(rhs):
+            return self._emit_wide_lhs_write_new(sid, rhs, indent, is_nba=is_nba, raw=True)
+        with self._fresh_expression_scope() as pending:
+            val = self._emit_expr(rhs, w)
+            mask = self._emit_mask_expr(rhs, w)
+        lines = [f"{pad}{t}" for t in pending]
+        if is_nba:
+            return [
+                *lines,
+                f"{pad}c.nba_val[{sid}] = ({val}) & wmask({w})",
+                f"{pad}c.nba_mask[{sid}] = ({mask}) & wmask({w})",
+                f"{pad}mark_nba(c, {sid})",
+                f"{pad}c.nba_pending = 1",
+            ]
+        n = self._next_temp_index()
+        return [
+            *lines,
+            f"{pad}cdef long long _zv{n} = ({val}) & wmask({w})",
+            f"{pad}cdef long long _zm{n} = ({mask}) & wmask({w})",
+            f"{pad}if _zv{n} != c.val[{sid}] or _zm{n} != c.mask[{sid}]:",
+            f"{pad}    c.val[{sid}] = _zv{n}",
+            f"{pad}    c.mask[{sid}] = _zm{n}",
+            f"{pad}    mark_dirty(c, {sid})",
+        ]
 
     def _emit_range_write(  # noqa: PLR0913
         self,
@@ -979,6 +1022,9 @@ class _StmtEmittersMixin:
                     sid, "_rmw_lsb", "(_rmw_msb - _rmw_lsb + 1)", lhs_w, rhs, indent, is_nba=is_nba
                 ),
             ]
+        raw = sid in self._z_sids  # (keep a z: see _emit_z_store_lines)
+        if raw:
+            rhs = isolate_operators(rhs)
         setup, rhs_val, rhs_mask = self._emit_scoped_value_mask(rhs, lhs_w, pad)
         # Only the bits within the signal are written (IEEE 1364 5.2.1): a
         # range starting below bit 0 drops the value's low bits, and one
@@ -1007,6 +1053,7 @@ class _StmtEmittersMixin:
                 "_rmw_lsb",
                 pad + "    ",
                 is_nba,
+                raw=raw,
             ),
         ]
 
@@ -1107,11 +1154,22 @@ class _StmtEmittersMixin:
                 mask_expr = f"((<unsigned long long>c.mem_{rhs_mid}_mask[({rhs_idx})]) >> ({rhs_lsb})) & {sel_mask}"
                 return [f"{pad}{helper}(c, {sid}, {lsb_val}, {sel_w}, {val_expr}, {mask_expr})"]
             return self._emit_wide_range_insert_lines(sid, str(lsb_val), str(sel_w), sel_w, rhs, indent, is_nba=is_nba)
+        raw = sid in self._z_sids  # (keep a z: see _emit_z_store_lines)
+        if raw:
+            rhs = isolate_operators(rhs)
         setup, rhs_val, rhs_mask = self._emit_scoped_value_mask(rhs, sel_w, pad)
         range_mask = _cy_hex(((1 << sel_w) - 1) << lsb_val)
         sel_mask = _cy_hex((1 << sel_w) - 1)
         return setup + self._narrow_partial_write_lines(
-            sid, range_mask, f"(({rhs_mask}) & {sel_mask}) << {lsb_val}", rhs_val, sel_mask, str(lsb_val), pad, is_nba
+            sid,
+            range_mask,
+            f"(({rhs_mask}) & {sel_mask}) << {lsb_val}",
+            rhs_val,
+            sel_mask,
+            str(lsb_val),
+            pad,
+            is_nba,
+            raw=raw,
         )
 
     @staticmethod
@@ -1123,13 +1181,16 @@ class _StmtEmittersMixin:
         sel_mask: str,
         lsb: str,
         pad: str,
-        is_nba: bool,
+        is_nba: bool,  # noqa: FBT001
+        *,
+        raw: bool = False,
     ) -> list[str]:
         """Bit/range write into a narrow signal: replace the *range_mask*
         bits of both value and X/Z mask, keeping every other bit (and its
         X/Z state) as it was. *part_mask* is the RHS's X/Z mask already
-        positioned at the range. Value bits under X/Z are zero, the same
-        convention as ``Value`` and the concat-LHS path.
+        positioned at the range. Value bits under X/Z are cleared (x), the
+        same convention as ``Value`` and the concat-LHS path, unless *raw*
+        (a signal that may hold z: they are its z bits).
 
         These writes used to set the whole signal's mask to 0: an X written
         into the range became 0, and so did every X bit outside it (e.g.
@@ -1142,7 +1203,9 @@ class _StmtEmittersMixin:
             base_v = f"c.val[{sid}]"
             base_m = f"c.mask[{sid}]"
         new_m = f"({base_m} & ~{range_mask}) | _clhs"
-        new_v = f"(({base_v} & ~{range_mask}) | ((({rhs_val}) & {sel_mask}) << {lsb})) & ~_clhs"
+        new_v = f"(({base_v} & ~{range_mask}) | ((({rhs_val}) & {sel_mask}) << {lsb}))"
+        if not raw:
+            new_v = f"({new_v}) & ~_clhs"
         lines = [f"{pad}_clhs = {part_mask}"]
         if is_nba:
             return [
@@ -1325,6 +1388,9 @@ class _StmtEmittersMixin:
         the write was silently lost.
         """
         pad = "    " * indent
+        raw = sid in self._z_sids  # (keep a z: see _emit_z_store_lines)
+        if raw:
+            rhs = isolate_operators(rhs)
         n_words = max(
             (max_width + _WORD_BITS - 1) // _WORD_BITS,
             (self._expr_max_internal_width(rhs) + _WORD_BITS - 1) // _WORD_BITS,
@@ -1345,7 +1411,7 @@ class _StmtEmittersMixin:
                 f"or engine='reference' for this design, or simplify the expression."
             )
         self._needs_wide_helpers = True
-        helper = "_whole_stage_insert_word" if is_nba else "_whole_assign_insert_word"
+        helper = ("_whole_stage_insert_word" if is_nba else "_whole_assign_insert_word") + ("_raw" if raw else "")
         lines = [f"{pad}{t}" for t in et_pending] + scratch_lines
         static_width = int(width_code) if width_code.isdigit() else None
         for k in range((max_width + _WORD_BITS - 1) // _WORD_BITS):
@@ -2371,6 +2437,8 @@ class _StmtEmittersMixin:
                 f"whole-memory-element write (memory element width {elem_w}). Use engine='vm' "
                 f"for this construct."
             )
+        if mid in self._z_mems:
+            rhs = isolate_operators(rhs)  # (keep a z: see _emit_z_store_lines)
         setup, rhs_val, rhs_mask = self._emit_rhs_low_word(rhs, elem_w, indent)
         return setup + self._emit_scalar_mem_write_lines(
             mid, idx, rhs_val, rhs_mask, elem_w, marker_sid=marker_sid, indent=indent, is_nba=is_nba, track_change=False
@@ -2492,7 +2560,7 @@ class _StmtEmittersMixin:
                 f"{pad}c.nba_mem_range_addr[c.nba_mem_range_count] = ({idx})",
                 f"{pad}c.nba_mem_range_msb[c.nba_mem_range_count] = {msb_v}",
                 f"{pad}c.nba_mem_range_lsb[c.nba_mem_range_count] = {lsb_v}",
-                f"{pad}c.nba_mem_range_val[c.nba_mem_range_count] = ({rhs_val}) & {sel_mask}",
+                f"{pad}c.nba_mem_range_val[c.nba_mem_range_count] = ({rhs_val}) & ~({rhs_mask}) & {sel_mask}",
                 f"{pad}c.nba_mem_range_mask[c.nba_mem_range_count] = ({rhs_mask}) & {sel_mask}",
                 f"{pad}_nba_mem_push(c)",
                 f"{pad}c.nba_pending = 1",
@@ -2573,7 +2641,7 @@ class _StmtEmittersMixin:
                 f"{pad}c.nba_mem_range_addr[c.nba_mem_range_count] = ({idx})",
                 f"{pad}c.nba_mem_range_msb[c.nba_mem_range_count] = ({msb_expr})",
                 f"{pad}c.nba_mem_range_lsb[c.nba_mem_range_count] = ({lsb_expr})",
-                f"{pad}c.nba_mem_range_val[c.nba_mem_range_count] = ({rhs_val})",
+                f"{pad}c.nba_mem_range_val[c.nba_mem_range_count] = ({rhs_val}) & ~({rhs_mask})",
                 f"{pad}c.nba_mem_range_mask[c.nba_mem_range_count] = ({rhs_mask})",
                 f"{pad}_nba_mem_push(c)",
                 f"{pad}c.nba_pending = 1",
@@ -2604,6 +2672,7 @@ class _StmtEmittersMixin:
         is_nba: bool,
         part_lsb: str | None = None,
         part_w: int = 1,
+        bounds_known: bool = False,
     ) -> list[str]:
         """Emit memory partial-range write: memory[addr][msb:lsb] = rhs."""
         pad = "    " * indent
@@ -2662,7 +2731,18 @@ class _StmtEmittersMixin:
                 indent=indent,
                 is_nba=is_nba,
             )
-        # Dynamic msb/lsb (rare)
+        # Dynamic msb/lsb (rare). An x/z bound writes nothing (IEEE 1364
+        # 5.2.1): its val bits used to pick the range, so an `assign` settled
+        # while the bounds were still x wrote bit 0. (A `+:`/`-:` base is
+        # x-aware already: `_emit_select_base`.)
+        if part_lsb is None and not bounds_known:
+            masks = [self._emit_mask_expr(e, 32) for e in (msb_expr, lsb_expr)]
+            masks = [m for m in masks if m != "0"]
+            if masks:
+                inner = self._emit_mem_range_write(
+                    mem_lhs, msb_expr, lsb_expr, rhs, indent + 1, is_nba=is_nba, bounds_known=True
+                )
+                return [f"{pad}if not ({' | '.join(f'({m})' for m in masks)}):", *inner]
         if part_lsb is not None:
             lsb = part_lsb
             msb = f"(({part_lsb}) + {part_w - 1})"
@@ -2805,7 +2885,11 @@ class _StmtEmittersMixin:
                 self._free_scratch(cond_slot, truth_slot)
                 return cond_lines, f"_sc{truth_slot}_v[0]", "0"
             self._free_scratch(cond_slot)
-        return self._emit_scoped_value_mask(condition, w, pad)
+        setup, value, mask = self._emit_scoped_value_mask(condition, w, pad)
+        if self._z_visible(condition):
+            # (A z bit's val is 1: `if (n)` of an undriven net was true.)
+            value = f"(({value}) & ~({mask}))"
+        return setup, value, mask
 
     def _emit_if(self, stmt: IfStatement, indent: int, *, context: str = "process") -> list[str]:
         """Emit if/else as Cython if/else."""
@@ -2930,11 +3014,16 @@ class _StmtEmittersMixin:
         # 0" value against the known literal 0 and wrongly matched,
         # instead of falling through to `default` like every other engine.
         with self._expression_temporaries(pad, expr_setup):
-            sel = self._emit_expr(stmt.expression, sel_w, signed_override=False)
+            # (Raw where the selector may carry z, else val cleared under
+            # the mask: an x bit and a z bit differ.)
+            sel_expr, sel_clean = self._z_read_expr(stmt.expression)
+            sel = self._emit_expr(sel_expr, sel_w, signed_override=False)
             # (casex/casez too: `_emit_expr_mask` has no concatenation case,
             # so `{r[3:2], 2'b11}` with r x had no don't-care bits; ivtest
             # pr2202846a.)
-            sel_mask = self._emit_mask_expr(stmt.expression, sel_w, signed_override=False)
+            sel_mask = self._emit_mask_expr(sel_expr, sel_w, signed_override=False)
+            if sel_clean:
+                sel = f"(({sel}) & ~({sel_mask}))"
 
         if any(len(item.values) > _MAX_INLINE_CASE_VALUES for item in stmt.items if not item.is_default):
             return expr_setup + self._emit_case_narrow_many_values(
@@ -2950,15 +3039,7 @@ class _StmtEmittersMixin:
             conds = []
             with self._expression_temporaries(pad, expr_setup):
                 for val_expr in item.values:
-                    val = self._emit_expr(val_expr, sel_w, signed_override=False)
-                    if is_casex:
-                        val_mask = self._emit_mask_expr(val_expr, sel_w, signed_override=False)
-                        # casex: don't-care bits = x/z in either operand
-                        # match when (sel_val ^ item_val) & ~(sel_mask | item_mask) == 0
-                        conds.append(f"(({sel}) ^ ({val})) & ~(({sel_mask}) | ({val_mask})) == 0")
-                    else:
-                        val_mask = self._emit_mask_expr(val_expr, sel_w, signed_override=False)
-                        conds.append(f"((({sel}) == ({val})) and (({sel_mask}) == ({val_mask})))")
+                    conds.append(self._case_item_cond(stmt, sel, sel_mask, val_expr, sel_w))
             cond = " or ".join(conds) if conds else "0"
 
             keyword = "if" if first else "elif"
@@ -2987,6 +3068,25 @@ class _StmtEmittersMixin:
             lines.append(f"{pad}pass  # empty case")
 
         return [*expr_setup, *lines]
+
+    def _case_item_cond(self, stmt: CaseStatement, sel: str, sel_mask: str, val_expr: Expression, sel_w: int) -> str:
+        """A narrow case item's match against the selector (*sel*/*sel_mask*,
+        val already cleaned unless it may carry z). ``case``: every bit
+        equal, x and z included; ``casez``: z bits of either side don't
+        care; ``casex``: x and z bits of either side don't care."""
+        item, clean = self._z_read_expr(val_expr)
+        val = self._emit_expr(item, sel_w, signed_override=False)
+        val_mask = self._emit_mask_expr(item, sel_w, signed_override=False)
+        if clean:
+            val = f"(({val}) & ~({val_mask}))"
+        kind = getattr(stmt, "case_type", "case")
+        if kind == "casex":
+            # (match when (sel_val ^ item_val) & ~(sel_mask | item_mask) == 0)
+            return f"(({sel}) ^ ({val})) & ~(({sel_mask}) | ({val_mask})) == 0"
+        if kind == "casez":
+            dc = f"((({sel}) & ({sel_mask})) | (({val}) & ({val_mask})))"
+            return f"(((({sel}) ^ ({val})) | (({sel_mask}) ^ ({val_mask}))) & ~{dc} & wmask({sel_w})) == 0"
+        return f"((({sel}) == ({val})) and (({sel_mask}) == ({val_mask})))"
 
     def _emit_case_narrow_many_values(  # noqa: PLR0913
         self,
@@ -3017,13 +3117,7 @@ class _StmtEmittersMixin:
             conds = []
             with self._expression_temporaries(pad, expr_setup):
                 for val_expr in item.values:
-                    val = self._emit_expr(val_expr, sel_w, signed_override=False)
-                    if is_casex:
-                        val_mask = self._emit_mask_expr(val_expr, sel_w, signed_override=False)
-                        conds.append(f"(({sel}) ^ ({val})) & ~(({sel_mask}) | ({val_mask})) == 0")
-                    else:
-                        val_mask = self._emit_mask_expr(val_expr, sel_w, signed_override=False)
-                        conds.append(f"((({sel}) == ({val})) and (({sel_mask}) == ({val_mask})))")
+                    conds.append(self._case_item_cond(stmt, sel, sel_mask, val_expr, sel_w))
 
             if len(conds) <= _MAX_INLINE_CASE_VALUES:
                 cond = " or ".join(conds) if conds else "0"
@@ -3113,13 +3207,16 @@ class _StmtEmittersMixin:
         # for both value and mask, rather than relying on the
         # narrow path's incidental interaction between two separately
         # under-specified pieces.
-        sel_lines = self._emit_wide_expr_to_scratch(
-            stmt.expression, sel_slot, n_words, sel_w, indent, signed_override=False
-        )
+        sel_expr, sel_clean = self._z_read_expr(stmt.expression)  # (see _emit_case_narrow)
+        sel_lines = self._emit_wide_expr_to_scratch(sel_expr, sel_slot, n_words, sel_w, indent, signed_override=False)
         if sel_lines is None:
             self._free_scratch(sel_slot)
             return None
         setup.extend(sel_lines)
+        if sel_clean:
+            setup.extend(f"{pad}_sc{sel_slot}_v[{i}] &= ~_sc{sel_slot}_m[{i}]" for i in range(n_words))
+        # (wide_case_match: 0 case, 1 casex, 2 casez)
+        wildcards = {"casex": 1, "casez": 2}.get(getattr(stmt, "case_type", "case"), 0)
 
         match_flags: list[str | None] = []
         for item in stmt.items:
@@ -3133,20 +3230,23 @@ class _StmtEmittersMixin:
             setup.append(f"{pad}cdef int {flag} = 0")
             for val_expr in item.values:
                 val_slot = self._alloc_scratch()
+                item_expr, item_clean = self._z_read_expr(val_expr)
                 val_lines = self._emit_wide_expr_to_scratch(
-                    val_expr, val_slot, n_words, sel_w, indent, signed_override=False
+                    item_expr, val_slot, n_words, sel_w, indent, signed_override=False
                 )
                 if val_lines is None:
                     self._free_scratch(val_slot, sel_slot)
                     return None
                 setup.extend(val_lines)
+                if item_clean:
+                    setup.extend(f"{pad}_sc{val_slot}_v[{i}] &= ~_sc{val_slot}_m[{i}]" for i in range(n_words))
                 # Compare before reusing this scratch slot for the next value.
                 # The selector stays live; every item match flag is frozen
                 # before any case body can overwrite scratch arrays.
                 setup.append(
                     f"{pad}if not {flag} and wide_case_match("
                     f"_sc{sel_slot}_v, _sc{sel_slot}_m, _sc{val_slot}_v, _sc{val_slot}_m,"
-                    f" {n_words}, {int(is_casex)}):"
+                    f" {n_words}, {wildcards}):"
                 )
                 setup.append(f"{pad}    {flag} = 1")
                 self._free_scratch(val_slot)
@@ -3557,10 +3657,13 @@ class _StmtEmittersMixin:
         else:
             fn = "_out_fmt"
             tail = f"{w}, {ord(spec if spec != 'x' else 'h')}, {width}, {1 if zero_pad else 0}, {1 if signed else 0})"
+        arg, clean = self._z_read_expr(arg)
         internal_w = self._expr_max_internal_width(arg)
         if w <= _WORD_BITS and internal_w <= _WORD_BITS:
             val = self._emit_expr(arg, w)
             mask = self._emit_mask_expr(arg, w)
+            if clean:
+                val = f"({val}) & ~({mask})"
             return [f"{pad}{fn}1(c, <unsigned long long>({val}), <unsigned long long>({mask}), {tail}"]
         # (Also a narrow result computed through a wide intermediate, e.g.
         # `^(c ? 1'b1 : 128'h3)`: the narrow emitter computed it in one word.)
@@ -3575,7 +3678,11 @@ class _StmtEmittersMixin:
         if scratch_lines is None and w <= _WORD_BITS:
             val = self._emit_expr(arg, w)
             mask = self._emit_mask_expr(arg, w)
+            if clean:
+                val = f"({val}) & ~({mask})"
             return [f"{pad}{fn}1(c, <unsigned long long>({val}), <unsigned long long>({mask}), {tail}"]
+        if clean:
+            scratch_lines = [*scratch_lines, *(f"{pad}_sc{slot}_v[{i}] &= ~_sc{slot}_m[{i}]" for i in range(n_words))]
         if scratch_lines is None:
             raise NotImplementedError(
                 f"Compiled engine: a {w}-bit $display argument has an expression shape not yet supported "

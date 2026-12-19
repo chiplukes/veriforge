@@ -296,7 +296,7 @@ cdef void _select_into(
             sv[wi] = wv[sp * WIDE_WORDS + wi]
             sm[wi] = wm[sp * WIDE_WORDS + wi]
     else:
-        sv[0] = <unsigned long long>(stack[sp].val & ~stack[sp].mask) & <unsigned long long>mask_for_width(src_w)
+        sv[0] = <unsigned long long>stack[sp].val & <unsigned long long>mask_for_width(src_w)
         sm[0] = <unsigned long long>stack[sp].mask & <unsigned long long>mask_for_width(src_w)
         for wi in range(1, WIDE_WORDS):
             sv[wi] = 0
@@ -1170,7 +1170,7 @@ cdef int _execute_core(
                     # Wide value on stack — only mark dirty if value actually changed
                     bit_off = 0
                     for wi in range(WIDE_WORDS):
-                        wtmp  = wv[sp * WIDE_WORDS + wi] & ~wm[sp * WIDE_WORDS + wi]
+                        wtmp  = wv[sp * WIDE_WORDS + wi]
                         if wctx.sig_val[wsp + wi] != wtmp or wctx.sig_mask[wsp + wi] != wm[sp * WIDE_WORDS + wi]:
                             bit_off = 1
                         wctx.sig_val[wsp + wi]  = wtmp
@@ -1183,7 +1183,7 @@ cdef int _execute_core(
                 else:
                     # Narrow value promoted to wide pool (zero upper words)
                     wmask = mask_for_width(sig_width[arg1])
-                    wtmp  = <unsigned long long>(stack[sp].val & wmask & ~stack[sp].mask)
+                    wtmp  = <unsigned long long>(stack[sp].val & wmask)
                     new_mask = stack[sp].mask & wmask
                     bit_off = (wctx.sig_val[wsp] != wtmp or wctx.sig_mask[wsp] != <unsigned long long>new_mask)
                     wctx.sig_val[wsp]  = wtmp
@@ -1207,7 +1207,7 @@ cdef int _execute_core(
                     a.mask = <long long>wm[sp * WIDE_WORDS]
                 w = sig_width[arg1]
                 wmask = mask_for_width(w)
-                new_val = a.val & wmask & ~a.mask
+                new_val = a.val & wmask
                 new_mask = a.mask & wmask
                 if sig_val[arg1] != new_val or sig_mask[arg1] != new_mask:
                     sig_val[arg1] = new_val
@@ -1226,11 +1226,11 @@ cdef int _execute_core(
                     wctx.nba_sids[wide_nba_idx] = arg1
                     if wflag[sp]:
                         for wi in range(WIDE_WORDS):
-                            wctx.nba_val[wide_nba_idx * WIDE_WORDS + wi]  = wv[sp * WIDE_WORDS + wi] & ~wm[sp * WIDE_WORDS + wi]
+                            wctx.nba_val[wide_nba_idx * WIDE_WORDS + wi]  = wv[sp * WIDE_WORDS + wi]
                             wctx.nba_mask[wide_nba_idx * WIDE_WORDS + wi] = wm[sp * WIDE_WORDS + wi]
                     else:
                         wmask = mask_for_width(sig_width[arg1])
-                        wctx.nba_val[wide_nba_idx * WIDE_WORDS]  = stack[sp].val & wmask & ~stack[sp].mask
+                        wctx.nba_val[wide_nba_idx * WIDE_WORDS]  = stack[sp].val & wmask
                         wctx.nba_mask[wide_nba_idx * WIDE_WORDS] = stack[sp].mask & wmask
                         for wi in range(1, WIDE_WORDS):
                             wctx.nba_val[wide_nba_idx * WIDE_WORDS + wi]  = 0
@@ -1254,7 +1254,7 @@ cdef int _execute_core(
                 wmask = mask_for_width(w)
                 if nba_idx < nba_max:
                     nba_buf[nba_idx].sig_id     = arg1
-                    nba_buf[nba_idx].val        = a.val & wmask & ~a.mask
+                    nba_buf[nba_idx].val        = a.val & wmask
                     nba_buf[nba_idx].mask       = a.mask & wmask
                     nba_buf[nba_idx].range_mask = 0
                     nba_idx += 1
@@ -1287,7 +1287,7 @@ cdef int _execute_core(
                     # Narrow to wide: zero-extend
                     a = stack[sp - 1]
                     wflag[sp - 1] = 1
-                    wv[(sp - 1) * WIDE_WORDS]      = <unsigned long long>(a.val & ~a.mask)
+                    wv[(sp - 1) * WIDE_WORDS]      = <unsigned long long>(a.val)
                     wm[(sp - 1) * WIDE_WORDS]      = <unsigned long long>(a.mask)
                     for wi in range(1, WIDE_WORDS):
                         wv[(sp - 1) * WIDE_WORDS + wi] = 0
@@ -1300,13 +1300,13 @@ cdef int _execute_core(
                     wmask = mask_for_width(arg1)
                     stack[sp - 1].val  = <long long>(_wide_extract(&wv[(sp - 1) * WIDE_WORDS], WIDE_WORDS, 0, arg1))
                     stack[sp - 1].mask = <long long>(_wide_extract(&wm[(sp - 1) * WIDE_WORDS], WIDE_WORDS, 0, arg1))
-                    stack[sp - 1].val  &= wmask & ~stack[sp - 1].mask
+                    stack[sp - 1].val  &= wmask
                     stack[sp - 1].mask &= wmask
                     wflag[sp - 1] = 0
                 else:
                     a = stack[sp - 1]
                     wmask = mask_for_width(arg1)
-                    stack[sp - 1].val   = a.val & wmask & ~a.mask
+                    stack[sp - 1].val   = a.val & wmask
                     stack[sp - 1].mask  = a.mask & wmask
                 stack[sp - 1].width = arg1
             continue
@@ -1324,15 +1324,15 @@ cdef int _execute_core(
                 # stack fields): operate directly on val/mask.
                 if arg1 <= w:
                     wmask = mask_for_width(arg1)
-                    stack[sp - 1].val   = a.val & wmask & ~a.mask
+                    stack[sp - 1].val   = a.val & wmask
                     stack[sp - 1].mask  = a.mask & wmask
                     stack[sp - 1].width = arg1
                 else:
                     wmask = mask_for_width(arg1) ^ mask_for_width(w)
                     if w > 0 and ((a.mask >> (w - 1)) & 1):
-                        # Sign bit itself unknown: extension bits become x;
-                        # existing low-bit mask bits are preserved as-is.
-                        stack[sp - 1].val  = a.val
+                        # Sign bit itself unknown: extension bits become
+                        # that x or z; low bits are preserved as-is.
+                        stack[sp - 1].val  = (a.val | wmask) if (a.val >> (w - 1)) & 1 else a.val
                         stack[sp - 1].mask = a.mask | wmask
                     elif w > 0 and ((a.val >> (w - 1)) & 1):
                         # Sign bit known-1: fill extension bits with 1.
@@ -1528,7 +1528,7 @@ cdef int _execute_core(
                             wtmp = wctx.sig_val[wsp + wi]           # save old val
                             result_mask = wctx.sig_mask[wsp + wi]   # save old mask
                             # (The bit's own x/z is stored too: `w[i] = 1'bx` used to store 0.)
-                            wctx.sig_val[wsp + wi]  = (wtmp & ~(1ULL << n_bits)) | ((<unsigned long long>(a.val & ~a.mask & 1)) << n_bits)
+                            wctx.sig_val[wsp + wi]  = (wtmp & ~(1ULL << n_bits)) | ((<unsigned long long>(a.val & 1)) << n_bits)
                             wctx.sig_mask[wsp + wi] = (<unsigned long long>result_mask & ~(1ULL << n_bits)) | ((<unsigned long long>(a.mask & 1)) << n_bits)
                             if wctx.sig_val[wsp + wi] != wtmp or wctx.sig_mask[wsp + wi] != <unsigned long long>result_mask:
                                 if dirty_mark[arg1] == 0 and dirty_idx < dirty_max:
@@ -1541,7 +1541,7 @@ cdef int _execute_core(
                         # This bit's x/z from the value (it used to be cleared:
                         # `r[i] = 1'bx` stored 0)
                         new_mask = (new_mask & ~(1LL << i)) | ((a.mask & 1) << i)
-                        if a.val & ~a.mask & 1:
+                        if a.val & 1:
                             new_val = new_val | (1LL << i)
                         else:
                             new_val = new_val & ~(1LL << i)
@@ -2953,7 +2953,7 @@ cdef int _execute_core(
                             for wi in range(WIDE_WORDS):
                                 if ashr_sign_m:
                                     concat_rm[wi] = 0xFFFFFFFFFFFFFFFF
-                                elif wtmp:
+                                if wtmp:  # (a z sign bit, val 1: z fill)
                                     concat_rv[wi] = 0xFFFFFFFFFFFFFFFF
                         else:
                             # Fill top n bits of the w-bit field
@@ -2965,13 +2965,13 @@ cdef int _execute_core(
                                     if wi * 64 < w:
                                         if ashr_sign_m:
                                             concat_rm[wi] = 0xFFFFFFFFFFFFFFFF
-                                        elif wtmp:
+                                        if wtmp:  # (a z sign bit, val 1: z fill)
                                             concat_rv[wi] = 0xFFFFFFFFFFFFFFFF
                                 elif wi == n_bits:
                                     # Fill bits [bits_here .. 63] with 1s
                                     if ashr_sign_m:
                                         concat_rm[wi] |= ~((1ULL << bits_here) - 1)
-                                    elif wtmp:
+                                    if wtmp:  # (a z sign bit, val 1: z fill)
                                         concat_rv[wi] |= ~((1ULL << bits_here) - 1)
                         # Mask the top word to w bits
                         wsp = (w - 1) >> 6
@@ -3005,22 +3005,18 @@ cdef int _execute_core(
                         stack[sp].mask = a.mask & wmask
                     elif n >= w:
                         # Shift >= width: entire result is the sign bit replicated.
-                        if ashr_sign_m:
-                            stack[sp].val = 0; stack[sp].mask = wmask
-                        else:
-                            stack[sp].val = (wmask if wtmp else 0)
-                            stack[sp].mask = 0
+                        # (a z sign bit -- mask 1, val 1 -- fills with z)
+                        stack[sp].val = (wmask if wtmp else 0)
+                        stack[sp].mask = (wmask if ashr_sign_m else 0)
                     else:
                         ashr_shifted_v = (<unsigned long long>a.val & <unsigned long long>wmask) >> n
                         ashr_shifted_m = (<unsigned long long>a.mask & <unsigned long long>wmask) >> n
                         ashr_fill_bits = ((1ULL << n) - 1) << (w - n)
+                        ashr_fill_v = ashr_fill_bits if wtmp else 0  # (z sign: val 1 too)
+                        stack[sp].val = <long long>((ashr_shifted_v | ashr_fill_v) & <unsigned long long>wmask)
                         if ashr_sign_m:
-                            stack[sp].val = <long long>(ashr_shifted_v & <unsigned long long>wmask)
-                            stack[sp].mask = <long long>((ashr_shifted_m | ashr_fill_bits) & <unsigned long long>wmask)
-                        else:
-                            ashr_fill_v = ashr_fill_bits if wtmp else 0
-                            stack[sp].val = <long long>((ashr_shifted_v | ashr_fill_v) & <unsigned long long>wmask)
-                            stack[sp].mask = <long long>(ashr_shifted_m & <unsigned long long>wmask)
+                            ashr_shifted_m |= ashr_fill_bits
+                        stack[sp].mask = <long long>(ashr_shifted_m & <unsigned long long>wmask)
                 stack[sp].width = w; wflag[sp] = 0
             sp += 1
             continue
@@ -3159,10 +3155,10 @@ cdef int _execute_core(
             a = stack[sp]; b = stack[sp + 1]
             if wflag[sp] or wflag[sp + 1]:
                 if not wflag[sp]:
-                    wv[sp * WIDE_WORDS]      = <unsigned long long>(a.val & ~a.mask); wm[sp * WIDE_WORDS]      = <unsigned long long>(a.mask)
+                    wv[sp * WIDE_WORDS]      = <unsigned long long>(a.val); wm[sp * WIDE_WORDS]      = <unsigned long long>(a.mask)
                     for wi in range(1, WIDE_WORDS): wv[sp * WIDE_WORDS + wi] = 0; wm[sp * WIDE_WORDS + wi] = 0
                 if not wflag[sp + 1]:
-                    wv[(sp + 1) * WIDE_WORDS]  = <unsigned long long>(b.val & ~b.mask); wm[(sp + 1) * WIDE_WORDS]  = <unsigned long long>(b.mask)
+                    wv[(sp + 1) * WIDE_WORDS]  = <unsigned long long>(b.val); wm[(sp + 1) * WIDE_WORDS]  = <unsigned long long>(b.mask)
                     for wi in range(1, WIDE_WORDS): wv[(sp + 1) * WIDE_WORDS + wi] = 0; wm[(sp + 1) * WIDE_WORDS + wi] = 0
                 stack[sp].val = 1 if _wide_eq(&wv[sp * WIDE_WORDS], &wm[sp * WIDE_WORDS], &wv[(sp + 1) * WIDE_WORDS], &wm[(sp + 1) * WIDE_WORDS], WIDE_WORDS) else 0
                 wflag[sp] = 0
@@ -3176,10 +3172,10 @@ cdef int _execute_core(
             a = stack[sp]; b = stack[sp + 1]
             if wflag[sp] or wflag[sp + 1]:
                 if not wflag[sp]:
-                    wv[sp * WIDE_WORDS]      = <unsigned long long>(a.val & ~a.mask); wm[sp * WIDE_WORDS]      = <unsigned long long>(a.mask)
+                    wv[sp * WIDE_WORDS]      = <unsigned long long>(a.val); wm[sp * WIDE_WORDS]      = <unsigned long long>(a.mask)
                     for wi in range(1, WIDE_WORDS): wv[sp * WIDE_WORDS + wi] = 0; wm[sp * WIDE_WORDS + wi] = 0
                 if not wflag[sp + 1]:
-                    wv[(sp + 1) * WIDE_WORDS]  = <unsigned long long>(b.val & ~b.mask); wm[(sp + 1) * WIDE_WORDS]  = <unsigned long long>(b.mask)
+                    wv[(sp + 1) * WIDE_WORDS]  = <unsigned long long>(b.val); wm[(sp + 1) * WIDE_WORDS]  = <unsigned long long>(b.mask)
                     for wi in range(1, WIDE_WORDS): wv[(sp + 1) * WIDE_WORDS + wi] = 0; wm[(sp + 1) * WIDE_WORDS + wi] = 0
                 stack[sp].val = 0 if _wide_eq(&wv[sp * WIDE_WORDS], &wm[sp * WIDE_WORDS], &wv[(sp + 1) * WIDE_WORDS], &wm[(sp + 1) * WIDE_WORDS], WIDE_WORDS) else 1
                 wflag[sp] = 0
@@ -3217,9 +3213,11 @@ cdef int _execute_core(
                     a.val = 0; a.mask = 1
                 else:
                     a.val = 0; a.mask = 0
+            # (A z bit's val is 1: cleared, or a z operand read as true.)
+            a.val &= ~a.mask; b.val &= ~b.mask
             if a.mask or b.mask:
-                # a.val/b.val already have their masked (x) bit positions
-                # cleared (per the struct invariant), so a nonzero .val
+                # a.val/b.val now have their masked (x/z) bit positions
+                # cleared, so a nonzero .val
                 # means a genuinely KNOWN 1 bit exists elsewhere -- an
                 # operand can be definitely true despite having *some*
                 # unrelated unknown bits; only "definitely zero" requires
@@ -3265,6 +3263,7 @@ cdef int _execute_core(
                     a.val = 0; a.mask = 1
                 else:
                     a.val = 0; a.mask = 0
+            a.val &= ~a.mask; b.val &= ~b.mask  # (see OP_LOG_AND)
             if a.mask or b.mask:
                 # See OP_LOG_AND: a nonzero .val is already known-true
                 # regardless of unrelated unknown bits elsewhere.
@@ -3637,13 +3636,13 @@ cdef int _execute_core(
                 else:
                     if wrd_off < WIDE_WORDS:
                         if bit_off == 0:
-                            concat_rv[wrd_off] |= <unsigned long long>(a.val & ~a.mask)
+                            concat_rv[wrd_off] |= <unsigned long long>(a.val)
                             concat_rm[wrd_off] |= <unsigned long long>(a.mask)
                         else:
-                            concat_rv[wrd_off] |= (<unsigned long long>(a.val & ~a.mask)) << bit_off
+                            concat_rv[wrd_off] |= (<unsigned long long>(a.val)) << bit_off
                             concat_rm[wrd_off] |= (<unsigned long long>(a.mask)) << bit_off
                             if wrd_off + 1 < WIDE_WORDS:
-                                concat_rv[wrd_off + 1] |= (<unsigned long long>(a.val & ~a.mask)) >> (64 - bit_off)
+                                concat_rv[wrd_off + 1] |= (<unsigned long long>(a.val)) >> (64 - bit_off)
                                 concat_rm[wrd_off + 1] |= (<unsigned long long>(a.mask)) >> (64 - bit_off)
                 concat_rw += w
                 i += 1
@@ -3696,13 +3695,13 @@ cdef int _execute_core(
                             # Narrow source: insert from a.val/a.mask
                             if wrd_off < WIDE_WORDS:
                                 if bit_off == 0:
-                                    concat_rv[wrd_off] |= <unsigned long long>(a.val & ~a.mask)
+                                    concat_rv[wrd_off] |= <unsigned long long>(a.val)
                                     concat_rm[wrd_off] |= <unsigned long long>(a.mask)
                                 else:
-                                    concat_rv[wrd_off] |= (<unsigned long long>(a.val & ~a.mask)) << bit_off
+                                    concat_rv[wrd_off] |= (<unsigned long long>(a.val)) << bit_off
                                     concat_rm[wrd_off] |= (<unsigned long long>(a.mask)) << bit_off
                                     if wrd_off + 1 < WIDE_WORDS:
-                                        concat_rv[wrd_off + 1] |= (<unsigned long long>(a.val & ~a.mask)) >> (64 - bit_off)
+                                        concat_rv[wrd_off + 1] |= (<unsigned long long>(a.val)) >> (64 - bit_off)
                                         concat_rm[wrd_off + 1] |= (<unsigned long long>(a.mask)) >> (64 - bit_off)
                     for wi in range(WIDE_WORDS):
                         wv[sp * WIDE_WORDS + wi] = concat_rv[wi]
@@ -3940,34 +3939,30 @@ cdef int _execute_core(
             sp += 1; continue
 
         if op == OP_CMP_CASEZ:
+            # z bits (in either operand) are don't-care; the other bits
+            # match as `===` (x matches only x).
             sp -= 2
             a = stack[sp]; b = stack[sp + 1]
             if wflag[sp] or wflag[sp + 1]:
-                # Wide casez: same as wide casex -- see OP_CMP_CASEX above
-                # (casez is treated identically to casex in this 4-state
-                # model, which conflates x and z into one "unknown" mask
-                # bit; see notes/developer/known_issues.md for the documented residual
-                # gap this conflation implies for casez's stricter x-must-
-                # match-exactly rule).
                 if not wflag[sp]:
-                    wv[sp * WIDE_WORDS]      = <unsigned long long>(a.val & ~a.mask)
+                    wv[sp * WIDE_WORDS]      = <unsigned long long>(a.val)
                     wm[sp * WIDE_WORDS]      = <unsigned long long>(a.mask)
                     for wi in range(1, WIDE_WORDS): wv[sp * WIDE_WORDS + wi] = 0; wm[sp * WIDE_WORDS + wi] = 0
                 if not wflag[sp + 1]:
-                    wv[(sp + 1) * WIDE_WORDS]  = <unsigned long long>(b.val & ~b.mask)
+                    wv[(sp + 1) * WIDE_WORDS]  = <unsigned long long>(b.val)
                     wm[(sp + 1) * WIDE_WORDS]  = <unsigned long long>(b.mask)
                     for wi in range(1, WIDE_WORDS): wv[(sp + 1) * WIDE_WORDS + wi] = 0; wm[(sp + 1) * WIDE_WORDS + wi] = 0
                 mismatch = 0
                 for wi in range(WIDE_WORDS):
-                    dc = wm[sp * WIDE_WORDS + wi] | wm[(sp + 1) * WIDE_WORDS + wi]
-                    if (wv[sp * WIDE_WORDS + wi] ^ wv[(sp + 1) * WIDE_WORDS + wi]) & ~dc:
+                    dc = (wv[sp * WIDE_WORDS + wi] & wm[sp * WIDE_WORDS + wi]) | (wv[(sp + 1) * WIDE_WORDS + wi] & wm[(sp + 1) * WIDE_WORDS + wi])
+                    if ((wv[sp * WIDE_WORDS + wi] ^ wv[(sp + 1) * WIDE_WORDS + wi]) | (wm[sp * WIDE_WORDS + wi] ^ wm[(sp + 1) * WIDE_WORDS + wi])) & ~dc:
                         mismatch = 1; break
                 stack[sp].val = 0 if mismatch else 1
                 stack[sp].mask = 0
                 wflag[sp] = 0
             else:
-                new_mask = a.mask | b.mask
-                stack[sp].val = 1 if ((a.val ^ b.val) & ~new_mask) == 0 else 0
+                new_mask = (a.val & a.mask) | (b.val & b.mask)
+                stack[sp].val = 1 if (((a.val ^ b.val) | (a.mask ^ b.mask)) & ~new_mask) == 0 else 0
                 stack[sp].mask = 0
             stack[sp].width = 1
             sp += 1; continue
@@ -4106,7 +4101,8 @@ cdef int _execute_core(
                     bm_w = wm[(sp + 2) * WIDE_WORDS + wi] if b_wide else (<unsigned long long>b.mask if wi == 0 else 0)
                     agree_word = (~am_w) & (~bm_w) & (~(av_w ^ bv_w))
                     wm[sp * WIDE_WORDS + wi] = ~agree_word
-                    wv[sp * WIDE_WORDS + wi] = av_w & bv_w & agree_word
+                    # (a bit z in both branches stays z)
+                    wv[sp * WIDE_WORDS + wi] = (av_w & bv_w & agree_word) | (av_w & am_w & bv_w & bm_w)
                 # Mask result to w bits
                 wsp = w >> 6; bit_in_word = w & 63
                 if bit_in_word > 0 and wsp < WIDE_WORDS:
@@ -4129,7 +4125,7 @@ cdef int _execute_core(
                 wmask = mask_for_width(w)
                 agree = (~a.mask) & (~b.mask) & (~(a.val ^ b.val)) & wmask
                 new_mask = ~agree & wmask
-                stack[sp].val = a.val & b.val & ~new_mask & wmask
+                stack[sp].val = ((a.val & b.val & ~new_mask) | (a.val & a.mask & b.val & b.mask)) & wmask
                 stack[sp].mask = new_mask
                 stack[sp].width = w
                 wflag[sp] = 0
@@ -4199,7 +4195,7 @@ cdef int _execute_core(
                     n = mem_base[mid] + i
                     w = mem_elem_width[mid]
                     wmask = mask_for_width(w)
-                    new_val = a.val & wmask & ~a.mask
+                    new_val = a.val & wmask
                     new_mask = a.mask & wmask
                     if mem_val[n] != new_val or mem_mask[n] != new_mask:
                         mem_val[n] = new_val
@@ -4233,7 +4229,7 @@ cdef int _execute_core(
                         # Queue the memory NBA for later application
                         nba_mem_buf[nba_mem_idx].mem_id = arg1  # encode marker_sid in upper bits
                         nba_mem_buf[nba_mem_idx].addr = i
-                        nba_mem_buf[nba_mem_idx].val = a.val & wmask & ~a.mask
+                        nba_mem_buf[nba_mem_idx].val = a.val & wmask
                         nba_mem_buf[nba_mem_idx].mask = a.mask & wmask
                         nba_mem_buf[nba_mem_idx].wbits = wmask
                         nba_mem_idx += 1
@@ -4249,7 +4245,7 @@ cdef int _execute_core(
                     else:
                         # No NBA buffer: apply immediately (standalone wrapper path)
                         n = mem_base[mid] + i
-                        mem_val[n] = a.val & wmask & ~a.mask
+                        mem_val[n] = a.val & wmask
                         mem_mask[n] = a.mask & wmask
             continue
 
@@ -4278,7 +4274,7 @@ cdef int _execute_core(
                     new_val = mask_for_width(<int>b.val + 1) ^ mask_for_width(<int>t.val)
                     new_val = new_val & wmask
                     # Shifted val/mask into range position
-                    result_val = (stack[sp].val << <int>t.val) & new_val & ~(stack[sp].mask << <int>t.val)
+                    result_val = (stack[sp].val << <int>t.val) & new_val
                     result_mask = (stack[sp].mask << <int>t.val) & new_val
                     # Merge: keep bits outside range from current element
                     result_val = (mem_val[n] & ~new_val) | result_val
@@ -4320,7 +4316,7 @@ cdef int _execute_core(
                     _clip_mem_range(stack, sp, &b, &t, w)
                     new_val = mask_for_width(<int>b.val + 1) ^ mask_for_width(<int>t.val)
                     new_val = new_val & wmask
-                    result_val = (stack[sp].val << <int>t.val) & new_val & ~(stack[sp].mask << <int>t.val)
+                    result_val = (stack[sp].val << <int>t.val) & new_val
                     result_mask = (stack[sp].mask << <int>t.val) & new_val
                     if nba_mem_buf != NULL and nba_mem_idx < nba_mem_max:
                         nba_mem_buf[nba_mem_idx].mem_id = arg1  # encode marker_sid in upper bits
@@ -6147,7 +6143,7 @@ cdef class CyContext:
                 w = self.sig_width[sid]
                 wm = 0xFFFFFFFFFFFFFFFFULL if w >= 64 else ((1ULL << w) - 1 if w > 0 else 1ULL)
                 # (as Value(): val bits under the mask read 0)
-                out.append((k, <unsigned long long>v & wm & ~(<unsigned long long>m), <unsigned long long>m & wm))
+                out.append((k, <unsigned long long>v & wm, <unsigned long long>m & wm))
         return out
 
     # ── Snapshot / edge detection helpers ─────────────────────────
