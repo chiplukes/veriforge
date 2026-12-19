@@ -2130,9 +2130,11 @@ def function_header(fn: FunctionDecl) -> str:
         parts.append(fn.return_kind)
         if fn.return_kind in INTEGER_ATOM_WIDTHS and not fn.signed:
             parts.append("unsigned")
+        elif fn.return_kind == "bit" and fn.signed:
+            parts.append("signed")
     elif fn.signed:
         parts.append("signed")  # used to be dropped: a signed function round-tripped unsigned
-    if not fn.return_kind and not fn.return_type and fn.return_range:
+    if fn.return_range and not fn.return_type and fn.return_kind in (None, "bit"):
         parts.append(_emit_range(fn.return_range))
     parts.append(fn.name)
     return " ".join(parts)

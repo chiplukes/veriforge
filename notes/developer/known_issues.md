@@ -110,6 +110,17 @@ on an enum-typed variable or port are lowered to plain expressions
 - `name()` returns a string, so a process using it runs on the reference
   executor (as every string function).
 - A port of a 2-state enum type is not made 2-state (a variable is).
+- An unbased unsized fill literal (`'1`) is sized to 1 bit, or to the other
+  operand's width, only in a comparison, a concatenation or replication, a
+  select index, a display argument and an untyped parameter
+  (`size_fill_literals`, 2026-12-19; ivtest sv-constants); elsewhere it
+  reads as a sign-extended 32-bit -1, which fills a wider context but
+  counts 32 bits in a self-determined one (`$bits('1)`, a reduction).
+- A 2-state function or task input port clears x and z bits at the top of
+  the body (`lower_two_state`, 2026-12-19; they were kept): a `bit [3:0]`
+  return reads its x as 0. A typedef'd 2-state type (`typedef bit [3:0]
+  nib;`) is 4-state everywhere: a `nib` variable, parameter, port or
+  return keeps x and z (Icarus: 0).
 
 ### Struct members: what remains; package anonymous types, hierarchical force
 
@@ -151,11 +162,22 @@ functions in generate blocks or imported from packages work on every engine
   calling `func1();`, or a task calling itself) runs its processes on the
   reference executor on vm and compiled (`reference_subprograms`; ivtest
   br_gh418), which inline such calls.
-- The constant evaluator (`elaborate._eval_const_expr`: parameters, ranges)
-  has no x: a constant function reading a bit outside its argument or
-  local (`i[0]` of `input [2:1] i`) makes the whole call x, where Icarus
-  gives x in those bits only (ivtest br_gh531: `C2 x`, gold `x01x`). Writes
-  outside are dropped, as at run time.
+- The integer constant evaluator (`elaborate._eval_const_expr`: ranges,
+  genvars, and parameters that call no function) has no x and no widths.
+  A parameter calling a user function runs it on the 4-state reference
+  evaluator instead (`_function_parameter`, since 2026-12-19: x and z
+  arguments and locals, widths and signedness, `bit` ports and returns,
+  array and static locals; ivtest br_gh531, constfunc8/12/15, size_cast5,
+  implicit_cast9). A declaration's range bound is evaluated at its own
+  width only when it has sized-literal arithmetic (`_range_bound`: ivtest
+  pr3149494); other constant contexts still compute without overflow.
+- A function's unpacked array local is a module memory (since 2026-12-19;
+  every engine read 0 or x before): an automatic function's activations
+  share it, and it keeps its words between calls.
+- Icarus evaluates a compound assignment with a real operand into an
+  integral variable in integer arithmetic (`x /= 2.0` of `x = 5` is 2,
+  `x *= 0.5` keeps 5); every engine follows IEEE 1800 11.4.1 (`x = x /
+  2.0`, 3), so ivtest cfunc_assign_op_mixed fails.
 - A package-qualified call, `pk::f(x)`, doesn't parse (`import pk::*;`
   then `f(x)` works).
 - A task that waits is inlined into each caller with module storage
@@ -351,7 +373,9 @@ simulation unless noted:
 - **`defparam` paths** must go down from the module holding them (or start
   with its own name); through an instance-array element (`u[0].W`) and into
   a named block's or task's parameter (`u.blk.W`) work since 2026-12-18.
-  Paths upward beyond the module, or from another module, raise a
+  A module's defparam of its own parameter (`defparam c = 2'd2;`) is
+  applied since 2026-12-19 (ivtest param-width; it was ignored, or
+  rejected when the module had instances). Paths upward beyond the module, or from another module, raise a
   `ValueError`; Icarus supports them, and only warns about a path to a
   missing instance (we raise).
 - **Verilog-95 port expressions** (`module m({a, b}, d[7:0], , .B(A[2:1]))`,
@@ -430,8 +454,9 @@ found these; each needs its own fix:
 - **`%m`** prints our flattened scope names, not Icarus' (pr2091455,
   pr1898983, pr985).
 - **Reals**: `$itor` of a wide value, `-0`, `inf`, `%G` (several gold diffs).
-- **Range-expression widths** are computed in unbounded integers, not at the
-  operands' width (pr3149494).
+- **Range-expression widths**: a declaration's range bound with sized
+  arithmetic is evaluated at its own width since 2026-12-19 (pr3149494);
+  other integer-folded constants still compute without overflow.
 - **compiled only**: `->` and hierarchical targets in some compiled-only
   contexts.
 - **reference**: a variable an `always @*` reads, changed by another process
@@ -468,10 +493,8 @@ found these; each needs its own fix:
   - `$fscanf`/`$sscanf` `%u`/`%z` (fscanf_u, fscanf_z, sscanf_u, sscanf_z,
     pr2824189); `$value$plusargs` is fixed (2026-12-18: pr2202706, pr2202706b,
     pr2202706c, plus_arg_string; cmdline_parm1 needs `-P` overrides);
-  - the constant evaluator holds plain integers: no x (constfunc15's
-    out-of-range array word reads `x`, so the whole constant does) and no
-    width or signedness context (size_cast5: `4'(v) + 'd0` of a signed `v`
-    inside a constant function);
+  - the constant evaluator held plain integers (fixed 2026-12-19 for a
+    parameter calling a function, see above: constfunc15, size_cast5);
   - a real converted to a vector is 0 for an infinity or NaN; Icarus gives
     x (cast_int);
   - fixed 2026-12-03: an unsized based literal over 32 bits (big_int),
@@ -515,9 +538,12 @@ found these; each needs its own fix:
     concat1, concat2, pr1494799, pr2428890c, br978, br_ml20150424, sysargs,
     fread). Still open: `$bits(real)` is 64 (IEEE; Icarus says 1:
     pr1771903, not copied), abstime (runs to 10 s, past the corpus's time
-    limit; passes), constfunc12's and implicit_cast7/9's x
-    and z arguments (the constant evaluator holds no x), clog2's unsized
-    negatives); x and z sharing one representation (20:
+    limit; passes), clog2's `-(2**31)` (32 in Icarus, which evaluates an
+    unsized constant without overflow; 31 here, as IEEE's 32-bit integer
+    arithmetic gives); constfunc12's and implicit_cast7/9/10's x and z
+    arguments, 2-state parameters and ports are fixed 2026-12-19,
+    `test_constant_values.py`; implicit_cast13 needs `wire bit`/`wire real`
+    ports, which don't parse, and `__ICARUS__`); x and z sharing one representation (20:
     z prints x, casez with x, `pr1701921`'s two drivers; fixed 2026-12-18,
     the next section); `$simtime` (14,
     fixed 2026-12-16 with Icarus' printing of a bare `$time`-family argument

@@ -117,6 +117,7 @@ ITOR_S, ITOR_U, ADD, SUB, MUL, DIV, POW, LT, LE, EQ, RTOI, TRUNC = range(12)
     HYPOT,
 ) = range(12, 32)
 FMOD = 32  # (`%` of reals: C's fmod, as Icarus)
+CLOG2 = 33  # (`$clog2` of a real: `real_clog2`)
 COMPARE_OPS = frozenset((LT, LE, EQ))  # (1-bit results; the others are 64 bits)
 MATH_FUNCTIONS = {
     "$ln": LN,
@@ -288,6 +289,20 @@ def _math(op: int, x: float, y: float) -> float:
         return math.copysign(math.inf, x) if op == SINH else math.inf
 
 
+def real_clog2(x: float) -> int:
+    """``$clog2`` of a finite real, as Icarus: of *x* rounded half away from
+    zero; a negative value at its signed width, at least 32 bits, then
+    unsigned (`$clog2(-1.0)` is 32, `$clog2(-1e15)` 51, `$clog2(1e20)` 67).
+    It was the clog2 of the double's bit pattern (64; ivtest clog2)."""
+    n = math.trunc(x)
+    if abs(x - n) >= 0.5:  # noqa: PLR2004
+        n += 1 if x > 0 else -1
+    if n < 0:
+        width = max(32, (-n - 1).bit_length() + 1)
+        n &= (1 << width) - 1
+    return (n - 1).bit_length() if n > 0 else 0
+
+
 def real_op(op: int, a: int, a_mask: int, a_width: int, b: int) -> tuple[int, int]:
     """``$__vf_real(op, a, b)``: (value, width). *a_mask* matters only to
     ITOR_S/ITOR_U (a real's bits are never x)."""
@@ -298,6 +313,8 @@ def real_op(op: int, a: int, a_mask: int, a_width: int, b: int) -> tuple[int, in
         return real_to_int(x), 64
     if op == TRUNC:
         return real_to_int(x, truncate=True), 64
+    if op == CLOG2:
+        return (real_clog2(x) if math.isfinite(x) else 0), 64
     y = from_bits(b)
     if op == LT:
         return int(x < y), 1
@@ -598,6 +615,11 @@ class _Lowerer:
             return self._abs_min_max(e)
         if name == ATOREAL:
             return FunctionCall(e.name, [self.integral(a) for a in args], loc=e.loc), True
+        if name == "$clog2" and args:
+            inner, is_real = self.lower(args[0])
+            if is_real:  # (x for an infinity or NaN, as Icarus)
+                return _as_signed_int(inner, CLOG2, 32), False
+            return FunctionCall(e.name, [inner], loc=e.loc), False
         if name == "$rtoi" and args:
             return _as_signed_int(self.real(args[0]), TRUNC, 32), False
         if name == "$realtobits" and args:

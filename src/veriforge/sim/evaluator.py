@@ -57,7 +57,7 @@ from veriforge.semantics import (
 from .value import Value, _verilog_pow, merge_xz, signed_literal_width
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Collection, Iterable, Mapping
 
 # Stands in for a short-circuited `&&`/`||` right operand (never evaluated).
 _SHORT_CIRCUIT_RHS = Value(0, width=1)
@@ -2479,9 +2479,18 @@ def _merge_xz(a: Value, b: Value) -> Value:
 _SIGNED_KIND_WIDTHS = {"integer": 32, "int": 32, "shortint": 16, "longint": 64, "byte": 8}
 
 
-def evaluate_constant(expr: Expression, width: int, params: Mapping[str, object]) -> Value | None:
+def evaluate_constant(
+    expr: Expression,
+    width: int,
+    params: Mapping[str, object],
+    signed: Collection[str] = (),
+    functions: Iterable[object] = (),
+    memories: Mapping[str, tuple[int, int, bool]] | None = None,
+) -> Value | None:
     """Evaluate a declaration initializer (``reg [99:0] w = {4'ha, 96'h1};``)
-    at *width*, with integer (or 4-state ``Value``) parameters in scope; None if it can't be
+    at *width*, with integer (or 4-state ``Value``) parameters in scope (the
+    4-state ones in *signed* signed), the user *functions* callable and
+    *memories* (``{name: (depth, width, signed)}``, all x) in scope; None if it can't be
     evaluated. The vm/compiled engines' own initializer folding only knows a
     few shapes (literals, unary/binary +/-) -- anything else, e.g. a
     concatenation, used to be silently dropped, leaving the signal x."""
@@ -2494,8 +2503,25 @@ def evaluate_constant(expr: Expression, width: int, params: Mapping[str, object]
             if isinstance(v, (int, Value))
         }
     )
+    for name in signed:
+        ctx._signal_signed[name] = True
+    for name, (depth, mem_width, mem_signed) in (memories or {}).items():
+        ctx._memories[name] = ([Value.x(mem_width) for _ in range(depth)], mem_width)
+        ctx._memory_names.add(name)
+        if mem_signed:
+            ctx._signal_signed[name] = True
+    evaluator = ExpressionEvaluator()
+    if functions:
+        # (A constant function of an x argument read x: `localparam p =
+        # f(8'bx0z00111);` with no executor to run `f`; ivtest implicit_cast9.)
+        from .executor import StatementExecutor  # noqa: PLC0415 (executor imports this module)
+
+        executor = StatementExecutor(evaluator)
+        for func in functions:
+            executor._function_map[func.name] = func  # type: ignore[attr-defined]
+            ctx._functions[func.name] = func  # (its return width and signedness)
     try:
-        value = ExpressionEvaluator().eval(expr, ctx, width=width)
+        value = evaluator.eval(expr, ctx, width=width)
     except Exception:  # noqa: BLE001 -- not a constant expression
         return None
     return value if value.width == width else value.resize(width)

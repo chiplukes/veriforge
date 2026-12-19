@@ -314,6 +314,9 @@ def _extract_function_range_or_type(
                 return_kind = _TASK_PORT_TYPE_TOKENS[child.type]
             elif child.type in _ATOM_TYPE_TOKENS:
                 return_kind = _ATOM_TYPE_TOKENS[child.type]
+            elif child.type == "KW_BIT":
+                # (2-state: dropped, `function bit [3:0] f` returned x bits; ivtest implicit_cast9.)
+                return_kind = "bit"
             elif child.type == "KW_SIGNED":
                 signed = True
             elif child.type == "KW_UNSIGNED":

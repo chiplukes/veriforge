@@ -93,6 +93,7 @@ from .sv_functions import (
     lower_struct_param_fields,
     lower_sv_functions,
     lower_two_state,
+    size_fill_literals,
     lower_automatic_local_defaults,
     mark_reference_processes,
     lower_width_casts,
@@ -370,8 +371,9 @@ class Simulator:  # cm:a5c8f4
             declare_implicit_nets(each)  # (after resolve_sv_imports: package names are declared)
             lower_parameter_arrays(each)  # (before lower_struct_array_fields: `A[i].f` of a parameter)
             lower_struct_array_fields(each)
-        # Flatten hierarchy if instances or generate blocks are present
-        if module.generate_blocks or module.instances:
+        # Flatten hierarchy if instances, generate blocks or defparams are present
+        # (`defparam c = 2'd2;` of its own parameter; ivtest param-width)
+        if module.generate_blocks or module.instances or module.defparams:
             # Resolve SV package imports before flattening so that package
             # constants are available during generate elaboration.
             resolve_sv_imports(module, design)
@@ -390,6 +392,7 @@ class Simulator:  # cm:a5c8f4
         resolve_sv_imports(module, design)
         expand_typedef_aliases(module)  # (a type parameter's value may be one)
         _resolve_typedef_widths(module)
+        size_fill_literals(module)  # (`4'hf === '1`; before lower_wildcard_equality: `a ==? '1`)
         lower_wildcard_equality(module)  # (`==?`: widths known; before lower_width_casts, which sees its calls)
         lower_named_arguments(module)  # (first: every later pass sees positional calls)
         lower_automatic_local_defaults(module)  # (before lower_function_outputs and inline_timed_tasks copy bodies)

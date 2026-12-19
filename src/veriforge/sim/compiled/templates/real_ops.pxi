@@ -9,6 +9,7 @@ from libc.math cimport floor as _vf_floor, ceil as _vf_ceil, sin as _vf_sin, cos
 from libc.math cimport asin as _vf_asin, acos as _vf_acos, atan as _vf_atan, atan2 as _vf_atan2
 from libc.math cimport sinh as _vf_sinh, cosh as _vf_cosh, tanh as _vf_tanh, hypot as _vf_hypot
 from libc.math cimport asinh as _vf_asinh, acosh as _vf_acosh, atanh as _vf_atanh
+from libc.math cimport frexp as _vf_frexp, ldexp as _vf_ldexp
 from libc.string cimport memcpy as _vf_memcpy
 cimport cython as _vf_cython
 
@@ -42,6 +43,32 @@ cdef inline unsigned long long _vf_real_to_int(double x, int truncate) noexcept 
         return <unsigned long long>(<long long>(r - 18446744073709551616.0))
     return <unsigned long long>(<long long>r)
 
+cdef inline int _vf_clog2_d(double n) noexcept nogil:
+    # The clog2 of a positive integral double.
+    cdef int e
+    cdef double m
+    if n <= 1.0:
+        return 0
+    m = _vf_frexp(n, &e)  # (n = m * 2**e, 0.5 <= m < 1)
+    return e - 1 if m == 0.5 else e
+
+cdef inline unsigned long long _vf_real_clog2(double x) noexcept nogil:
+    # reals.py real_clog2: of x rounded; a negative value at its signed
+    # width, at least 32 bits, then unsigned. An infinity or NaN gives 0 (x).
+    cdef double n
+    cdef int w
+    if x != x or x - x != 0.0:
+        return 0
+    n = _vf_trunc(x)
+    if _vf_fabs(x - n) >= 0.5:
+        n = n + 1.0 if x > 0 else n - 1.0
+    if n >= 0:
+        return <unsigned long long>_vf_clog2_d(n)
+    w = _vf_clog2_d(-n) + 1
+    if w < 32:
+        w = 32
+    return <unsigned long long>(w - 1 if -n == _vf_ldexp(1.0, w - 1) else w)
+
 @_vf_cython.cdivision(True)
 cdef inline unsigned long long _vf_real_op(int op, unsigned long long a, unsigned long long am, int aw,
                                            unsigned long long b) noexcept nogil:
@@ -66,6 +93,8 @@ cdef inline unsigned long long _vf_real_op(int op, unsigned long long a, unsigne
         return _vf_real_to_int(x, 0)
     if op == 11:  # TRUNC
         return _vf_real_to_int(x, 1)
+    if op == 33:  # CLOG2
+        return _vf_real_clog2(x)
     y = _vf_bits_to_d(b)
     if op == 7:  # LT
         return 1 if x < y else 0

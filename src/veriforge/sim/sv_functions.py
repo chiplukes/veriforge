@@ -20,7 +20,7 @@ from __future__ import annotations
 import copy
 import re
 from collections.abc import Callable, Iterator
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeGuard
 
 from veriforge.model.base import VerilogNode
 from veriforge.model.expressions import (
@@ -34,6 +34,7 @@ from veriforge.model.expressions import (
     Literal,
     Range,
     PartSelect,
+    Replication,
     RangeSelect,
     StreamingConcatenation,
     TernaryOp,
@@ -43,7 +44,7 @@ from veriforge.model.expressions import (
 from veriforge.model.functions import FunctionDecl, TaskDecl
 from veriforge.model.parameters import Parameter
 from veriforge.model.ports import Port, PortDirection
-from veriforge.model.statements import BlockingAssign, EventTrigger
+from veriforge.model.statements import BlockingAssign, EventTrigger, SystemTaskCall
 from veriforge.model.variables import INTEGER_ATOM_WIDTHS
 from veriforge.semantics import const_int, expr_signed, expr_width, typedef_signed
 
@@ -53,6 +54,7 @@ if TYPE_CHECKING:
     from veriforge.model.design import Module
     from veriforge.model.nets import Net
     from veriforge.model.variables import Variable
+    from veriforge.model.statements import Statement
 
 _RANGE_QUERIES = {"$size", "$high", "$low", "$left", "$right", "$increment", "$dimensions", "$unpacked_dimensions"}
 _BIT_FUNCS = {"$countones", "$onehot", "$onehot0", "$isunknown", "$countbits"}
@@ -1336,6 +1338,96 @@ def lower_width_casts(module: Module) -> Module:
 
 
 # cm:6c1f8e
+_FILL_TEXTS = frozenset(("'0", "'1", "'x", "'X", "'z", "'Z"))
+_COMPARISONS = frozenset(("==", "!=", "===", "!==", "<", "<=", ">", ">=", "==?", "!=?"))
+_DISPLAY_FILL_TASKS = frozenset(("$display", "$write", "$strobe", "$monitor", "$sformatf", "$fdisplay", "$fwrite"))
+
+
+def _sized_fill(fill: Literal, width: int) -> Literal:
+    bit = (fill.original_text or "'0")[1].lower()
+    if bit in "01":
+        value = 0 if bit == "0" else (1 << width) - 1
+        return Literal(value, width=width, base="h", original_text=f"{width}'h{value:x}", loc=fill.loc)
+    return Literal(
+        0, width=width, base="b", is_x=bit == "x", is_z=bit == "z", original_text=f"{width}'b{bit}", loc=fill.loc
+    )
+
+
+def size_fill_literals(module: Module) -> Module:  # cm:8e4c1b
+    """In place: an unbased unsized fill literal (``'0``, ``'1``, ``'x``,
+    ``'z``) sized where its 32-bit reading shows (IEEE 1800-2017 5.7.1: it is
+    1 bit wide self-determined and fills its context): a comparison operand
+    takes the other operand's width, a concatenation part or replicated
+    value is 1 bit. `4'hf !== '1` was true and `{4'h0, '1}` 36 bits on every
+    engine (ivtest sv-constants). Elsewhere `'1` already fills, read as a
+    sign-extended -1."""
+    from .elaborate import _build_param_env  # noqa: PLC0415
+
+    def is_fill(e: object) -> TypeGuard[Literal]:
+        return isinstance(e, Literal) and e.original_text in _FILL_TEXTS
+
+    nodes = list(iter_nodes(module, set()))
+    if not any(is_fill(n) for n in nodes):
+        return module
+    env = {k: v for k, v in _build_param_env(module).items() if isinstance(v, int)}
+
+    def make_lower(decls: dict) -> Callable[[Expression], Expression | None]:
+        def width_of(name: str) -> int:
+            d = decls.get(name)
+            return d[2] if d is not None else 1
+
+        def lower(expr: Expression) -> Expression | None:
+            if isinstance(expr, BinaryOp) and expr.op in _COMPARISONS and is_fill(expr.left) != is_fill(expr.right):
+                fill, other = (expr.left, expr.right) if is_fill(expr.left) else (expr.right, expr.left)
+                try:
+                    width = expr_width(other, width_of, env)
+                except (ValueError, TypeError, KeyError):
+                    return None
+                sized = _sized_fill(fill, max(width, 1))  # type: ignore[arg-type]
+                if fill is expr.left:
+                    expr.left = sized
+                else:
+                    expr.right = sized
+            elif isinstance(expr, Concatenation):
+                expr.parts = [_sized_fill(p, 1) if is_fill(p) else p for p in expr.parts]
+            elif isinstance(expr, Replication) and is_fill(expr.value):
+                expr.value = _sized_fill(expr.value, 1)
+            elif isinstance(expr, (BitSelect, RangeSelect, PartSelect)):
+                # (An index is self-determined: `v['1]` is `v[1]`, not out of range.)
+                for slot in ("index", "msb", "lsb", "base", "width"):
+                    if is_fill(getattr(expr, slot, None)):
+                        setattr(expr, slot, _sized_fill(getattr(expr, slot), 1))
+            elif isinstance(expr, FunctionCall) and expr.is_system and expr.name.lower() in _DISPLAY_FILL_TASKS:
+                expr.arguments = [_sized_fill(a, 1) if is_fill(a) else a for a in expr.arguments]
+            return None
+
+        return lower
+
+    module_decls = _declarations(module, env)
+    seen: set[int] = set()
+    subprograms: list[Any] = [*module.functions, *module.tasks]
+    for tf in subprograms:
+        local = [*tf.ports, *getattr(tf, "locals", ()), *getattr(tf, "local_vars", ())]
+        _rewrite(tf, make_lower({**module_decls, **_declarations(module, env, local)}), seen)
+    lower = make_lower(module_decls)
+    _rewrite(module, lower, seen)
+    for holder in [*module.parameters, *module.nets, *module.variables]:  # (a declaration's own expression)
+        for slot in ("default_value", "initial_value"):
+            value = getattr(holder, slot, None)
+            if isinstance(value, Expression):
+                for node in value.walk():
+                    if isinstance(node, Expression):
+                        lower(node)
+    for param in module.parameters:  # (`parameter P = '1;` is 1'b1: it has no type to fill)
+        if param.param_type is None and param.width is None and is_fill(param.default_value):
+            param.default_value = _sized_fill(param.default_value, 1)
+            param.signed = False  # (`resolve_parameter_signedness` took `'1`'s internal sign)
+    for task in iter_nodes(module, set()):  # (a display task's argument is self-determined: `$display('1)` is 1)
+        if isinstance(task, SystemTaskCall) and task.task_name.lower() in _DISPLAY_FILL_TASKS:
+            task.arguments = [_sized_fill(a, 1) if is_fill(a) else a for a in task.arguments]
+    return module
+
+
 def lower_wildcard_equality(module: Module) -> Module:
     """Rewrite every ``a ==? b`` / ``a !=? b`` (IEEE 1800-2017 11.4.6: an x
     or z bit of *b* matches anything; otherwise 0 on any mismatch, x on an
@@ -1605,7 +1697,7 @@ def mark_reference_processes(module: Module) -> Module:
     any system task they have no code for). Without it they compiled the
     subprogram natively: compiled read the reference-only call as 0, or
     raised for a wide one (a `string` function, sim/strings.py)."""
-    from veriforge.model.statements import SeqBlock, SystemTaskCall, TaskEnable  # noqa: PLC0415
+    from veriforge.model.statements import SeqBlock, TaskEnable  # noqa: PLC0415
 
     marked = reference_subprograms(module)
     if not marked:
@@ -1746,8 +1838,11 @@ def lower_two_state(module: Module) -> Module:
 
     two_state_decls: list[Port | Variable | Net] = [*module.ports, *module.variables, *module.nets]
     module_two_state = {d.name for d in two_state_decls if is_two_state(d)}
-    if not module_two_state and not any(
-        is_two_state(v) for sub in [*module.functions, *module.tasks] for v in getattr(sub, "locals", [])
+    subprograms: list[FunctionDecl | TaskDecl] = [*module.functions, *module.tasks]
+    if (
+        not module_two_state
+        and not any(is_two_state(v) for sub in subprograms for v in [*getattr(sub, "locals", []), *sub.ports])
+        and not any(f.return_kind in _TWO_STATE_KINDS for f in module.functions)
     ):
         return module
 
@@ -1771,23 +1866,40 @@ def lower_two_state(module: Module) -> Module:
                 if base in names and not _is_two_state_call(node.rhs):
                     node.rhs = FunctionCall(name=TWO_STATE_CALL, arguments=[node.rhs], is_system=True)
 
-    for block in [*module.always_blocks, *module.initial_blocks, *module.continuous_assigns, *module.tasks]:
+    for block in [*module.always_blocks, *module.initial_blocks, *module.continuous_assigns]:
         rewrite(block, module_two_state)
-    for func in module.functions:
-        shadow = {func.name, *(p.name for p in func.ports), *(v.name for v in func.locals)}
-        local_two_state = {v.name for v in func.locals if is_two_state(v)}
-        if func.body is not None:
-            rewrite(func.body, (module_two_state - shadow) | local_two_state)
-            # An automatic function's locals start at their default each call.
-            inits = [
+    from veriforge.model.statements import SeqBlock  # noqa: PLC0415
+
+    for sub in subprograms:
+        if sub.body is None:
+            continue
+        is_function = isinstance(sub, FunctionDecl)
+        shadow = {*(p.name for p in sub.ports), *(v.name for v in sub.locals), *([sub.name] if is_function else [])}
+        decls: list[Port | Variable] = [*sub.ports, *sub.locals]
+        local_two_state = {v.name for v in decls if is_two_state(v)}
+        if (
+            isinstance(sub, FunctionDecl) and sub.return_kind in _TWO_STATE_KINDS
+        ):  # (`function bit [3:0] f`: `f = 'x` returns 0)
+            local_two_state.add(sub.name)
+        rewrite(sub.body, (module_two_state - shadow) | local_two_state)
+        # A 2-state input port reads an argument's x/z bits as 0 (`f(8'bx0z00111)` of `input bit [11:0] v`
+        # kept them; ivtest implicit_cast9/10).
+        inits: list[Statement] = [
+            BlockingAssign(
+                Identifier(p.name), FunctionCall(name=TWO_STATE_CALL, arguments=[Identifier(p.name)], is_system=True)
+            )
+            for p in sub.ports
+            if is_two_state(p) and p.direction != PortDirection.OUTPUT and not getattr(p, "dimensions", None)
+        ]
+        # An automatic function's locals start at their default each call.
+        if is_function:
+            inits += [
                 BlockingAssign(Identifier(v.name), Literal(0, base="d", signed=False, original_text="0"))
-                for v in func.locals
+                for v in sub.locals
                 if v.name in local_two_state and v.initial_value is None and not v.dimensions
             ]
-            if inits:
-                from veriforge.model.statements import SeqBlock  # noqa: PLC0415
-
-                func.body = SeqBlock(statements=[*inits, func.body])
+        if inits:
+            sub.body = SeqBlock(statements=[*inits, sub.body])
     return module
 
 

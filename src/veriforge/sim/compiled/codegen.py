@@ -280,6 +280,7 @@ class CythonCodegen(
         "_timing_diagnostics",
         "_var_init",
         "_z_mems",
+        "_z_params",
         "_z_sids",
     )
 
@@ -330,6 +331,7 @@ class CythonCodegen(
         self._param_env: dict[str, int] = {}
         self._mem_two_state: set[int] = set()
         self._mem_floating: set[int] = set()  # net arrays: start at z
+        self._z_params: set[str] = set()  # parameters with z bits (`_scan_z_signals` seeds)
         self._var_init: dict[int, tuple[int, int]] = {}
         self._struct_signal_types: dict[str, object] = {}
         self._struct_type_map: dict[str, object] = {}
@@ -1808,7 +1810,8 @@ class CythonCodegen(
         # (Not the top's input ports: nearly every signal would follow, and
         # stores into z-capable signals skip the specialized store paths. A z
         # driven into one from Python reads as x here.)
-        seeds: set[str] = set()
+        # (A parameter whose value has z bits: `localparam p = f(8'bz);` read x.)
+        seeds: set[str] = set(self._z_params)
         functions = {f.name: f for f in module.functions}
         # A function's body, by its locals' signals (`__func_f.x`); a call's
         # arguments bind its ports. (Its return value carries no z.)
@@ -2523,6 +2526,8 @@ __vf_init_workers()
                     self._param_init[sid] = val & ((1 << width) - 1)
         signed = {p.name for p in module.parameters if p.signed}
         for name, value in x_parameter_values(module, param_env).items():  # (x or z bits)
+            if value.zbits:
+                self._z_params.add(name)
             if name not in self._signal_map:
                 sid = self._register_signal(name, value.width, signed=name in signed)
                 self._var_init[sid] = (value.val, value.mask)  # (not `_param_init`: those are 2-state constants)

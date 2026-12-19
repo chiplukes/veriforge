@@ -21,7 +21,7 @@ import re
 from dataclasses import dataclass, field
 from typing import TypeVar
 from functools import lru_cache
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 
 from lark.exceptions import UnexpectedInput
 
@@ -473,9 +473,13 @@ def _hoist_static_function_locals(module: Module, function: FunctionDecl, existi
     kept by `local_initializer_statements`) as module variables
     ``__vf_static_<function>__<name>``: they keep their value between calls,
     and an initializer is set once, at time 0, as a module variable's is.
+    An unpacked array local too, as a module memory (an automatic
+    function's activations share it): no engine kept one in a function
+    (`reg [3:0] tmp [0:1]; tmp[0] = v[3:0];` read 0/x, 2 on vm; ivtest
+    constfunc15).
     (Tasks' locals are all module variables already: materialize_task_locals.)
     Returns the names of those with an initializer."""
-    statics = [v for v in function.locals if v.lifetime == "static" or v.initial_value is not None]
+    statics = [v for v in function.locals if v.lifetime == "static" or v.initial_value is not None or v.dimensions]
     if not statics:
         return set()
     renames: dict[str, str] = {}
@@ -836,6 +840,7 @@ def flatten_module(top: Module, design: Design | None = None) -> Module:  # cm:9
     # typedefs are available during generate elaboration.
     if design is not None:
         resolve_sv_imports(top, design)
+    top = _apply_own_defparams(top)
 
     # Elaborate generate constructs first
     if top.generate_blocks:
@@ -1175,11 +1180,37 @@ def _slice_bits(
     return WidthCast(Literal(hi - lo + 1), shifted, loc=expr.loc)
 
 
+def _sized_arithmetic(expr: Expression) -> bool:
+    """An operator that can overflow over a sized literal (``4'b1111 + 4'b0001``)."""
+    return (
+        not isinstance(expr, Literal)
+        and any(isinstance(n, BinaryOp) and n.op in ("+", "-", "*", "**", "<<", "<<<") for n in expr.walk())
+        and any(isinstance(n, Literal) and n.width for n in expr.walk())
+    )
+
+
+def _range_bound(expr: Expression, env: dict[str, int | str]) -> int | str:
+    """A range bound's value, at the bound expression's own width: `[4'b1111
+    + 4'b0001 >> 1 : 0]` is `[0:0]`, the sum overflowing 4 bits. (The integer
+    folder has no widths: it was `[8:0]` on every engine; ivtest pr3149494.)"""
+    value = _eval_const_expr(expr, env)
+    if isinstance(value, int) and _sized_arithmetic(expr):
+        from .evaluator import evaluate_constant  # noqa: PLC0415
+
+        width = _constant_expression_width(expr, env)
+        if width:
+            scope = {k: v for k, v in env.items() if isinstance(v, int) and not isinstance(v, bool)}
+            four_state = evaluate_constant(expr, width, scope)
+            if four_state is not None and not four_state.mask:
+                return four_state.val
+    return value
+
+
 def _try_resolve_range(r: Range, env: dict[str, int | str]) -> Range:
     """Try to resolve a Range to concrete Literal bounds.  Returns *r* unchanged on failure."""
     try:
-        msb_val = _eval_const_expr(r.msb, env)
-        lsb_val = _eval_const_expr(r.lsb, env)
+        msb_val = _range_bound(r.msb, env)
+        lsb_val = _range_bound(r.lsb, env)
         if isinstance(msb_val, int) and isinstance(lsb_val, int):
             return Range(Literal(msb_val), Literal(lsb_val))
     except (ValueError, TypeError, KeyError):
@@ -1202,11 +1233,13 @@ def _resolve_parameterized_widths(sub: Module, *, only_calls: bool = False) -> N
     integer: `W = GAIN * 4` with `GAIN = 1.5`).
     """
     env = _build_param_env(sub)
-    if not env:
-        return
 
     def resolve(r: Range, env: dict[str, int | str]) -> Range:
-        if only_calls and not any(isinstance(n, FunctionCall) for n in (*r.msb.walk(), *r.lsb.walk())):
+        if (
+            only_calls
+            and not any(isinstance(n, FunctionCall) for n in (*r.msb.walk(), *r.lsb.walk()))
+            and not (_sized_arithmetic(r.msb) or _sized_arithmetic(r.lsb))
+        ):
             return r
         return _try_resolve_range(r, env)
 
@@ -1448,6 +1481,33 @@ def _param_override_map(
             )
         override_map[name] = value
     return override_map
+
+
+def _apply_own_defparams(module: Module) -> Module:
+    """*module* with its defparams of its own parameters (``defparam c =
+    2'd2;``, ``defparam top.c = ...``) applied: a copy, those parameters'
+    values replaced (after an instance's overrides: a defparam wins). They
+    were ignored, or rejected as reaching no instance (ivtest param-width)."""
+    own = {p.name for p in module.parameters}
+    values: dict[str, Expression] = {}
+    rest: list[DefParam] = []
+    for dp in module.defparams:
+        path = dp.path
+        if path not in own and path.startswith(module.name + "."):
+            path = path[len(module.name) + 1 :]
+        if path in own:
+            values[path] = dp.value
+        else:
+            rest.append(dp)
+    if not values:
+        return module
+    module = copy.copy(module)  # (the module may be shared)
+    module.defparams = rest
+    module.parameters = [copy.copy(p) for p in module.parameters]
+    for param in module.parameters:
+        if param.name in values:
+            param.default_value = copy.deepcopy(values[param.name])
+    return module
 
 
 def _route_defparams(
@@ -1752,6 +1812,7 @@ def x_parameter_values(module: Module, env: dict[str, int | str]) -> dict[str, V
     1'bx` read 8'h78, its ASCII.)
     """
     out: dict[str, Value] = {}
+    signed = {p.name for p in module.parameters if p.signed}
     changed = True
     while changed:
         changed = False
@@ -1762,13 +1823,66 @@ def x_parameter_values(module: Module, env: dict[str, int | str]) -> dict[str, V
             prefix = param.name.rpartition(".")[0]
             names = {n.name for n in expr.walk() if isinstance(n, Identifier) and not n.hierarchy}
             uses_x = any(f"{prefix}.{n}" in out if prefix else n in out for n in names)
-            if not uses_x and not _has_x_literal(expr) and not _may_fold_to_x(expr):
+            if (
+                not uses_x
+                and not _has_x_literal(expr)
+                and not _may_fold_to_x(expr)
+                and not _calls_user_function(expr, module.functions)
+            ):
                 continue
-            value = _four_state_parameter(param, env, out)
+            value = _four_state_parameter(param, env, out, signed, module.functions)
             if value is not None:
                 out[param.name] = value
                 changed = True
     return out
+
+
+def _const_variable_width(var: Variable, env: dict[str, int | str]) -> int:
+    """A variable's declared width, for a constant evaluation (32 if its range isn't constant)."""
+    if var.width is not None:
+        try:
+            msb, lsb = _eval_const_expr(var.width.msb, env), _eval_const_expr(var.width.lsb, env)
+        except (ValueError, TypeError):
+            return 32
+        return abs(msb - lsb) + 1 if isinstance(msb, int) and isinstance(lsb, int) else 32
+    kind = getattr(var.kind, "value", "")
+    return INTEGER_ATOM_WIDTHS.get(kind, 64 if kind in ("time", "real", "realtime") else 1)
+
+
+def _calls_user_function(expr: Expression, functions: Iterable[FunctionDecl]) -> bool:
+    names = {f.name for f in functions}
+    return bool(names) and any(isinstance(n, FunctionCall) and n.name in names for n in expr.walk())
+
+
+def _function_parameter(
+    param: Parameter, env: dict[str, int | str], functions: list[FunctionDecl], signed: Collection[str]
+) -> int | None:
+    """The value of a parameter that calls a constant function, from the
+    4-state evaluator running the function as the reference engine does
+    (`_four_state_parameter`); None to leave it to the integer folder: no
+    call, an operand not known yet, or not evaluable. Raises ValueError if
+    the value has x or z bits (`x_parameter_values` registers it).
+
+    The integer folder has no x or z and approximates the operators: an
+    uninitialized local, a `casez` on an x argument, or `4'(v) + 'd0` of a
+    signed `v` (sign-extended in an unsigned context) folded wrong on every
+    engine (ivtest constfunc8, constfunc12, constfunc15, size_cast5).
+    """
+    expr = param.default_value
+    if expr is None or not _calls_user_function(expr, functions):
+        return None
+    names = {f.name for f in functions}
+    for node in expr.walk():
+        if isinstance(node, Identifier) and not node.hierarchy and node.name not in env and node.name not in names:
+            return None
+    value = _four_state_parameter(param, env, None, signed, functions)
+    if value is None:
+        return None
+    if value.mask:
+        raise ValueError(f"{param.name} has x or z bits")
+    if param.signed and value.val >> (value.width - 1) & 1:
+        return value.val - (1 << value.width)
+    return value.val
 
 
 def _has_x_literal(expr: Expression) -> bool:
@@ -1810,20 +1924,66 @@ def _may_fold_to_x(expr: Expression) -> bool:
 
 
 def _four_state_parameter(
-    param: Parameter, env: dict[str, int | str], known: Mapping[str, Value] | None = None
+    param: Parameter,
+    env: dict[str, int | str],
+    known: Mapping[str, Value] | None = None,
+    signed: Collection[str] = (),
+    functions: Iterable[FunctionDecl] = (),
 ) -> Value | None:
     """*param*'s value evaluated 4-state at its width, with the integer
-    parameters of *env* and the 4-state ones of *known* in scope; None if
-    it isn't a constant."""
+    parameters of *env* and the 4-state ones of *known* (the *signed* ones
+    signed) in scope and the constant *functions* callable; None if it isn't a constant. A 2-state parameter
+    (``bit``, ``int``, ...) reads its value's x and z bits as 0."""
     from .evaluator import evaluate_constant  # noqa: PLC0415
+    from .sv_functions import _TWO_STATE_KINDS  # noqa: PLC0415
 
     assert param.default_value is not None
-    scope: dict[str, int | Value] = {k: v for k, v in env.items() if isinstance(v, int)}
+    # (At their declared widths: a function's `~P` of `localparam [3:0] P` is 4 bits.)
+    scope: dict[str, int | Value] = {}
+    for k, v in env.items():
+        w = env.get(f"$bits:{k}")
+        if isinstance(v, str):  # (a string parameter's bytes: `CHAR[8*i +: 8]` of `CHAR = "10"`; ivtest function9)
+            bits = int.from_bytes(v.encode("latin-1"), "big")
+            scope[k] = Value(bits, width=w if isinstance(w, int) and w > 0 else max(len(v) * 8, 1))
+        elif isinstance(v, int) and not isinstance(v, bool):
+            scope[k] = Value(v & ((1 << w) - 1), width=w) if isinstance(w, int) and w > 0 else v
     scope.update(known or {})
+    signed_names = set(signed)
     prefix = param.name.rpartition(".")[0]
     if prefix:
         scope |= {k[len(prefix) + 1 :]: v for k, v in scope.items() if k.startswith(prefix + ".")}
-    return evaluate_constant(param.default_value, parameter_signal_width(param, env), scope)
+        signed_names |= {k[len(prefix) + 1 :] for k in signed if k.startswith(prefix + ".")}
+    memories: dict[str, tuple[int, int, bool]] = {}
+    for func in functions:
+        # A static local starts at its initializer, afresh for each parameter as in Icarus
+        # (`localparam a = f(2), b = f(3);` don't share it; ivtest func_init_var1).
+        for var in func.static_storage:
+            if var.dimensions:  # (an array local: `_hoist_static_function_locals`)
+                depth = 1
+                for dim in var.dimensions:
+                    try:
+                        msb, lsb = _eval_const_expr(dim.msb, env), _eval_const_expr(dim.lsb, env)
+                    except (ValueError, TypeError):
+                        break
+                    if not isinstance(msb, int) or not isinstance(lsb, int):
+                        break
+                    depth *= abs(msb - lsb) + 1
+                else:
+                    memories[var.name] = (depth, _const_variable_width(var, env), bool(var.signed))
+            elif var.initial_value is not None:
+                init = evaluate_constant(var.initial_value, _const_variable_width(var, env), scope)
+                if init is not None:
+                    scope[var.name] = init
+    # (A signed x parameter was zero-extended: `logic signed [11:0] w = sx;`
+    # of `sx = 8'bx0z00111` gave 0000x0z00111, not xxxxx0z00111; ivtest
+    # implicit_cast7.)
+    value = evaluate_constant(
+        param.default_value, parameter_signal_width(param, env), scope, signed_names, list(functions), memories
+    )
+    if value is not None and value.mask and param.param_type in _TWO_STATE_KINDS:
+        # (`bit [11:0] b = ux;` kept ux's x and z bits; ivtest implicit_cast7.)
+        value = Value(value.val & ~value.mask, width=value.width)
+    return value
 
 
 _BUILTIN_TYPE_PREFIX = "__vf_"
@@ -3883,6 +4043,7 @@ def _build_param_env(module: Module, overrides: dict[str, int] | None = None) ->
     # where S_COUNT is declared after M_ID_WIDTH).  Keep retrying any params
     # that failed to evaluate until no more progress is made.
     remaining = [p for p in module.parameters if p.default_value is not None]
+    signed_params = {p.name for p in module.parameters if p.signed}
     while remaining:
         progress = False
         still_pending: list = []
@@ -3912,7 +4073,9 @@ def _build_param_env(module: Module, overrides: dict[str, int] | None = None) ->
                 local_env[f"$bits:{p.name.rsplit('.', 1)[-1]}"] = width
                 progress = True
             try:
-                value = _eval_const_expr(p.default_value, local_env)
+                value = _function_parameter(p, local_env, module_funcs or [], signed_params)
+                if value is None:
+                    value = _eval_const_expr(p.default_value, local_env)
                 if isinstance(value, int) and _has_negative_signed_operand(p.default_value):
                     value = _signed_literal_parameter(p, module, local_env, value)
                 if p.name not in env or env[p.name] != value:
