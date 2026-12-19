@@ -358,6 +358,32 @@ simulation unless noted:
   since 2026-12-18: sim/port_expressions.py) leave out an `inout` one and one
   joining ports of different directions (both raise).
 
+### Parsing: what is still refused (each with a readable error)
+
+**Status**: Open (2026-12-18). The ivtest parse failures that remain are
+constructs outside veriforge's scope or not supported yet; each is reported
+by name (`syntax_errors.py`: `UNSUPPORTED_CONSTRUCTS`, `_misplaced`), not as
+"unexpected token":
+
+- **Variables in a package** (`package p; word_t w; endpackage`: ivtest
+  sv_package4, sv_wildcard_import1-3/6) and **at compilation-unit scope**
+  (sv_unit3b, sv_wildcard_import7). A package's parameters, types,
+  functions and tasks work; a shared variable needs storage every importer
+  sees.
+- **Nested module declarations** (sv_timeunit_prec3b/4b).
+- **Verilog-AMS** scale factors (`1.0a`) and parameter value ranges
+  (`from [..] exclude [..]`), as other Verilog-AMS.
+- **A bare `begin ... end` in a generate region** (br988, pr2257003/b): an
+  error in Icarus too.
+- **A macro never defined** is an error (Icarus warns and expands it to
+  nothing); one used after its `` `undef `` expands to nothing with a warning
+  (IEEE 1364-2005 19.3.2).
+- **Specify path delays** parse but aren't modeled: the Simulator warns
+  ("specify path delays are not modeled") for each module that has them.
+- ivtest macro_with_args' gold file predates Icarus 14: an empty macro
+  stringified (```` ``E ````) is `""`, and `%s` of it a space, in Icarus 14
+  as here.
+
 ### Open families from ivtest's gold files
 
 **Status**: Open (2026-11-26). Comparing every engine with ivtest's gold

@@ -24,9 +24,10 @@ from ..model.base import Comment, SourceLocation
 if TYPE_CHECKING:
     from ..model.base import VerilogNode
 
-# Matches // line comments and /* block */ comments.
-# The block comment pattern handles nested newlines correctly.
-_COMMENT_RE = re.compile(r"//[^\n]*|/\*[\s\S]*?\*/")
+# Matches // line comments and /* block */ comments -- and string literals,
+# matched first and left alone: a `//` inside one (`$display(" // x")`) used to
+# start a comment that swallowed its closing quote (ivtest pr2673846).
+_COMMENT_RE = re.compile(r'"(?:\\.|[^"\\\n])*"|//[^\n]*|/\*[\s\S]*?\*/')
 
 
 # cm:96c35e
@@ -48,6 +49,8 @@ def extract_comments(source: str, source_file: str | None = None) -> tuple[str, 
 
     def _replace_and_capture(match: re.Match) -> str:
         raw = match.group()
+        if raw.startswith('"'):
+            return raw
         start = match.start()
 
         # Calculate line and column (1-based)

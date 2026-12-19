@@ -66,10 +66,12 @@ _VERILOG_PRECEDENCE: dict[str, int] = {
     "==?": 6,
     "!=?": 6,
     "&": 7,
+    "~&": 7,
     "^": 8,
     "^~": 8,
     "~^": 8,
     "|": 9,
+    "~|": 9,
     "&&": 10,
     "||": 11,
 }
@@ -193,6 +195,14 @@ def _flatten_binary_chain(  # noqa: PLR0913
         operands.append(right_node)
 
 
+def _binary(op: str, left: Expression, right: Expression, loc: SourceLocation | None) -> Expression:
+    """A BinaryOp; Icarus's binary ``a ~& b`` and ``a ~| b`` as ``~(a & b)``
+    and ``~(a | b)``."""
+    if op in ("~&", "~|"):
+        return UnaryOp(op="~", operand=BinaryOp(op=op[1], left=left, right=right, loc=loc), loc=loc)
+    return BinaryOp(op=op, left=left, right=right, loc=loc)
+
+
 def _rebuild_with_precedence(
     operands: list[Tree | Token],
     operators: list[str],
@@ -218,7 +228,7 @@ def _rebuild_with_precedence(
             op_stack.pop()
             right = output.pop()
             left = output.pop()
-            output.append(BinaryOp(op=top_op, left=left, right=right, loc=top_loc))
+            output.append(_binary(top_op, left, right, top_loc))
 
         op_stack.append((op, locs[i]))
         output.append(build_child_fn(operands[i + 1], source_file))
@@ -227,7 +237,7 @@ def _rebuild_with_precedence(
         op, loc = op_stack.pop()
         right = output.pop()
         left = output.pop()
-        output.append(BinaryOp(op=op, left=left, right=right, loc=loc))
+        output.append(_binary(op, left, right, loc))
 
     return output[0]
 
@@ -253,7 +263,7 @@ def _build_binary_chain(
     if len(operators) == 1:
         left = build_child_fn(operands[0], source_file)
         right = build_child_fn(operands[1], source_file)
-        return BinaryOp(op=operators[0], left=left, right=right, loc=locs[0])
+        return _binary(operators[0], left, right, locs[0])
 
     return _rebuild_with_precedence(operands, operators, locs, build_child_fn, source_file)
 
@@ -485,7 +495,7 @@ def _token_to_expression(token: Token, source_file: str | None) -> Expression:
         )
         return Identifier(name=text, loc=loc)
 
-    if kind == "REAL_NUMBER":
+    if kind == "REAL_NUMBER" or (kind == "DELAY_NUMBER" and any(c in text for c in ".eE")):
         try:
             return Literal(value=float(text.replace("_", "")), original_text=text)
         except ValueError:

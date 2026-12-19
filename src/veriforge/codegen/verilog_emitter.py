@@ -69,6 +69,7 @@ from ..model.nets import Net
 from ..model.parameters import Parameter
 from ..model.ports import Port, PortDirection
 from ..model.statements import (
+    WaitForkStatement,
     BlockingAssign,
     CaseItem,
     CaseStatement,
@@ -1683,6 +1684,8 @@ def _emit_statement(  # noqa: PLR0911, PLR0912
         return _emit_wait_statement(stmt, indent, current_indent, prefix)
     elif isinstance(stmt, DisableStatement):
         return f"{prefix}disable {stmt.target};"
+    elif isinstance(stmt, WaitForkStatement):
+        return f"{prefix}wait fork;"
     elif isinstance(stmt, ProceduralContinuousAssign):
         rhs = "" if stmt.rhs is None else f" = {emit_expression(stmt.rhs)}"
         return f"{prefix}{stmt.kind} {emit_expression(stmt.lhs)}{rhs};"

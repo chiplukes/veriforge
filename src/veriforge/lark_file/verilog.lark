@@ -599,6 +599,8 @@ net_declaration: net_type (KW_SIGNED | _KW_UNSIGNED)? delay3? list_of_net_identi
     | KW_TRIREG charge_strength? ( KW_VECTORED | KW_SCALARED )? (KW_SIGNED | _KW_UNSIGNED)? range delay3? list_of_net_identifiers ";"
     | KW_TRIREG drive_strength? ( KW_VECTORED | KW_SCALARED )? (KW_SIGNED | _KW_UNSIGNED)? range delay3? list_of_net_decl_assignments ";"
     | net_type_true _net_data_type delay3? (list_of_net_identifiers | list_of_net_decl_assignments) ";"
+    // (Icarus: a 2-state net, `wire bit [7:0] v;`, whose drivers' x/z bits read 0; ivtest br_gh99e)
+    | net_type_true KW_BIT (KW_SIGNED | _KW_UNSIGNED)? range* delay3? (list_of_net_identifiers | list_of_net_decl_assignments) ";"
     | net_type_true drive_strength? KW_LOGIC (KW_SIGNED | _KW_UNSIGNED)? range* delay3? (list_of_net_identifiers | list_of_net_decl_assignments) ";"
 // SV: a net of a user-defined type or of a packed struct, union or enum
 // (IEEE 1800-2017 6.7.1): the builder makes its names variables of that type
@@ -621,7 +623,9 @@ _net_data_type: KW_REAL | KW_REALTIME | _port_atom_type
 // SYNTHESIZABLE: NO
 // EXAMPLE: real voltage;
 // SUPPORT: NO
-real_declaration: KW_REAL list_of_real_identifiers ";"
+real_declaration: _KW_REG_BEFORE_REAL? KW_REAL list_of_real_identifiers ";"
+// (Icarus: `reg real r;` is `real r;`)
+_KW_REG_BEFORE_REAL: /reg(?=\s+real(?![a-zA-Z0-9_$]))/
 // BNF: realtime_declaration ::= realtime list_of_real_identifiers ;
 // PRIORITY: LOW
 // SYNTHESIZABLE: NO
@@ -640,13 +644,16 @@ reg_declaration: KW_REG (KW_SIGNED | _KW_UNSIGNED)? range* list_of_variable_iden
 // SYNTHESIZABLE: YES
 // EXAMPLE: logic [7:0] data;
 // SUPPORT: YES
-logic_declaration: KW_LOGIC (KW_SIGNED | _KW_UNSIGNED)? range* list_of_variable_identifiers ";"
+logic_declaration: (KW_LOGIC | KW_REG_LOGIC) (KW_SIGNED | _KW_UNSIGNED)? range* list_of_variable_identifiers ";"
 // SV: bit_declaration ::= bit [ signed ] [ range ] list_of_variable_identifiers ;
 // PRIORITY: HIGH
 // SYNTHESIZABLE: YES
 // EXAMPLE: bit [3:0] nibble;
 // SUPPORT: YES
-bit_declaration: KW_BIT (KW_SIGNED | _KW_UNSIGNED)? range* list_of_variable_identifiers ";"
+bit_declaration: (KW_BIT | KW_REG_BOOL) (KW_SIGNED | _KW_UNSIGNED)? range* list_of_variable_identifiers ";"
+// (Icarus: `reg bool [31:0] i;` is a 2-state `bit [31:0] i;`, `reg logic` is `logic`)
+KW_REG_BOOL: /reg\s+bool(?![a-zA-Z0-9_$])/
+KW_REG_LOGIC: /reg\s+logic(?![a-zA-Z0-9_$])/
 // SV: byte_declaration ::= byte [ signed ] list_of_variable_identifiers ;
 // PRIORITY: MEDIUM
 // SYNTHESIZABLE: YES
@@ -1076,7 +1083,9 @@ range: "[" msb_constant_expression ":" lsb_constant_expression "]"
 // SYNTHESIZABLE: YES
 // EXAMPLE: function automatic [7:0] add; input [7:0] a, b; begin add = a + b; end endfunction
 // SUPPORT: YES
-function_declaration: KW_FUNCTION _lifetime? function_range_or_type? FUNCTION_IDENTIFIER ";" function_item_declaration function_item_declaration* (function_statement | ";")* KW_ENDFUNCTION _END_LABEL?
+// (IEEE 1800-2017 13.4: a function may have no ports or declarations at all,
+// `function void f; endfunction`; ivtest function10)
+function_declaration: KW_FUNCTION _lifetime? function_range_or_type? FUNCTION_IDENTIFIER ";" function_item_declaration* (function_statement | ";")* KW_ENDFUNCTION _END_LABEL?
     | KW_FUNCTION _lifetime? function_range_or_type? FUNCTION_IDENTIFIER "(" function_port_list? ")" ";" block_item_declaration* (function_statement | ";")* KW_ENDFUNCTION _END_LABEL?
 
 // BNF: function_item_declaration ::=
@@ -1265,13 +1274,13 @@ task_port_type: KW_INTEGER | KW_REAL | KW_REALTIME | KW_TIME
 block_item_declaration: attribute_instance* _lifetime? KW_REG (KW_SIGNED | _KW_UNSIGNED)? range? list_of_block_variable_identifiers ";"
     | attribute_instance* _lifetime? KW_INTEGER _signing? list_of_block_variable_identifiers ";"
     | attribute_instance* _lifetime? KW_TIME list_of_block_variable_identifiers ";"
-    | attribute_instance* _lifetime? KW_REAL list_of_block_real_identifiers ";"
+    | attribute_instance* _lifetime? _KW_REG_BEFORE_REAL? KW_REAL list_of_block_real_identifiers ";"
     | attribute_instance* _lifetime? KW_REALTIME list_of_block_real_identifiers ";"
     | attribute_instance* event_declaration
     | attribute_instance* local_parameter_declaration ";"
     | attribute_instance* parameter_declaration ";"
-    | attribute_instance* _lifetime? KW_LOGIC (KW_SIGNED | _KW_UNSIGNED)? range? list_of_block_variable_identifiers ";"
-    | attribute_instance* _lifetime? KW_BIT (KW_SIGNED | _KW_UNSIGNED)? range? list_of_block_variable_identifiers ";"
+    | attribute_instance* _lifetime? (KW_LOGIC | KW_REG_LOGIC) (KW_SIGNED | _KW_UNSIGNED)? range? list_of_block_variable_identifiers ";"
+    | attribute_instance* _lifetime? (KW_BIT | KW_REG_BOOL) (KW_SIGNED | _KW_UNSIGNED)? range? list_of_block_variable_identifiers ";"
     | attribute_instance* _lifetime? KW_INT _signing? list_of_block_variable_identifiers ";"
     | attribute_instance* _lifetime? KW_BYTE _signing? list_of_block_variable_identifiers ";"
     | attribute_instance* _lifetime? KW_SHORTINT _signing? list_of_block_variable_identifiers ";"
@@ -1540,6 +1549,10 @@ module_instantiation: MODULE_IDENTIFIER parameter_value_assignment? module_insta
 // EXAMPLE: #(.WIDTH(8), .DEPTH(16))
 // SUPPORT: YES
 parameter_value_assignment: "#" "(" list_of_parameter_assignments? ")"
+    | "#" bare_parameter_assignment
+// (Icarus: `bar #345 u();` is `bar #(345) u();`, ivtest z1)
+bare_parameter_assignment: DELAY_NUMBER -> ordered_parameter_assignment
+    | IDENTIFIER -> ordered_parameter_assignment
 // BNF: list_of_parameter_assignments ::=
 //     ordered_parameter_assignment { , ordered_parameter_assignment } |
 //     named_parameter_assignment { , named_parameter_assignment }
@@ -1547,8 +1560,12 @@ parameter_value_assignment: "#" "(" list_of_parameter_assignments? ")"
 // SYNTHESIZABLE: YES
 // EXAMPLE: .WIDTH(8), .DEPTH(16)
 // SUPPORT: YES
-list_of_parameter_assignments: ordered_parameter_assignment ( "," ordered_parameter_assignment )*
+list_of_parameter_assignments: ordered_parameter_assignment
+    | _ordered_parameter_slot ( "," _ordered_parameter_slot )+
     | named_parameter_assignment ( "," named_parameter_assignment )*
+// (An empty slot, `#( , 4)`, keeps that parameter's default; ivtest pr1716276.)
+_ordered_parameter_slot: ordered_parameter_assignment | empty_parameter_assignment
+empty_parameter_assignment:
 // BNF: ordered_parameter_assignment ::= expression
 // PRIORITY: HIGH
 // SYNTHESIZABLE: YES
@@ -2100,6 +2117,7 @@ statement: attribute_instance* blocking_assignment ";"
     | attribute_instance* case_statement
     | attribute_instance* conditional_statement
     | attribute_instance* disable_statement
+    | attribute_instance* wait_fork_statement
     | attribute_instance* event_trigger
     | attribute_instance* loop_statement
     | attribute_instance* nonblocking_assignment ";"
@@ -2176,6 +2194,7 @@ matched_statement: attribute_instance* blocking_assignment ";"
     | attribute_instance* case_statement
     | matched_conditional_statement
     | attribute_instance* disable_statement
+    | attribute_instance* wait_fork_statement
     | attribute_instance* event_trigger
     | matched_loop_statement
     | attribute_instance* nonblocking_assignment ";"
@@ -2227,6 +2246,12 @@ delay_or_event_control: delay_control
 // SUPPORT: YES
 disable_statement: KW_DISABLE hierarchical_task_identifier ";"
     | KW_DISABLE hierarchical_block_identifier ";"
+// SV: wait_statement ::= wait fork ; (IEEE 1800-2017 9.6.1)
+// PRIORITY: LOW
+// SYNTHESIZABLE: NO
+// EXAMPLE: wait fork;
+// SUPPORT: YES
+wait_fork_statement: KW_WAIT KW_FORK ";"
 // BNF: event_control ::=
 //     @ hierarchical_event_identifier
 //     | @ ( event_expression )
@@ -2712,6 +2737,8 @@ simple_path_declaration: parallel_path_description "=" path_delay_value
 // EXAMPLE: (a => b)
 // SUPPORT: NO
 parallel_path_description: "(" specify_input_terminal_descriptor  polarity_operator? "=>" specify_output_terminal_descriptor ")"
+    // (Icarus: several sources, `(a, b, ci => co) = 1.5;`, as `*>`; ivtest pr1877743)
+    | "(" list_of_path_inputs polarity_operator? "=>" specify_output_terminal_descriptor ")"
 // BNF: full_path_description ::=
 //     ( list_of_path_inputs [ polarity_operator ] *> list_of_path_outputs )
 // PRIORITY: LOW
@@ -3004,7 +3031,7 @@ hold_timing_check: "$hold" "(" reference_event "," data_event "," timing_check_l
 // SYNTHESIZABLE: NO
 // EXAMPLE: $setuphold(posedge clk, d, 1, 2);
 // SUPPORT: NO
-setuphold_timing_check: "$setuphold" "(" reference_event "," data_event "," timing_check_limit "," timing_check_limit ( notifier? ( "," stamptime_condition? ( "," checktime_condition? ( "," delayed_reference? ( "," delayed_data? )? )? )? )? )? ")" ";"
+setuphold_timing_check: "$setuphold" "(" reference_event "," data_event "," timing_check_limit "," timing_check_limit ( "," notifier? ( "," stamptime_condition? ( "," checktime_condition? ( "," delayed_reference? ( "," delayed_data? )? )? )? )? )? ")" ";"
 // BNF: $recovery_timing_check ::=
 //     $recovery ( reference_event , data_event , timing_check_limit [ , [ notifier ] ] ) ;
 // PRIORITY: LOW
@@ -3101,8 +3128,9 @@ data_event: timing_check_event
 // SYNTHESIZABLE: NO
 // EXAMPLE: d_delayed
 // SUPPORT: NO
+// (The BNF's brackets are literal here: `D[0]`; ivtest pr1520314.)
 delayed_data: TERMINAL_IDENTIFIER
-    | TERMINAL_IDENTIFIER constant_mintypmax_expression?
+    | TERMINAL_IDENTIFIER "[" constant_mintypmax_expression "]"
 // BNF: delayed_reference ::=
 //     terminal_identifier
 //     | terminal_identifier [ constant_mintypmax_expression ]
@@ -3111,7 +3139,7 @@ delayed_data: TERMINAL_IDENTIFIER
 // EXAMPLE: clk_delayed
 // SUPPORT: NO
 delayed_reference: TERMINAL_IDENTIFIER
-    | TERMINAL_IDENTIFIER constant_mintypmax_expression?
+    | TERMINAL_IDENTIFIER "[" constant_mintypmax_expression "]"
 // BNF: end_edge_offset ::= mintypmax_expression
 // PRIORITY: LOW
 // SYNTHESIZABLE: NO
@@ -3782,6 +3810,9 @@ OP_BINARY_BITWISE_OR: "|"
 OP_BINARY_BITWISE_XOR: "^"
 OP_BINARY_BITWISE_EQUIV1: "^~"
 OP_BINARY_BITWISE_EQUIV2: "~^"
+// (Icarus: binary nand and nor, `a ~& b` as `~(a & b)`; ivtest binary_nand)
+OP_BINARY_BITWISE_NAND: "~&"
+OP_BINARY_BITWISE_NOR: "~|"
 OP_BINARY_LOGIC_SHIFTR: ">>"
 OP_BINARY_LOGIC_SHIFTL: "<<"
 OP_BINARY_ARITH_SHIFTR: ">>>"
@@ -3799,6 +3830,9 @@ OP_UNARY_MPATH_BITWISE_EQUIV2: "^~"
 
 OP_BINARY_MPATH_LOGIC_EQ: "=="
 OP_BINARY_MPATH_LOGIC_NEQ: "!="
+// (Icarus: `if (b === 1'b1) (a => s) = 1;`; ivtest pr1877743)
+OP_BINARY_MPATH_CASE_EQ: "==="
+OP_BINARY_MPATH_CASE_NEQ: "!=="
 OP_BINARY_MPATH_LOGIC_AND: "&&"
 OP_BINARY_MPATH_LOGIC_OR: "||"
 OP_BINARY_MPATH_BITWISE_AND: "&"
@@ -3855,6 +3889,8 @@ binary_operator: OP_BINARY_ARITH_ADD
     | OP_BINARY_BITWISE_XOR
     | OP_BINARY_BITWISE_EQUIV1
     | OP_BINARY_BITWISE_EQUIV2
+    | OP_BINARY_BITWISE_NAND
+    | OP_BINARY_BITWISE_NOR
     | OP_BINARY_LOGIC_SHIFTR
     | OP_BINARY_LOGIC_SHIFTL
     | OP_BINARY_ARITH_SHIFTR
@@ -3885,6 +3921,8 @@ unary_module_path_operator: OP_UNARY_MPATH_LOGIC_NEGATE
 // SUPPORT: NO
 binary_module_path_operator: OP_BINARY_MPATH_LOGIC_EQ
     | OP_BINARY_MPATH_LOGIC_NEQ
+    | OP_BINARY_MPATH_CASE_EQ
+    | OP_BINARY_MPATH_CASE_NEQ
     | OP_BINARY_MPATH_LOGIC_AND
     | OP_BINARY_MPATH_LOGIC_OR
     | OP_BINARY_MPATH_BITWISE_AND

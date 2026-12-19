@@ -1293,6 +1293,9 @@ def _create_prefixed_signals(flat: Module, sub: Module, prefix: str) -> None:
                 packed_dim_count=net.packed_dim_count,
                 packed_only=net.packed_only,
                 initial_value=initializer(net.initial_value),
+                # (`wire real r;`, `wire bit b;`: dropped, an instance's real
+                # net was 1 bit wide; ivtest pr1861212c)
+                data_type=net.data_type,
             )
         )
         seen.add(net.name)

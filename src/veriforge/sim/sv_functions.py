@@ -1743,7 +1743,7 @@ def lower_two_state(module: Module) -> Module:
     from veriforge.model.assignments import ContinuousAssign  # noqa: PLC0415
     from veriforge.model.statements import NonblockingAssign  # noqa: PLC0415
 
-    two_state_decls: list[Port | Variable] = [*module.ports, *module.variables]
+    two_state_decls: list[Port | Variable | Net] = [*module.ports, *module.variables, *module.nets]
     module_two_state = {d.name for d in two_state_decls if is_two_state(d)}
     if not module_two_state and not any(
         is_two_state(v) for sub in [*module.functions, *module.tasks] for v in getattr(sub, "locals", [])
@@ -3042,7 +3042,7 @@ def lower_disable(module: Module) -> Module:  # noqa: PLR0915
     return module
 
 
-_FORK_TIMING = ("DelayControl", "EventControl", "WaitStatement", "TaskEnable", "ParBlock")
+_FORK_TIMING = ("DelayControl", "EventControl", "WaitStatement", "TaskEnable", "ParBlock", "WaitForkStatement")
 
 
 def _fork_branch_waits(stmt: VerilogNode) -> bool:
@@ -3066,6 +3066,9 @@ def lower_fork_join(module: Module) -> Module:
     ``join_none`` in a loop) runs each branch once; a fork inside a task or
     function runs its branches in order (they would read its locals).
 
+    ``wait fork`` becomes a ``wait`` for every branch of the forks its
+    process (or branch) started before it to be done (none: nothing).
+
     ``disable``: a branch is wrapped in a block named like each named block
     around its fork that some ``disable`` names (the fork's own name
     included), so that disabling the block also stops the branches it
@@ -3088,13 +3091,17 @@ def lower_fork_join(module: Module) -> Module:
         RepeatLoop,
         SeqBlock,
         Statement,
+        WaitForkStatement,
         WaitStatement,
         WhileLoop,
     )
     from veriforge.model.variables import Variable, VariableKind  # noqa: PLC0415
 
-    if not any(isinstance(n, ParBlock) for n in module.walk()):
+    if not any(isinstance(n, (ParBlock, WaitForkStatement)) for n in module.walk()):
         return module
+    # The done checks of each fork started by the process (or branch) being
+    # lowered, innermost last, for its `wait fork`.
+    started: list[list[Expression]] = [[]]
     disabled = {n.target for n in module.walk() if isinstance(n, DisableStatement)}
     forks_blocks = [sum(1 for v in module.variables if v.name.startswith("__vf_forks"))]
     int32 = Range(Literal(31, width=32), Literal(0, width=32))
@@ -3137,6 +3144,7 @@ def lower_fork_join(module: Module) -> Module:
         parent: list[Statement] = [
             BlockingAssign(Identifier(go.name), BinaryOp("+", Identifier(go.name), Literal(1, width=32)), loc=stmt.loc)
         ]
+        started[-1].extend(done_checks)
         if stmt.join != "join_none" and done_checks:
             cond = done_checks[0]
             for check in done_checks[1:]:
@@ -3173,10 +3181,20 @@ def lower_fork_join(module: Module) -> Module:
             return None
         if isinstance(stmt, DisableStatement) and stmt.target == "fork" and processes and scopes[-1] is not None:
             return DisableStatement(scopes[-1], loc=stmt.loc)
+        if isinstance(stmt, WaitForkStatement):
+            checks = list(started[-1]) if processes else []
+            if not checks:
+                return SeqBlock([], loc=stmt.loc)
+            cond = checks[0]
+            for check in checks[1:]:
+                cond = BinaryOp("&&", cond, check)
+            return WaitStatement(copy.deepcopy(cond), None, loc=stmt.loc)
         if isinstance(stmt, ParBlock):
             inner = (*around, stmt.name) if stmt.name and stmt.name in disabled else around
             for i, s in enumerate(stmt.statements):
+                started.append([])  # (a branch is a process of its own)
                 stmt.statements[i] = lower(s, processes, inner, (*scopes, scope_of(s) if processes else None)) or s
+                started.pop()
             ancestors = tuple(name for name in scopes if name is not None)
             return lower_fork(stmt, processes, inner + ancestors)
         if isinstance(stmt, SeqBlock):
@@ -3194,6 +3212,7 @@ def lower_fork_join(module: Module) -> Module:
         return stmt
 
     for block in _processes(module):
+        started[:] = [[]]
         block.body = lower(block.body, True, (), (scope_of(block.body),)) or block.body
     for task in module.tasks:
         task.body = lower(task.body, False, (), (None,))

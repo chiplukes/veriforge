@@ -219,6 +219,25 @@ class Clock:  # cm:4d1b6e
 # ── Simulator ────────────────────────────────────────────────────────
 
 
+_PATH_DECLARATIONS = frozenset(
+    ("simple_path_declaration", "edge_sensitive_path_declaration", "state_dependent_path_declaration")
+)
+
+
+def _warn_path_delays(modules: list[Module]) -> None:
+    """Warn about each module whose specify block has path delays: no
+    engine models them (IEEE 1364-2005 14), so its outputs change at once."""
+    for module in modules:
+        for block in getattr(module, "specify_blocks", ()):
+            tree = getattr(block, "raw_tree", None)
+            if tree is not None and any(t.data in _PATH_DECLARATIONS for t in tree.iter_subtrees()):
+                _log.warning(
+                    "Module '%s': specify path delays are not modeled; its outputs change with no path delay",
+                    module.name,
+                )
+                break
+
+
 def _has_package_qualified_values(design: Design) -> bool:
     """Whether any module refers to a package value as ``pkg::name``."""
     from ..model.expressions import Identifier  # noqa: PLC0415
@@ -299,6 +318,7 @@ class Simulator:  # cm:a5c8f4
             module = design.get_module(module.name) or copy.deepcopy(module)
         else:
             module = copy.deepcopy(module)
+        _warn_path_delays(design.modules if design is not None else [module])
         # Interfaces as modules, interface ports as ordinary ports (first: the
         # passes below see only modules).
         if design is not None and design.interfaces:

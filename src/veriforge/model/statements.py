@@ -609,6 +609,22 @@ class DisableStatement(Statement):
         return d
 
 
+class WaitForkStatement(Statement):
+    """wait fork; -- waits for every process the current one started with a
+    ``fork ... join_any``/``join_none`` (IEEE 1800-2017 9.6.1;
+    `sim.sv_functions.lower_fork_join` lowers it)."""
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "WaitForkStatement()"
+
+    def to_dict(self) -> dict:
+        d = super().to_dict()
+        d["type"] = "WaitForkStatement"
+        return d
+
+
 class ReturnStatement(Statement):
     """return [value]; -- leaves the enclosing function or task (IEEE
     1800-2017 13.4.1). *value* is the function's result (None: a void

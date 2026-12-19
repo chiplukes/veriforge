@@ -210,3 +210,32 @@ def test_cli_reports_preprocessor_errors_without_a_traceback(tmp_path, capsys):
     err = capsys.readouterr().err
     assert "cannot find include file" in err
     assert "Traceback" not in err
+
+
+@pytest.mark.parametrize(
+    ("text", "message", "underlined"),
+    [
+        (
+            "module m;\n  generate\n    begin : blk\n      reg r;\n    end\n  endgenerate\nendmodule\n",
+            "a begin-end block can't stand alone here",
+            "begin",
+        ),
+        ("module m;\n  module inner;\n  endmodule\nendmodule\n", "nested module declarations", "module inner"),
+        ("package p;\n  typedef logic [3:0] w_t;\n  w_t v;\nendpackage\n", "variables in a package", "w_t"),
+        ("typedef logic [3:0] w_t;\nw_t v;\nmodule m;\nendmodule\n", "variables outside a module", "w_t"),
+        ("module m;\n  initial if (1.0a != 1.0e-18) ;\nendmodule\n", "Verilog-AMS scale factors", "1.0a"),
+        (
+            "module m;\n  parameter integer p = 0 from [-10 : 10];\nendmodule\n",
+            "parameter value ranges",
+            "from",
+        ),
+    ],
+)
+def test_misplaced_or_unsupported_construct_is_named(parser, text, message, underlined):
+    # (found 2026-12-18 by ivtest br988, sv_timeunit_prec3b, sv_package4,
+    # sv_unit3b, scaled_real, value_range1: each was "unexpected <token>")
+    err = _error(parser, text)
+    assert message in err.message
+    assert err.source_line is not None
+    assert err.source_line[err.column - 1 : err.column - 1 + err.length] == underlined
+    assert err.notes

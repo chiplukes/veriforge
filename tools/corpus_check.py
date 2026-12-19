@@ -277,6 +277,8 @@ def ivtest_meta(corpus: Path, test: IvTest) -> dict:
             defines[key] = value or "1"
         elif arg.startswith("-I"):
             include_dirs.append(str((corpus / arg[2:]).resolve()))
+    # (Last: ivtest runs from its root, where `include "ivltests/else3.v"` resolves.)
+    include_dirs.append(str(corpus.resolve()))
     return {
         "defines": defines,
         "include_dirs": include_dirs,

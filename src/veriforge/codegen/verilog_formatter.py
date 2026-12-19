@@ -31,6 +31,7 @@ from ..model.ports import Port, PortDirection
 from ..model.assertions import ImmediateAssertion, ProceduralAssertion
 from ..model.specify import SpecifyBlock
 from ..model.statements import (
+    WaitForkStatement,
     BlockingAssign,
     CaseItem,
     CaseStatement,
@@ -465,6 +466,8 @@ class VerilogFormatter:
             return self._wait_stmt(stmt, ci)
         if isinstance(stmt, DisableStatement):
             return f"{ci}disable {stmt.target};"
+        if isinstance(stmt, WaitForkStatement):
+            return f"{ci}wait fork;"
         if isinstance(stmt, ProceduralContinuousAssign):
             rhs = "" if stmt.rhs is None else f" = {emit_expression(stmt.rhs)}"
             return f"{ci}{stmt.kind} {emit_expression(stmt.lhs)}{rhs};"

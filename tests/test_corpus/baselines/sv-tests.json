@@ -1703,8 +1703,10 @@
    "modules": {}
   },
   "chapter-22/22.4--include_with_comment": {
-   "parse": "PreprocessorError: /home/chipl/corpora/sv-tests/tests/chapter-22/22.4--include_with_comment.sv:16: invalid `include syntax: `include \"dummy_include.sv\" // comments after `include are perfectly legal",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-22/22.5.1--define": {
    "parse": null,
@@ -1717,32 +1719,46 @@
    }
   },
   "chapter-22/22.5.1--define-expansion_10": {
-   "parse": "VerilogSyntaxError: line 18 col 1: undefined macro `MACRO1",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-22/22.5.1--define-expansion_11": {
-   "parse": "VerilogSyntaxError: line 18 col 1: undefined macro `MACRO1",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-22/22.5.1--define-expansion_13": {
-   "parse": "VerilogSyntaxError: line 18 col 1: undefined macro `MACRO2",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-22/22.5.1--define-expansion_14": {
-   "parse": "VerilogSyntaxError: line 18 col 1: undefined macro `MACRO2",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-22/22.5.1--define-expansion_15": {
-   "parse": "VerilogSyntaxError: line 18 col 1: undefined macro `MACRO2",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-22/22.5.1--define-expansion_16": {
-   "parse": "VerilogSyntaxError: line 18 col 1: undefined macro `MACRO3",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-22/22.5.1--define-expansion_17": {
-   "parse": "VerilogSyntaxError: line 18 col 1: undefined macro `MACRO3",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-22/22.5.1--define-expansion_19": {
    "parse": null,
@@ -1803,8 +1819,10 @@
    }
   },
   "chapter-22/22.5.1--define-expansion_9": {
-   "parse": "VerilogSyntaxError: line 18 col 1: undefined macro `MACRO1",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   }
   },
   "chapter-22/22.5.1--define_and_resetall": {
    "parse": null,
@@ -1813,7 +1831,7 @@
    }
   },
   "chapter-22/22.5.1--include-define-expansion": {
-   "parse": "PreprocessorError: /home/chipl/corpora/sv-tests/tests/chapter-22/22.5.1--include-define-expansion.sv:17: invalid `include syntax: `include `foo(dummy_include.sv)",
+   "parse": null,
    "modules": {}
   },
   "chapter-22/22.5.2--undef-basic": {
@@ -3532,8 +3550,10 @@
    }
   },
   "chapter-9/9.6.1--wait_fork": {
-   "parse": "VerilogSyntaxError: line 32 col 8: unexpected 'fork'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "fork_tb": "agree"
+   }
   },
   "chapter-9/9.6.2--disable": {
    "parse": null,

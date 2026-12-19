@@ -87,6 +87,18 @@ UNSUPPORTED_CONSTRUCTS: tuple[UnsupportedConstruct, ...] = (  # cm:9c3d58
     _c("the DPI", r"\b(?:import|export)\s+\"DPI", "IEEE 1800-2017 35", "veriforge does not call C code", plural=False),
     _c("chandle", r"\bchandle\b", "IEEE 1800-2017 6.14", "veriforge does not call C code", plural=False),
     _c(
+        "Verilog-AMS scale factors",
+        r"\b\d+(?:\.\d+)?[TGMKkmunpfa]\b",
+        "Verilog-AMS 2.6.1",
+        "write the value with an exponent (1.0e-18 for 1.0a)",
+    ),
+    _c(
+        "parameter value ranges (from, exclude)",
+        r"\b(?:from|exclude)\b(?=\s*[\[(])",
+        "Verilog-AMS 3.4.2",
+        "veriforge handles digital Verilog and SystemVerilog only",
+    ),
+    _c(
         "Verilog-AMS",
         r"\b(?:nature|discipline)\s+\w+|\banalog\s+(?:begin|initial|function)\b",
         "Verilog-AMS",
@@ -273,6 +285,60 @@ def find_unsupported_construct(text: str, offset: int) -> tuple[UnsupportedConst
     return None
 
 
+_BARE_BLOCK = re.compile(r"\bbegin\s*:\s*$")
+_MODULE_HEADER = re.compile(r"\b(?:macro)?module\s+[A-Za-z_][\w$]*\s*$")
+_DECLARATION = re.compile(r"[A-Za-z_][\w$]*(?:\s*::\s*[A-Za-z_][\w$]*)?(?:\s*\[[^\]]*\])*\s+[A-Za-z_][\w$]*\s*[;=,\[]")
+_COMMENT_OR_STRING = re.compile(r'"(?:\\.|[^"\\\n])*"|//[^\n]*|/\*[\s\S]*?\*/')
+
+
+def _depth(text: str, opening: str, closing: str) -> int:
+    """How many *opening* keywords in *text* (comments and strings left out)
+    have no *closing* one."""
+    code = _COMMENT_OR_STRING.sub(" ", text)
+    return len(re.findall(rf"\b{opening}\b", code)) - len(re.findall(rf"\b{closing}\b", code))
+
+
+def _misplaced(text: str, offset: int) -> tuple[str, str, int, int] | None:
+    """A construct the parser can't take where it stands, around the error at
+    *offset*: (message, note, offset, length)."""
+    before = text[:offset]
+    if m := _BARE_BLOCK.search(before):
+        return (
+            "a begin-end block can't stand alone here",
+            "in a generate region a block needs a generate if, case or for in front of it "
+            "(IEEE 1364-2005 12.4); a statement block belongs in an initial or always block",
+            m.start(),
+            len("begin"),
+        )
+    if (m := _MODULE_HEADER.search(before)) and _depth(before[: m.start()], "(?:macro)?module", "endmodule") > 0:
+        return (
+            "nested module declarations are not supported (IEEE 1800-2017 23.4)",
+            "declare the module outside the other one",
+            m.start(),
+            len(m.group().rstrip()),
+        )
+    if _DECLARATION.match(text, offset):
+        if _depth(before, "package", "endpackage") > 0:
+            return (
+                "variables in a package are not supported (IEEE 1800-2017 26.2)",
+                "declare the variable in a module; a package's parameters, types, functions and tasks are supported",
+                offset,
+                len(_IDENT.match(text, offset).group()),  # type: ignore[union-attr]
+            )
+        outside = all(
+            _depth(before, o, c) <= 0
+            for o, c in (("(?:macro)?module", "endmodule"), ("interface", "endinterface"), ("program", "endprogram"))
+        )
+        if outside:
+            return (
+                "variables outside a module (in the compilation-unit scope) are not supported (IEEE 1800-2017 3.12.1)",
+                "declare the variable in a module",
+                offset,
+                len(_IDENT.match(text, offset).group()),  # type: ignore[union-attr]
+            )
+    return None
+
+
 def _expected(exc: UnexpectedInput, names: dict[str, str | None]) -> list[str]:
     raw: Iterable[Any] = ()
     if isinstance(exc, UnexpectedCharacters):
@@ -312,10 +378,14 @@ def from_lark(
 
     notes: list[str] = []
     found = find_unsupported_construct(text, offset)
+    misplaced = _misplaced(text, offset) if found is None else None
     if found is not None:
         construct, offset, length = found
         message = construct.message
         notes.append(construct.note)
+    elif misplaced is not None:
+        message, note, offset, length = misplaced
+        notes.append(note)
     elif (macro := _MACRO_USE.match(text, offset)) and macro.group(1) in _DIRECTIVES:
         length = len(macro.group())
         message = f"compiler directive {macro.group()} was not processed"

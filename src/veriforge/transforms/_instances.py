@@ -174,9 +174,11 @@ def _extract_parameter_value_assignment(
     """Extract parameter bindings from parameter_value_assignment."""
     bindings: list[ParameterBinding] = []
 
-    for child in tree.iter_subtrees():
+    for child in tree.iter_subtrees_topdown():
         if child.data == "named_parameter_assignment":
             bindings.append(_extract_named_parameter_assignment(child, source_file, build_expression))
+        elif child.data == "empty_parameter_assignment":  # (`#( , 4)`: the default kept)
+            bindings.append(ParameterBinding(name=None, value=None, loc=_loc_from_tree(child, source_file)))
         elif child.data == "ordered_parameter_assignment":
             bindings.append(
                 _extract_ordered_parameter_assignment(child, source_file, build_expression, token_to_expression)

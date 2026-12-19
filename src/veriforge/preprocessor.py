@@ -6,6 +6,17 @@ Handles compiler directives before the Lark parser sees the source:
   `line, `celldefine, `endcelldefine, `nounconnected_drive,
   `unconnected_drive, `begin_keywords, `end_keywords, `__FILE__, `__LINE__
 
+Also, as Icarus Verilog: escaped macro names (`` `define \\name ``, used as
+`` `\\name ``); ``` ``NAME ``` in source text, the macro's expansion as a
+string literal; comments inside a macro's arguments or a `` `define ``'s
+parameter list (which may span lines without backslashes); white space,
+newlines and comments between a macro's name and its ``(``; a macro used
+after its `` `undef ``, which is empty (IEEE 1364-2005 19.3.2) with a
+warning; and the Verilog-XL directives with no effect on simulation
+(`` `protect ``, `` `suppress_faults ``, `` `delay_mode_path `` ...: see
+`_IGNORED_DIRECTIVES`), skipped with a warning. Macros don't expand inside
+string literals or comments.
+
 Usage::
 
     from veriforge.preprocessor import preprocess, preprocess_file
@@ -43,9 +54,14 @@ _DIRECTIVE_RE = re.compile(r"^\s*`(\w+)\b(.*)", re.DOTALL)
 # Group 2: optional parameter list "(arg1, arg2)" (no whitespace before paren)
 # Group 3: macro body (may be empty, may have line continuations)
 _DEFINE_RE = re.compile(r"^\s*(\w+)(\([^)]*\))?(?:\s+(.*))?$", re.DOTALL)
+# An escaped name (`` `define \\name ``), which white space ends: a parameter
+# list may follow that space (Icarus: `` `define \\quote (x) ``).
+_ESCAPED_DEFINE_RE = re.compile(r"^\s*\\(\S+)(?:\s?(\([^)]*\)))?(?:\s+(.*))?$", re.DOTALL)
+# A `define whose parameter list opens on its line.
+_DEFINE_OPEN_PARAMS = re.compile(r"^\s*`define\s+\w+\(")
 
 # Matches `include argument: "filename" or <filename>
-_INCLUDE_RE = re.compile(r'^\s*"([^"]+)"\s*$|^\s*<([^>]+)>\s*$')
+_INCLUDE_RE = re.compile(r'^\s*(?:"([^"]+)"|<([^>]+)>)\s*$')
 
 # Matches a macro invocation in source text: `NAME
 # Avoids matching directives we handle specially.
@@ -97,6 +113,36 @@ _PARSER_BLOCKING_DIRECTIVES = frozenset(
         "nounconnected_drive",
         "begin_keywords",
         "end_keywords",
+    }
+)
+
+# Verilog-XL directives with no effect on simulation, skipped with a warning
+# (as Icarus does): at the start of a line with the rest of the line,
+# elsewhere alone (`module test `protect (`, ivtest pr478).
+_IGNORED_DIRECTIVES = frozenset(
+    {
+        "protect",
+        "endprotect",
+        "suppress_faults",
+        "nosuppress_faults",
+        "enable_portfaults",
+        "disable_portfaults",
+        "delay_mode_distributed",
+        "delay_mode_path",
+        "delay_mode_unit",
+        "delay_mode_zero",
+        "default_decay_time",
+        "default_trireg_strength",
+        "accelerate",
+        "noaccelerate",
+        "autoexpand_vectornets",
+        "expand_vectornets",
+        "noexpand_vectornets",
+        "remove_gatenames",
+        "noremove_gatenames",
+        "remove_netnames",
+        "noremove_netnames",
+        "uselib",
     }
 )
 
@@ -280,7 +326,17 @@ def strip_parser_blocking_directives(source: str) -> str:
 class _PreprocessContext:
     """Mutable state carried through preprocessing."""
 
-    __slots__ = ("defines", "depth", "include_paths", "line_map", "lineno", "parent_files", "source_file")
+    __slots__ = (
+        "defines",
+        "depth",
+        "include_paths",
+        "line_map",
+        "lineno",
+        "parent_files",
+        "source_file",
+        "undefined",
+        "warned",
+    )
 
     def __init__(
         self,
@@ -298,6 +354,13 @@ class _PreprocessContext:
         self.lineno = 0  # the line being expanded, for `__LINE__
         # (file, line, exact) for each output line; see LineMap
         self.line_map: list[tuple[str | None, int, bool]] = []
+        self.undefined: set[str] = set()  # (names `undef removed: they expand to nothing)
+        self.warned: set[str] = set()  # (each warning given once)
+
+    def warn(self, key: str, message: str) -> None:
+        if key not in self.warned:
+            self.warned.add(key)
+            log.warning("%s:%d: %s", self.source_file or "<source>", self.lineno, message)
 
 
 def _process_source(source: str, ctx: _PreprocessContext) -> str:  # noqa: PLR0912, PLR0915
@@ -338,6 +401,12 @@ def _process_source(source: str, ctx: _PreprocessContext) -> str:  # noqa: PLR09
         # `\` before the newline continues the string, IEEE 1800-2017 5.9;
         # dropped here, the string kept the newline. ivtest string12.)
         full_line = line
+        if _DEFINE_OPEN_PARAMS.match(line):
+            # (`define sumsqr(` with its parameters on the lines after, no
+            # backslashes: until the list closes; Icarus, macro_with_args)
+            while _paren_depth(_strip_comments_in(full_line)) > 0 and i + 1 < len(lines):
+                i += 1
+                full_line = full_line + "\n" + lines[i]
         while line.lstrip().startswith("`") and full_line.rstrip().endswith("\\") and i + 1 < len(lines):
             i += 1
             full_line = full_line.rstrip()[:-1] + "\n" + lines[i]
@@ -420,7 +489,8 @@ def _process_source(source: str, ctx: _PreprocessContext) -> str:  # noqa: PLR09
                 macro_name = directive_args.strip()
                 if not macro_name:
                     raise PreprocessorError("`undef requires a macro name", ctx.source_file, lineno)
-                ctx.defines.pop(macro_name, None)
+                ctx.defines.pop(_macro_key(macro_name), None)
+                ctx.undefined.add(_macro_key(macro_name))
                 blank()
                 i += 1
                 continue
@@ -438,6 +508,12 @@ def _process_source(source: str, ctx: _PreprocessContext) -> str:  # noqa: PLR09
                     emit(full_line, start, spread=True)
                 else:
                     blank()
+                i += 1
+                continue
+
+            if directive_name in _IGNORED_DIRECTIVES and directive_name not in ctx.defines:
+                ctx.warn(directive_name, f"`{directive_name} has no effect in simulation; ignored")
+                blank()
                 i += 1
                 continue
 
@@ -464,7 +540,7 @@ def _process_source(source: str, ctx: _PreprocessContext) -> str:  # noqa: PLR09
             else:
                 expanded_line = full_line
                 if "`" in expanded_line:
-                    expanded_line, extra_lines = _join_multiline_macro(expanded_line, lines, i)
+                    expanded_line, extra_lines = _join_multiline_macro(expanded_line, lines, i, ctx.defines)
                     for _ in range(extra_lines):
                         i += 1
                         emit("", i + 1)
@@ -482,7 +558,7 @@ def _process_source(source: str, ctx: _PreprocessContext) -> str:  # noqa: PLR09
             # subsequent lines until parens balance.
             expanded_line = full_line
             if "`" in expanded_line:
-                expanded_line, extra_lines = _join_multiline_macro(expanded_line, lines, i)
+                expanded_line, extra_lines = _join_multiline_macro(expanded_line, lines, i, ctx.defines)
                 for _ in range(extra_lines):
                     i += 1
                     emit("", i + 1)  # blank to preserve line numbers
@@ -531,7 +607,7 @@ def _parse_directive(line: str) -> tuple[bool, str, str]:
     name = m.group(1)
     rest = m.group(2) or ""
     # Only treat as directive if it's a known directive keyword
-    if name in _HANDLED_DIRECTIVES:
+    if name in _HANDLED_DIRECTIVES or name in _IGNORED_DIRECTIVES:
         return True, name, rest
     # Could be a macro invocation that starts the line — not a directive
     return False, "", ""
@@ -568,10 +644,12 @@ def _handle_define(args: str, ctx: _PreprocessContext, lineno: int) -> None:
     macros (`define NAME(arg1, arg2) body).  Parameterized macros are
     stored as (params_list, body) tuples in ctx.defines.
     """
-    m = _DEFINE_RE.match(args)
+    args = _strip_comments_in(args)
+    m = (_ESCAPED_DEFINE_RE if args.lstrip().startswith("\\") else _DEFINE_RE).match(args)
     if not m:
         raise PreprocessorError(f"invalid `define syntax: `define{args}", ctx.source_file, lineno)
     name = m.group(1)
+    ctx.undefined.discard(name)
     params_str = m.group(2)  # e.g. "(arg1, arg2)" or None
     value = m.group(3) or ""
     # Collapse line continuations and trim
@@ -582,7 +660,7 @@ def _handle_define(args: str, ctx: _PreprocessContext, lineno: int) -> None:
         # Parameterized macro: store as (param_names, body, defaults)
         param_names: list[str] = []
         defaults: list[str | None] = []
-        for param in params_str[1:-1].split(","):
+        for param in " ".join(params_str[1:-1].split()).split(","):
             pname, eq, default = param.partition("=")
             if pname.strip():
                 param_names.append(pname.strip())
@@ -594,7 +672,9 @@ def _handle_define(args: str, ctx: _PreprocessContext, lineno: int) -> None:
 
 def _handle_include(args: str, ctx: _PreprocessContext, lineno: int) -> tuple[str, list[tuple[str | None, int, bool]]]:
     """Process an `include directive — returns the preprocessed content and its line map."""
-    m = _INCLUDE_RE.match(args)
+    if "`" in args:  # (`include `FILE: a macro naming the file)
+        args = _expand_macros(args, ctx)
+    m = _INCLUDE_RE.match(_strip_comments_in(args))
     if not m:
         raise PreprocessorError(f"invalid `include syntax: `include{args}", ctx.source_file, lineno)
     filename = m.group(1) or m.group(2)
@@ -632,6 +712,7 @@ def _handle_include(args: str, ctx: _PreprocessContext, lineno: int) -> tuple[st
         depth=ctx.depth + 1,
         parent_files=ctx.parent_files | {resolved_str},
     )
+    inc_ctx.undefined, inc_ctx.warned = ctx.undefined, ctx.warned
     # Add the included file's directory to the front of search paths
     inc_dir = resolved.parent
     if inc_dir not in inc_ctx.include_paths:
@@ -656,8 +737,74 @@ def _resolve_include(filename: str, ctx: _PreprocessContext) -> Path | None:
     return None
 
 
-def _has_unbalanced_macro_parens(line: str) -> bool:
-    """Check if a line has a macro invocation with unbalanced parentheses."""
+def _macro_key(name: str) -> str:
+    """A macro's name as `ctx.defines` keys it: an escaped name without its
+    backslash (`` `\\simple `` is `` `simple ``)."""
+    return name[1:] if name.startswith("\\") else name
+
+
+def _skip_literal(text: str, i: int) -> int:
+    """The end of the string literal or comment starting at *text[i]*, or *i*
+    when none starts there."""
+    if text[i] == '"':
+        j = i + 1
+        while j < len(text) and text[j] != '"' and text[j] != "\n":
+            j += 2 if text[j] == "\\" else 1
+        return min(j + 1, len(text))
+    if text.startswith("//", i):
+        j = text.find("\n", i)
+        return len(text) if j < 0 else j
+    if text.startswith("/*", i):
+        j = text.find("*/", i + 2)
+        return len(text) if j < 0 else j + 2
+    return i
+
+
+def _strip_comments_in(text: str) -> str:
+    """*text* with its comments blanked (string literals kept)."""
+    out: list[str] = []
+    i = 0
+    while i < len(text):
+        j = _skip_literal(text, i)
+        if j == i:
+            out.append(text[i])
+            i += 1
+            continue
+        piece = text[i:j]
+        out.append(piece if piece[0] == '"' else re.sub(r"[^\n]", " ", piece))
+        i = j
+    return "".join(out)
+
+
+def _paren_depth(text: str) -> int:
+    depth = 0
+    i = 0
+    while i < len(text):
+        j = _skip_literal(text, i)
+        if j != i:
+            i = j
+            continue
+        depth += {"(": 1, ")": -1}.get(text[i], 0)
+        i += 1
+    return depth
+
+
+def _skip_space(text: str, i: int) -> int:
+    """Past white space and comments from *text[i]*."""
+    while i < len(text):
+        if text[i].isspace():
+            i += 1
+        elif text.startswith(("//", "/*"), i):
+            i = _skip_literal(text, i)
+        else:
+            break
+    return i
+
+
+def _has_unbalanced_macro_parens(line: str, macros: dict | None = None) -> bool:
+    """Check if a line has a macro invocation with unbalanced parentheses (or
+    a macro with parameters whose ``(`` is still to come: Icarus allows white
+    space, comments and newlines between)."""
     i = 0
     while i < len(line):
         if line[i] == "`" and i + 1 < len(line) and (line[i + 1].isalpha() or line[i + 1] == "_"):
@@ -665,6 +812,12 @@ def _has_unbalanced_macro_parens(line: str) -> bool:
             j = i + 1
             while j < len(line) and (line[j].isalnum() or line[j] == "_"):
                 j += 1
+            if macros is not None and isinstance(macros.get(line[i + 1 : j]), tuple):
+                after = _skip_space(line, j)
+                if after >= len(line):
+                    return True
+                if line[after] == "(":
+                    j = after
             # Check if followed by '('
             if j < len(line) and line[j] == "(":
                 # Count paren depth from here
@@ -691,12 +844,14 @@ def _has_unbalanced_macro_parens(line: str) -> bool:
     return False
 
 
-def _join_multiline_macro(line: str, all_lines: list[str], current_idx: int) -> tuple[str, int]:
+def _join_multiline_macro(
+    line: str, all_lines: list[str], current_idx: int, macros: dict | None = None
+) -> tuple[str, int]:
     """Join continuation lines for multi-line macro invocations.
 
     Returns (joined_line, number_of_extra_lines_consumed).
     """
-    if not _has_unbalanced_macro_parens(line):
+    if not _has_unbalanced_macro_parens(line, macros):
         return line, 0
 
     joined = line
@@ -704,7 +859,7 @@ def _join_multiline_macro(line: str, all_lines: list[str], current_idx: int) -> 
     for k in range(current_idx + 1, len(all_lines)):
         joined = joined + "\n" + all_lines[k]
         extra += 1
-        if not _has_unbalanced_macro_parens(joined):
+        if not _has_unbalanced_macro_parens(joined, macros):
             break
     return joined, extra
 
@@ -789,12 +944,53 @@ def _expand_macros_once(line: str, ctx: _PreprocessContext) -> str:
     result: list[str] = []
     i = 0
     while i < len(line):
+        skipped = _skip_literal(line, i)
+        if skipped != i:  # (no macros inside a string literal or a comment: IEEE 1800-2017 22.5.1)
+            result.append(line[i:skipped])
+            i = skipped
+            continue
+        if line.startswith("``", i) and i + 2 < len(line) and (line[i + 2].isalpha() or line[i + 2] in "_\\"):
+            # (``NAME outside a macro body: its expansion as a string literal; Icarus)
+            text, end = _stringified_macro(line, i + 1, ctx)
+            result.append('"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"')
+            i = end
+            continue
+        if line.startswith("`\\", i) and i + 2 < len(line) and not line[i + 2].isspace():
+            # (an escaped macro name, `\\name, ended by white space)
+            j = i + 2
+            while j < len(line) and not line[j].isspace():
+                j += 1
+            key = line[i + 2 : j]
+            defn = ctx.defines.get(key)
+            if isinstance(defn, str):
+                result.append(_substitute_macro_body(defn, {}, ctx.defines))
+                i = j
+                continue
+            if isinstance(defn, tuple):
+                start = _skip_space(line, j)
+                if start < len(line) and line[start] == "(":
+                    result.append(_invoke(defn, line, start, ctx))
+                    i = _parse_macro_args(line, start)[1]
+                    continue
+            result.append(line[i:j])
+            i = j
+            continue
         if line[i] == "`" and i + 1 < len(line) and (line[i + 1].isalpha() or line[i + 1] == "_"):
             # Extract macro name
             j = i + 1
             while j < len(line) and (line[j].isalnum() or line[j] == "_"):
                 j += 1
             name = line[i + 1 : j]
+
+            if name in _IGNORED_DIRECTIVES and name not in ctx.defines:
+                ctx.warn(name, f"`{name} has no effect in simulation; ignored")
+                i = j
+                continue
+            if name in ctx.undefined and name not in ctx.defines:
+                # (IEEE 1364-2005 19.3.2: an undefined macro has no value; Icarus warns)
+                ctx.warn("undef:" + name, f"macro `{name} is used after its `undef; it expands to nothing")
+                i = j
+                continue
 
             if name in _HANDLED_DIRECTIVES:
                 result.append(line[i:j])
@@ -813,17 +1009,10 @@ def _expand_macros_once(line: str, ctx: _PreprocessContext) -> str:
                 defn = ctx.defines[name]
                 if isinstance(defn, tuple):
                     # Parameterized macro — look for (args)
-                    param_names, body, defaults = defn
-                    if j < len(line) and line[j] == "(":
-                        args, end = _parse_macro_args(line, j)
-                        values = {}
-                        for k, pname in enumerate(param_names):
-                            # Macros in an argument expand before it is substituted, so a
-                            # stringified argument (`"x`") holds the expansion (Icarus does this).
-                            actual = _expand_macros(args[k], ctx).strip() if k < len(args) else ""
-                            values[pname] = actual if actual or defaults[k] is None else defaults[k]
-                        result.append(_substitute_macro_body(body, values, ctx.defines))
-                        i = end
+                    start = _skip_space(line, j)
+                    if start < len(line) and line[start] == "(":
+                        result.append(_invoke(defn, line, start, ctx))
+                        i = _parse_macro_args(line, start)[1]
                         continue
                     else:
                         # Parameterized macro invoked without args — leave as-is
@@ -844,6 +1033,41 @@ def _expand_macros_once(line: str, ctx: _PreprocessContext) -> str:
     return "".join(result)
 
 
+def _invoke(defn: tuple, line: str, start: int, ctx: _PreprocessContext) -> str:
+    """The expansion of a macro with parameters, *defn*, whose arguments'
+    ``(`` is at *line[start]*."""
+    param_names, body, defaults = defn
+    args, _ = _parse_macro_args(line, start)
+    values = {}
+    for k, pname in enumerate(param_names):
+        # Macros in an argument expand before it is substituted, so a
+        # stringified argument (`"x`") holds the expansion (Icarus does this).
+        actual = _expand_macros(args[k], ctx).strip() if k < len(args) else ""
+        values[pname] = actual if actual or defaults[k] is None else defaults[k]
+    return _substitute_macro_body(body, values, ctx.defines)
+
+
+def _stringified_macro(line: str, i: int, ctx: _PreprocessContext) -> tuple[str, int]:
+    """The text ``` ``NAME ``` (*line[i]* its second backtick) stands for:
+    the macro's full expansion (with its arguments, if it takes some), or
+    ```NAME`` itself for a directive or an undefined name; and where it
+    ends."""
+    escaped = line[i + 1] == "\\"
+    j = i + 2 if escaped else i + 1
+    while j < len(line) and (not line[j].isspace() if escaped else line[j].isalnum() or line[j] == "_"):
+        j += 1
+    key = line[i + 2 : j] if escaped else line[i + 1 : j]
+    defn = ctx.defines.get(key)
+    if isinstance(defn, str):
+        return _expand_macros(_substitute_macro_body(defn, {}, ctx.defines), ctx).strip(), j
+    if isinstance(defn, tuple):
+        start = _skip_space(line, j)
+        if start < len(line) and line[start] == "(":
+            end = _parse_macro_args(line, start)[1]
+            return _expand_macros(_invoke(defn, line, start, ctx), ctx).strip(), end
+    return line[i:j], j
+
+
 def _parse_macro_args(text: str, start: int) -> tuple[list[str], int]:  # noqa: PLR0912
     """Parse parenthesized macro arguments starting at '(' position.
 
@@ -862,6 +1086,10 @@ def _parse_macro_args(text: str, start: int) -> tuple[list[str], int]:  # noqa: 
     in_string = False
     while i < len(text):
         ch = text[i]
+        if not in_string and text.startswith(("//", "/*"), i):  # (a comment inside the arguments)
+            i = _skip_literal(text, i)
+            current.append(" ")
+            continue
         if ch == '"' and (i == 0 or text[i - 1] != "\\"):
             in_string = not in_string
             current.append(ch)
@@ -900,9 +1128,6 @@ def _parse_macro_args(text: str, start: int) -> tuple[list[str], int]:  # noqa: 
 
 
 def _strip_comments(source: str) -> str:
-    """Strip // and /* */ comments, preserving line structure."""
-
-    def _blank(m: re.Match) -> str:
-        return re.sub(r"[^\n]", " ", m.group())
-
-    return re.sub(r"//[^\n]*|/\*[\s\S]*?\*/", _blank, source)
+    """Strip // and /* */ comments, preserving line structure (and string
+    literals: a `//` inside one isn't a comment)."""
+    return _strip_comments_in(source)

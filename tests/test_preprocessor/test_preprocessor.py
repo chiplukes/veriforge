@@ -96,7 +96,7 @@ class TestDefine:
 
 
 class TestUndef:
-    def test_undef_removes_define(self):
+    def test_undef_removes_define(self, caplog):
         src = textwrap.dedent("""\
             `define FOO 1
             wire a = `FOO;
@@ -105,7 +105,9 @@ class TestUndef:
         """)
         out = preprocess(src)
         assert "wire a = 1;" in out
-        assert "`FOO" in out.split("\n")[-2]  # FOO no longer defined
+        # (IEEE 1364-2005 19.3.2: no value once undefined; Icarus warns too)
+        assert out.split("\n")[-2] == "wire b = ;"
+        assert "used after its `undef" in caplog.text
 
     def test_undef_nonexistent_is_silent(self):
         src = "`undef NONEXISTENT\n"
@@ -905,3 +907,72 @@ class TestDirectivesInMacroText:
         src = "`define OPEN \\\n`ifdef X \\\n  a\nmodule m;\n`OPEN\nendmodule\n"
         with pytest.raises(PreprocessorError, match="unterminated"):
             preprocess(src)
+
+
+# ---------------------------------------------------------------------------
+# Icarus's preprocessor extensions and fixes found by ivtest (2026-12-18)
+# ---------------------------------------------------------------------------
+
+
+class TestIcarusExtensions:
+    def test_include_named_by_a_macro_and_followed_by_a_comment(self, tmp_path):
+        (tmp_path / "inc.vh").write_text("wire inc_w;\n")
+        src = '`define F "inc.vh"\n`include `F\n`include "inc.vh" // again\n'
+        out = preprocess(src, include_paths=[tmp_path])
+        assert out.count("wire inc_w;") == 2
+
+    def test_escaped_macro_names(self):
+        src = textwrap.dedent("""\
+            `define \\esc "e"
+            `define \\`tick "t"
+            `define \\quote (x) `"x`"
+            a = `\\esc ; b = `esc; c = `\\`tick ; d = `\\quote (q);
+        """)
+        assert preprocess(src).split("\n")[3] == 'a = "e" ; b = "e"; c = "t" ; d = "q";'
+
+    def test_stringified_macro_outside_a_body(self):
+        src = textwrap.dedent("""\
+            `define S "s\\\\"
+            `define T a\\b
+            `define M(i) $display(i);
+            `define E
+            x = ``S; y = ``T; z = ``M(in); w = ``celldefine; v = ``E; u = "``S";
+        """)
+        assert preprocess(src).split("\n")[4] == (
+            'x = "\\"s\\\\\\\\\\""; y = "a\\\\b"; z = "$display(in);"; w = "`celldefine"; v = ""; u = "``S";'
+        )
+
+    def test_macros_do_not_expand_in_strings_or_comments(self):
+        src = '`define A 1\nx = "`A"; // `A\ny = `A;\n'
+        assert preprocess(src).split("\n")[1:3] == ['x = "`A"; // `A', "y = 1;"]
+
+    def test_comments_in_arguments_and_a_parameter_list_on_several_lines(self):
+        src = textwrap.dedent("""\
+            `define sum( a /* c */ , b /* c */ ) /* c */ (a + b)
+            `define sumsqr(
+                a // c
+              ,
+                b // c
+              ) `sum(a*a, b*b)
+            v = `sumsqr
+                 ( 3 /* x */ , // y
+                   4 );
+        """)
+        out = preprocess(src)
+        assert "v = (3*3 + 4*4)" in " ".join(out.split())
+        assert out.count("\n") == src.count("\n")  # (line numbers kept)
+
+    def test_ignored_verilog_xl_directives_warn(self, caplog):
+        src = "`suppress_faults\nmodule m `protect (a);\n`endprotect\n`delay_mode_path\n"
+        out = preprocess(src)
+        assert out.split("\n")[1] == "module m  (a);"
+        assert "`protect" not in out and "`suppress_faults" not in out
+        assert "has no effect in simulation" in caplog.text
+
+
+def test_comment_extractor_skips_strings():
+    from veriforge.transforms.comment_extractor import extract_comments
+
+    cleaned, comments = extract_comments('$display(" // not a comment"); // real\n')
+    assert cleaned.startswith('$display(" // not a comment");')
+    assert [c.text for c in comments] == ["real"]

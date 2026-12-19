@@ -33,6 +33,8 @@ _BLOCK_KIND_TOKENS = {
     "KW_REG": VariableKind.REG,
     "KW_LOGIC": VariableKind.LOGIC,
     "KW_BIT": VariableKind.BIT,
+    "KW_REG_LOGIC": VariableKind.LOGIC,  # (Icarus: `reg logic`, `reg bool`)
+    "KW_REG_BOOL": VariableKind.BIT,
     "KW_INTEGER": VariableKind.INTEGER,
     "KW_TIME": VariableKind.TIME,
     "KW_REAL": VariableKind.REAL,

@@ -15,6 +15,7 @@ from ..model.base import SourceLocation
 from ..model.behavioral import AlwaysBlock, FinalBlock, InitialBlock, SensitivityType
 from ..model.expressions import AssignExpr, BinaryOp, EmptyArgument, Expression, Identifier, Literal, TimeLiteral
 from ..model.statements import (
+    WaitForkStatement,
     ProceduralContinuousAssign,
     BlockingAssign,
     CaseItem,
@@ -405,6 +406,8 @@ def _extract_statement_from_tree(  # noqa: PLR0911, PLR0912
         return _extract_task_enable(tree, source_file, callbacks)
     if tree.data == "disable_statement":
         return _extract_disable_statement(tree, source_file, callbacks)
+    if tree.data == "wait_fork_statement":
+        return WaitForkStatement(loc=_loc_from_tree(tree, source_file))
     if tree.data == "event_trigger":
         return _extract_event_trigger(tree, source_file, callbacks)
     if tree.data in ("wait_statement", "matched_wait_statement"):

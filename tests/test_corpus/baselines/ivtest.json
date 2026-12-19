@@ -1481,12 +1481,28 @@
    }
   },
   "ivltests/binary_nand": {
-   "parse": "VerilogSyntaxError: line 26 col 21: unexpected '~'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "main": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/binary_nor": {
-   "parse": "VerilogSyntaxError: line 26 col 21: unexpected '~'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "main": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/bitp1": {
    "parse": null,
@@ -1771,8 +1787,16 @@
    }
   },
   "ivltests/bool1": {
-   "parse": "VerilogSyntaxError: line 26 col 20: unexpected 'idx', expected '(', ',', ';', '=' or '['",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "main": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/br1000": {
    "parse": null,
@@ -2481,7 +2505,7 @@
    }
   },
   "ivltests/br988": {
-   "parse": "VerilogSyntaxError: line 7 col 13: unexpected 'inner', expected 'assert', 'assume', 'cover' or 'restrict'",
+   "parse": "VerilogSyntaxError: line 7 col 5: a begin-end block can't stand alone here",
    "modules": {}
   },
   "ivltests/br990": {
@@ -3637,8 +3661,16 @@
    "modules": {}
   },
   "ivltests/br_gh435": {
-   "parse": "VerilogSyntaxError: line 10 col 10: unexpected end of file, expected '++', '--', '.', ':', '::', '<=', '=' or '['",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/br_gh436": {
    "parse": "VerilogSyntaxError: line 13 col 18: queues are not supported (IEEE 1800-2017 7.10)",
@@ -3730,8 +3762,16 @@
    }
   },
   "ivltests/br_gh484": {
-   "parse": "PreprocessorError: /home/chipl/corpora/ivtest/ivltests/br_gh484.v:6: invalid `include syntax: `include `MY_FILE(ivltests, br_gh484.vh)",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/br_gh497a": {
    "parse": null,
@@ -4031,8 +4071,16 @@
    }
   },
   "ivltests/br_gh99e": {
-   "parse": "VerilogSyntaxError: line 4 col 16: unexpected 'value2', expected '(', ',', ';' or '['",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/br_gh99f": {
    "parse": null,
@@ -5188,8 +5236,16 @@
    }
   },
   "ivltests/compare_bool_reg": {
-   "parse": "VerilogSyntaxError: line 3 col 20: unexpected 'idx', expected '(', ',', ';', '=' or '['",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "main": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/complex_lidx": {
    "parse": null,
@@ -5642,8 +5698,16 @@
    }
   },
   "ivltests/constfunc8": {
-   "parse": "VerilogSyntaxError: line 10 col 18: unexpected 'value', expected ',', ';', '=' or '['",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "constfunc8": "agree"
+   },
+   "gold": {
+    "reference": false,
+    "vm": false,
+    "vm-fast": false,
+    "compiled": false
+   }
   },
   "ivltests/constfunc9": {
    "parse": null,
@@ -6762,8 +6826,16 @@
    }
   },
   "ivltests/escaped_macro_name": {
-   "parse": "PreprocessorError: /home/chipl/corpora/ivtest/ivltests/escaped_macro_name.v:2: invalid `define syntax: `define \\escaped    \"escaped name\"",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/event2": {
    "parse": null,
@@ -7368,8 +7440,10 @@
    }
   },
   "ivltests/function10": {
-   "parse": "VerilogSyntaxError: line 27 col 3: unexpected 'initial', expected '::'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "main": "agree"
+   }
   },
   "ivltests/function12": {
    "parse": null,
@@ -8212,16 +8286,40 @@
    }
   },
   "ivltests/include1": {
-   "parse": "PreprocessorError: /home/chipl/corpora/ivtest/ivltests/include1.v:22: cannot find include file: 'ivltests/else3.v' (searched ['/home/chipl/corpora/ivtest/ivltests'])",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "ifdef1": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/include2": {
-   "parse": "PreprocessorError: /home/chipl/corpora/ivtest/ivltests/include2.v:22: cannot find include file: 'ivltests/include1.v' (searched ['/home/chipl/corpora/ivtest/ivltests'])",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "ifdef1": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/include3": {
-   "parse": "PreprocessorError: /home/chipl/corpora/ivtest/ivltests/include3.v:22: cannot find include file: 'ivltests/include2.v' (searched ['/home/chipl/corpora/ivtest/ivltests'])",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "ifdef1": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/initmod": {
    "parse": null,
@@ -8847,12 +8945,28 @@
    }
   },
   "ivltests/macro_str_esc": {
-   "parse": "VerilogSyntaxError: line 8 col 46: unexpected '`'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/macro_with_args": {
-   "parse": "PreprocessorError: /home/chipl/corpora/ivtest/ivltests/macro_with_args.v:20: invalid `define syntax: `define sumsqr(",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "macro_with_args": "agree"
+   },
+   "gold": {
+    "reference": false,
+    "vm": false,
+    "vm-fast": false,
+    "compiled": false
+   }
   },
   "ivltests/macsub": {
    "parse": null,
@@ -10593,8 +10707,10 @@
    }
   },
   "ivltests/pr1467825": {
-   "parse": "VerilogSyntaxError: line 2 col 1: undefined macro `suppress_faults",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   }
   },
   "ivltests/pr1474283": {
    "parse": null,
@@ -10781,8 +10897,10 @@
    }
   },
   "ivltests/pr1520314": {
-   "parse": "VerilogSyntaxError: line 16 col 48: unexpected ','",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "kk_timing": "agree"
+   }
   },
   "ivltests/pr1522570": {
    "parse": null,
@@ -11768,8 +11886,17 @@
    }
   },
   "ivltests/pr1716276": {
-   "parse": "VerilogSyntaxError: line 25 col 19: unexpected ','",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "empty_param": "agree",
+    "param_test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr1717361": {
    "parse": null,
@@ -11868,8 +11995,16 @@
    }
   },
   "ivltests/pr1741212": {
-   "parse": "VerilogSyntaxError: line 485 col 34: unexpected '`'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "math": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr1742910": {
    "parse": null,
@@ -12486,8 +12621,18 @@
    }
   },
   "ivltests/pr1861212c": {
-   "parse": "VerilogSyntaxError: line 18 col 12: unexpected 'vo', expected '(', ',', ';', '=' or '['",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "drvr": "agree",
+    "rcvr": "agree",
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr1862744a": {
    "parse": null,
@@ -12722,8 +12867,17 @@
    }
   },
   "ivltests/pr1877743": {
-   "parse": "VerilogSyntaxError: line 84 col 15: unexpected '='",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "adder": "agree",
+    "top": "agree"
+   },
+   "gold": {
+    "reference": false,
+    "vm": false,
+    "vm-fast": false,
+    "compiled": false
+   }
   },
   "ivltests/pr1878909": {
    "parse": null,
@@ -12955,8 +13109,16 @@
    }
   },
   "ivltests/pr1912112": {
-   "parse": "VerilogSyntaxError: line 5 col 66: undefined macro `Hello",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr1912843": {
    "parse": null,
@@ -13050,8 +13212,16 @@
    }
   },
   "ivltests/pr1925360": {
-   "parse": "VerilogSyntaxError: line 5 col 26: unexpected '`'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr1932444": {
    "parse": null,
@@ -14222,8 +14392,16 @@
    }
   },
   "ivltests/pr2215342": {
-   "parse": "PreprocessorError: /home/chipl/corpora/ivtest/ivltests/pr2215342.v:1: invalid `include syntax: `include \"pr2215342_inc.v\" // Include a file",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr2219441": {
    "parse": null,
@@ -14375,8 +14553,16 @@
    }
   },
   "ivltests/pr224a": {
-   "parse": "PreprocessorError: /home/chipl/corpora/ivtest/ivltests/pr224a.v:2: cannot find include file: 'ivltests/pr224.v' (searched ['/home/chipl/corpora/ivtest/ivltests'])",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr2251119": {
    "parse": null,
@@ -14391,11 +14577,11 @@
    }
   },
   "ivltests/pr2257003": {
-   "parse": "VerilogSyntaxError: line 10 col 13: unexpected 'a', expected 'assert', 'assume', 'cover' or 'restrict'",
+   "parse": "VerilogSyntaxError: line 10 col 5: a begin-end block can't stand alone here",
    "modules": {}
   },
   "ivltests/pr2257003b": {
-   "parse": "VerilogSyntaxError: line 4 col 13: unexpected 'a', expected 'assert', 'assume', 'cover' or 'restrict'",
+   "parse": "VerilogSyntaxError: line 4 col 5: a begin-end block can't stand alone here",
    "modules": {}
   },
   "ivltests/pr2270035": {
@@ -14969,8 +15155,16 @@
    }
   },
   "ivltests/pr2673846": {
-   "parse": "VerilogSyntaxError: line 24 col 16: unexpected 'x_inv_bug'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr2688910": {
    "parse": null,
@@ -16144,8 +16338,16 @@
    }
   },
   "ivltests/pr3012758": {
-   "parse": "PreprocessorError: /home/chipl/corpora/ivtest/ivltests/pr3012758.v:3: invalid `include syntax: `include `TESTFILE",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr3022502": {
    "parse": null,
@@ -16466,8 +16668,17 @@
    }
   },
   "ivltests/pr3194155": {
-   "parse": "VerilogSyntaxError: line 10 col 13: unexpected '1'b0', expected '{' or an identifier",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "foo": "agree",
+    "tb": "agree"
+   },
+   "gold": {
+    "reference": false,
+    "vm": false,
+    "vm-fast": false,
+    "compiled": false
+   }
   },
   "ivltests/pr3197861": {
    "parse": null,
@@ -17067,8 +17278,10 @@
    }
   },
   "ivltests/pr478": {
-   "parse": "VerilogSyntaxError: line 5 col 13: undefined macro `protect",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   }
   },
   "ivltests/pr487": {
    "parse": null,
@@ -17632,8 +17845,16 @@
    }
   },
   "ivltests/pr622": {
-   "parse": "VerilogSyntaxError: line 4 col 45: undefined macro `bar",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "foo": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr632": {
    "parse": null,
@@ -17648,8 +17869,16 @@
    }
   },
   "ivltests/pr639": {
-   "parse": "VerilogSyntaxError: line 48 col 76: unexpected '`'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/pr673": {
    "parse": null,
@@ -18866,8 +19095,16 @@
    }
   },
   "ivltests/real8": {
-   "parse": "VerilogSyntaxError: line 32 col 14: unexpected 'target', expected '(', ',', ';', '=' or '['",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "main": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/real9": {
    "parse": null,
@@ -19352,7 +19589,7 @@
    }
   },
   "ivltests/scaled_real": {
-   "parse": "VerilogSyntaxError: line 4 col 14: unexpected 'a'",
+   "parse": "VerilogSyntaxError: line 4 col 11: Verilog-AMS scale factors are not supported (Verilog-AMS 2.6.1)",
    "modules": {}
   },
   "ivltests/scanf": {
@@ -20688,8 +20925,17 @@
    }
   },
   "ivltests/specify_01": {
-   "parse": "VerilogSyntaxError: line 13 col 10: unexpected '=', expected '*>', '+', ',', '-' or '['",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "dff": "agree",
+    "test": "agree"
+   },
+   "gold": {
+    "reference": false,
+    "vm": false,
+    "vm-fast": false,
+    "compiled": false
+   }
   },
   "ivltests/specparam1": {
    "parse": null,
@@ -21211,8 +21457,17 @@
    }
   },
   "ivltests/sv-2val-nets": {
-   "parse": "VerilogSyntaxError: line 9 col 19: unexpected 'sum', expected '(', ',', ';' or '['",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "main": "agree",
+    "sub": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/sv-constants": {
    "parse": null,
@@ -21606,7 +21861,7 @@
    "modules": {}
   },
   "ivltests/sv_package4": {
-   "parse": "VerilogSyntaxError: line 11 col 4: unexpected 'word_t', expected 'endpackage', 'function', 'import', 'localparam', 'parameter', 'task' or 'typedef'",
+   "parse": "VerilogSyntaxError: line 11 col 4: variables in a package are not supported (IEEE 1800-2017 26.2)",
    "modules": {}
   },
   "ivltests/sv_package5": {
@@ -21909,7 +22164,7 @@
    }
   },
   "ivltests/sv_timeunit_prec3b": {
-   "parse": "VerilogSyntaxError: line 10 col 16: unexpected ';', expected '(' or '['",
+   "parse": "VerilogSyntaxError: line 10 col 3: nested module declarations are not supported (IEEE 1800-2017 23.4)",
    "modules": {}
   },
   "ivltests/sv_timeunit_prec3c": {
@@ -21955,7 +22210,7 @@
    }
   },
   "ivltests/sv_timeunit_prec4b": {
-   "parse": "VerilogSyntaxError: line 9 col 16: unexpected ';', expected '(' or '['",
+   "parse": "VerilogSyntaxError: line 9 col 3: nested module declarations are not supported (IEEE 1800-2017 23.4)",
    "modules": {}
   },
   "ivltests/sv_typedef_scope": {
@@ -22080,7 +22335,7 @@
    }
   },
   "ivltests/sv_unit3b": {
-   "parse": "VerilogSyntaxError: line 1 col 1: unexpected 'int'",
+   "parse": "VerilogSyntaxError: line 1 col 1: variables outside a module (in the compilation-unit scope) are not supported (IEEE 1800-2017 3.12.1)",
    "modules": {}
   },
   "ivltests/sv_unit4b": {
@@ -22222,23 +22477,23 @@
    }
   },
   "ivltests/sv_wildcard_import1": {
-   "parse": "VerilogSyntaxError: line 12 col 1: unexpected 'st', expected 'endpackage', 'function', 'import', 'localparam', 'parameter', 'task' or 'typedef'",
+   "parse": "VerilogSyntaxError: line 12 col 1: variables in a package are not supported (IEEE 1800-2017 26.2)",
    "modules": {}
   },
   "ivltests/sv_wildcard_import2": {
-   "parse": "VerilogSyntaxError: line 8 col 1: unexpected 'word', expected 'endpackage', 'function', 'import', 'localparam', 'parameter', 'task' or 'typedef'",
+   "parse": "VerilogSyntaxError: line 8 col 1: variables in a package are not supported (IEEE 1800-2017 26.2)",
    "modules": {}
   },
   "ivltests/sv_wildcard_import3": {
-   "parse": "VerilogSyntaxError: line 8 col 1: unexpected 'word', expected 'endpackage', 'function', 'import', 'localparam', 'parameter', 'task' or 'typedef'",
+   "parse": "VerilogSyntaxError: line 8 col 1: variables in a package are not supported (IEEE 1800-2017 26.2)",
    "modules": {}
   },
   "ivltests/sv_wildcard_import6": {
-   "parse": "VerilogSyntaxError: line 18 col 1: unexpected 'st', expected 'endpackage', 'function', 'import', 'localparam', 'parameter', 'task' or 'typedef'",
+   "parse": "VerilogSyntaxError: line 18 col 1: variables in a package are not supported (IEEE 1800-2017 26.2)",
    "modules": {}
   },
   "ivltests/sv_wildcard_import7": {
-   "parse": "VerilogSyntaxError: line 16 col 1: unexpected 'st'",
+   "parse": "VerilogSyntaxError: line 16 col 1: variables outside a module (in the compilation-unit scope) are not supported (IEEE 1800-2017 3.12.1)",
    "modules": {}
   },
   "ivltests/switch_primitives": {
@@ -22868,11 +23123,11 @@
    }
   },
   "ivltests/test_va_math": {
-   "parse": "PreprocessorError: /home/chipl/corpora/ivtest/ivltests/test_va_math.v:33: cannot find include file: 'constants.vams' (searched ['/home/chipl/corpora/ivtest/ivltests'])",
+   "parse": "PreprocessorError: /home/chipl/corpora/ivtest/ivltests/test_va_math.v:33: cannot find include file: 'constants.vams' (searched ['/home/chipl/corpora/ivtest', '/home/chipl/corpora/ivtest/ivltests'])",
    "modules": {}
   },
   "ivltests/test_vams_math": {
-   "parse": "PreprocessorError: /home/chipl/corpora/ivtest/ivltests/test_vams_math.v:33: cannot find include file: 'constants.vams' (searched ['/home/chipl/corpora/ivtest/ivltests'])",
+   "parse": "PreprocessorError: /home/chipl/corpora/ivtest/ivltests/test_vams_math.v:33: cannot find include file: 'constants.vams' (searched ['/home/chipl/corpora/ivtest', '/home/chipl/corpora/ivtest/ivltests'])",
    "modules": {}
   },
   "ivltests/test_width": {
@@ -23630,8 +23885,16 @@
    }
   },
   "ivltests/undef": {
-   "parse": "VerilogSyntaxError: line 23 col 8: undefined macro `a",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "test": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/undef_lval_select": {
    "parse": null,
@@ -23845,11 +24108,11 @@
    }
   },
   "ivltests/value_range1": {
-   "parse": "VerilogSyntaxError: line 5 col 30: unexpected 'from'",
+   "parse": "VerilogSyntaxError: line 5 col 30: parameter value ranges (from, exclude) are not supported (Verilog-AMS 3.4.2)",
    "modules": {}
   },
   "ivltests/value_range2": {
-   "parse": "VerilogSyntaxError: line 5 col 29: unexpected 'from'",
+   "parse": "VerilogSyntaxError: line 5 col 29: parameter value ranges (from, exclude) are not supported (Verilog-AMS 3.4.2)",
    "modules": {}
   },
   "ivltests/vams_abs1": {
@@ -23865,8 +24128,16 @@
    }
   },
   "ivltests/vams_abs2": {
-   "parse": "VerilogSyntaxError: line 26 col 20: unexpected 'b', expected '(', ',', ';', '=' or '['",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "main": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/vardly": {
    "parse": null,
@@ -24048,8 +24319,16 @@
    }
   },
   "ivltests/wait_fork": {
-   "parse": "VerilogSyntaxError: line 23 col 10: unexpected 'fork'",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "top": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/wild_cmp_const": {
    "parse": null,
@@ -24326,12 +24605,32 @@
    }
   },
   "ivltests/z1": {
-   "parse": "VerilogSyntaxError: line 11 col 17: unexpected ')', expected '{' or an identifier",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "bar": "skipped",
+    "baz": "skipped",
+    "foo": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/z2": {
-   "parse": "VerilogSyntaxError: line 11 col 15: unexpected ')', expected '{' or an identifier",
-   "modules": {}
+   "parse": null,
+   "modules": {
+    "bar": "skipped",
+    "baz": "skipped",
+    "foo": "agree"
+   },
+   "gold": {
+    "reference": true,
+    "vm": true,
+    "vm-fast": true,
+    "compiled": true
+   }
   },
   "ivltests/zero_repl": {
    "parse": null,

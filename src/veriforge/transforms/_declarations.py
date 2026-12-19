@@ -495,8 +495,8 @@ def _extract_net_declaration(
         if isinstance(child, Token):
             if child.type == "KW_SIGNED":
                 signed = True
-            elif child.type in ("KW_REAL", "KW_REALTIME") or child.type in _PORT_ATOM_TOKENS:
-                data_type = str(child)  # (`wire real r;`, `wire int n;`)
+            elif child.type in ("KW_REAL", "KW_REALTIME", "KW_BIT") or child.type in _PORT_ATOM_TOKENS:
+                data_type = str(child)  # (`wire real r;`, `wire int n;`, `wire bit b;`)
             elif child.type == "NET_IDENTIFIER":
                 net_entries.append((str(child), []))
         elif isinstance(child, Tree):
