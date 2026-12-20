@@ -103,7 +103,7 @@ src/veriforge/
 │   ├── event_queue.py    # TimedEvent + EventQueueMixin + CoroutineMixin + SignalDictBase (shared primitives for all engines)
 │   ├── elaborate.py      # Generate elaboration, hierarchy flattening, enum/package/struct resolution, interface binding
 │   ├── ascending.py      # Range lowering: ascending [L:R] packed ranges -> descending (lower_ascending_ranges), memories rebased to start at 0 (lower_memory_bases), multi-dim unpacked arrays flattened (flatten_unpacked_arrays), sub-array assignments expanded per element
-│   ├── net_drivers.py    # Nets with several continuous drivers resolved for every engine; static conflicts (resolve_net_drivers)
+│   ├── net_drivers.py    # Nets with several continuous drivers resolved for every engine, drive strengths (resolve_strength); static conflicts (resolve_net_drivers)
 │   ├── z_values.py       # Which expressions keep z (data movement) and the compiled engine's z-capable signal analysis
 │   ├── gates.py          # Gate primitives (and/buf/bufif1/pullup/...) as continuous assignments (lower_gate_primitives)
 │   ├── udps.py           # User-defined primitive instances as assigns / always blocks (lower_udp_instances)
@@ -333,6 +333,7 @@ tests/
 │   ├── test_vm.py                 # Bytecode VM engine tests (185 tests)
 │   ├── test_ivtest_gold_findings.py # Bugs ivtest's gold files found (empty args, $urandom, overrides, signed enums, $monitor)
 │   ├── test_gate_primitives.py    # Gate primitives on every engine: arrays, delays, tri-state, pulls, force/release, round trip
+│   ├── test_drive_strengths.py    # Drive strengths on every engine: resolution vs Icarus, %v, supply/tri0/tri1, ports, keeper, `unconnected_drive, $sformat
 │   ├── test_udp_primitives.py     # UDPs on every engine: combinational/sequential tables, edges, initial, delays, by-name terminals, round trip
 │   ├── test_event_wait_timing.py  # In-body @/wait/@(ev) resume before the NBA region on every engine (Icarus-checked, 72-bit, memory)
 │   ├── test_automatic_subprograms.py  # Automatic task/function storage: per-call storage of a timed task, per-call local defaults, @(m[j]) armed values (Icarus-checked, 72-bit)

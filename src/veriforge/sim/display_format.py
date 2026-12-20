@@ -14,8 +14,11 @@ conventions, shared by every engine:
   ``+`` before a non-negative decimal (the radix specifiers ignore it).
 - ``%c`` pads like a number (``%04c``: ``000c``); ``%E``/``%G`` print an
   uppercase exponent; ``%u``/``%z`` the raw 32-bit words, least
-  significant first, little-endian; ``%v`` each bit's strength (always a
-  strong driver: ``St0``/``St1``/``StX``).
+  significant first, little-endian; ``%v`` each bit's strength: a net
+  resolved with strengths (`net_drivers.StrengthTable`) prints its own
+  (``Pu1``, ``StL``, ``65X``), its argument the strength bytes with
+  ``SIGNED_FLAG`` on the ``%v``; any other value as a strong driver
+  (``St0``/``St1``/``StX``/``HiZ``).
 - An argument not consumed by a format string prints as ``%d``; every
   string-literal argument (and an untyped string parameter) is itself a
   format string. A specifier with no argument left, or an unknown one
@@ -61,6 +64,7 @@ if TYPE_CHECKING:
     from veriforge.model.parameters import Parameter
     from veriforge.model.ports import Port
 
+    from .net_drivers import StrengthTable
     from .value import Value
 
 SIGNED_FLAG = "\x1d"
@@ -233,10 +237,41 @@ def format_binary(v: Value, spec: str) -> str:
     return "".join(out)
 
 
-def format_strength(v: Value) -> str:
+_STRENGTH_NAMES = {7: "Su", 6: "St", 5: "Pu", 4: "La", 3: "We", 2: "Me", 1: "Sm", 0: "Hi"}
+
+
+def strength_text(byte: int) -> str:
+    """One bit's ``%v`` text from its strength byte (`net_drivers.strength_byte`),
+    as Icarus prints it: ``Pu1``, ``HiZ``, an x with a highz end ``StL``/``StH``,
+    a range's two levels and value (``650``: St0 to Pu0, ``651``: St1 to
+    Pu1, ``65X``: St0 to Pu1)."""
+    if byte & 0x77 == 0:
+        return "HiZ"
+    lo, hi = byte & 7, byte >> 4 & 7
+    if byte & 0x88 in (0, 0x88):
+        value = str(byte >> 7)
+        if lo == hi:
+            return _STRENGTH_NAMES[lo] + value
+        return f"{lo}{hi}0" if value == "0" else f"{hi}{lo}1"
+    if lo == hi:
+        return _STRENGTH_NAMES[lo] + "X"
+    if hi == 0:
+        return _STRENGTH_NAMES[lo] + "L"
+    if lo == 0:
+        return _STRENGTH_NAMES[hi] + "H"
+    return f"{lo}{hi}X"
+
+
+def format_strength(v: Value, *, strengths: bool = False) -> str:
     """``%v``: each bit's strength and value, MSB first, joined by ``_``.
-    Drive strengths aren't modeled: every bit is a strong driver (``St0``,
-    ``St1``, ``StX``) or undriven (``HiZ``)."""
+    *strengths*: *v* is the bits' strength bytes (`strength_text`); else
+    every bit is a strong driver (``St0``, ``St1``, ``StX``) or undriven
+    (``HiZ``)."""
+    if strengths:
+        return "_".join(
+            "StX" if v.mask >> 8 * k & 0xFF else strength_text(v.val >> 8 * k & 0xFF)
+            for k in range(max(v.width // 8, 1) - 1, -1, -1)
+        )
     width = max(v.width, 1)
     names = []
     for k in range(width - 1, -1, -1):
@@ -331,7 +366,7 @@ def _field(  # noqa: PLR0913
         return format_string(v, width, bool(width or zero_pad), string=signed)
     if spec in "uz":
         return format_binary(v, spec)
-    return format_strength(v).rjust(width)  # %v
+    return format_strength(v, strengths=signed).rjust(width)  # %v (SIGNED_FLAG: strength bytes)
 
 
 def needs_reference_format(fmt: str) -> bool:
@@ -493,14 +528,16 @@ def _replace_scope_spec(fmt: str, scope: str) -> str:
 
 
 # cm:9d3a7e
-def lower_display_args(module: Module) -> Module:
+def lower_display_args(module: Module, strengths: StrengthTable | None = None) -> Module:
     """Canonicalize every display-family call in *module*, in place (see
-    the module docstring)."""
+    the module docstring); *strengths*: the nets resolved with strengths
+    (`net_drivers.resolve_net_drivers`), whose ``%v`` prints them."""
     from .strings import StringNames  # noqa: PLC0415
 
     substitute_scope_names(module)
     _substitute_string_parameters(module)
     strings = StringNames(module)
+    strength_of = _strength_bytes(strengths or {})
     module_signed = _signed_names(module)
     func_signed = {f.name: bool(f.signed) for f in module.functions}
     memories = signed_memory_names(module)  # (`%d` of a signed memory's word is signed)
@@ -512,11 +549,40 @@ def lower_display_args(module: Module) -> Module:
         for node in iter_nodes(sub, set()):
             if isinstance(node, (SystemTaskCall, FunctionCall)) and id(node) not in done:
                 done.add(id(node))
-                _lower_task(node, local_signed, func_signed, memories, strings.is_string)
+                _lower_task(node, local_signed, func_signed, memories, strings.is_string, strength_of)
     for node in iter_nodes(module, set()):
         if isinstance(node, (SystemTaskCall, FunctionCall)) and id(node) not in done:
-            _lower_task(node, module_signed, func_signed, memories, strings.is_string)
+            _lower_task(node, module_signed, func_signed, memories, strings.is_string, strength_of)
     return module
+
+
+def _strength_bytes(table: StrengthTable):
+    """``%v``'s argument for an expression naming a net of *table* (a whole
+    one, or a constant bit of one): its strength bytes; else None."""
+    from veriforge.model.expressions import BitSelect, Concatenation  # noqa: PLC0415
+    from veriforge.semantics import const_int  # noqa: PLC0415
+
+    from .net_drivers import _full_name, _select  # noqa: PLC0415
+
+    def strength_of(expr: Expression) -> Expression | None:
+        index = None
+        if isinstance(expr, BitSelect):
+            index = const_int(expr.index, {})
+            if index is None:
+                return None
+            expr = expr.target
+        name = _full_name(expr) if isinstance(expr, Identifier) else None
+        bits = table.get(name) if name is not None else None
+        if not bits:
+            return None
+        if index is not None:
+            if not 0 <= index < len(bits):
+                return None
+            bits = [bits[index]]
+        pieces = [_select(net, base + 7, base, width) for net, base, width in reversed(bits)]
+        return pieces[0] if len(pieces) == 1 else Concatenation(pieces)
+
+    return strength_of
 
 
 def _substitute_string_parameters(module: Module) -> None:
@@ -546,13 +612,25 @@ def _lower_task(
     func_signed: dict[str, bool],
     memories: frozenset[str] = frozenset(),
     is_string=None,
+    strength_of=None,
 ) -> None:
     if isinstance(task, FunctionCall):
         if task.name.lower() == "$sformatf" and task.arguments:
+            from .strings import FORMAT_VALUE_ATTR, SFORMAT_ATTR  # noqa: PLC0415
+
+            # (`$sformat`: the first argument is the format, a register's
+            # text too, the rest only data -- an extra one is ignored, as
+            # Icarus does. `$sformatf`'s and `$swrite`'s are a `$display`'s.)
+            sformat = SFORMAT_ATTR in task.attributes
+            if sformat and not isinstance(task.arguments[0], StringLiteral):
+                task.attributes[FORMAT_VALUE_ATTR] = None
+                return
             fmt, data = _canonical(
                 list(task.arguments),
                 (lambda n: n in signed_names, lambda f: func_signed.get(f, False), memories),
                 is_string=is_string,
+                strength_of=strength_of,
+                first_only=sformat,
             )
             task.arguments = [fmt, *data]
         return
@@ -579,6 +657,7 @@ def _lower_task(
         (lambda n: n in signed_names, lambda f: func_signed.get(f, False), memories),
         default_spec,
         is_string=is_string,
+        strength_of=strength_of,
     )
     task.arguments = [*args[:keep], fmt, *data]
 
@@ -610,16 +689,25 @@ def _signed_names(scope: Module | FunctionDecl | TaskDecl) -> set[str]:
 
 
 def _canonical(
-    args: list[Expression], signed_of, default_spec: str = "d", *, is_string=None
+    args: list[Expression],
+    signed_of,
+    default_spec: str = "d",
+    *,
+    is_string=None,
+    strength_of=None,
+    first_only: bool = False,
 ) -> tuple[StringLiteral, list[Expression]]:
     """*is_string*: whether an argument is a string expression (sim/strings.py):
     a `%s` of one gets the `STRING_FLAG`, and one not consumed by a format
-    prints as a `%s` (Icarus: `$display(s)` prints the string)."""
+    prints as a `%s` (Icarus: `$display(s)` prints the string). *strength_of*:
+    a ``%v`` argument's strength bytes, or None (`_strength_bytes`).
+    *first_only*: only the first argument is a format, the rest data, and
+    what it doesn't consume is dropped (``$sformatf``)."""
     string_of = is_string or (lambda _e: False)
     out: list[str] = []
     data: list[Expression] = []
     i = 0
-    while i < len(args):
+    while i < len(args) and not (first_only and i):
         arg = args[i]
         i += 1
         if not isinstance(arg, StringLiteral):
@@ -687,6 +775,10 @@ def _canonical(
                 i += 1
                 if spec in "uz":
                     consumed = _string_words(consumed)
+                strengths = strength_of(consumed) if spec == "v" and strength_of is not None else None
+                if strengths is not None:
+                    consumed = strengths
+                    piece = piece if SIGNED_FLAG in piece else f"%{SIGNED_FLAG}{piece[1:]}"
                 data.append(consumed)
                 if spec in "defg" and SIGNED_FLAG not in piece and _signed(consumed, signed_of):
                     piece = f"%{SIGNED_FLAG}{piece[1:]}"

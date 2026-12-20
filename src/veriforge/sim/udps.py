@@ -211,7 +211,9 @@ def _lower_one(out: Module, inst: Instance, prim: Primitive, terminals: list[Exp
         for row in reversed(prim.rows):
             condition = _row_condition(row, inputs, None, None)
             rhs = _bit(row.output) if condition is None else TernaryOp(condition, _bit(row.output), rhs)
-    assign = ContinuousAssign(terminals[0], rhs, delay=_delay(inst), loc=inst.loc)
+    assign = ContinuousAssign(
+        terminals[0], rhs, delay=_delay(inst), strength=list(inst.strength or []) or None, loc=inst.loc
+    )  # (an instance's drive strength: `net_drivers`)
     assign.attributes[GATE_OUTPUT_ATTR] = None  # (its x is a driven x: `resolve_net_drivers`)
     out.continuous_assigns.append(assign)
 

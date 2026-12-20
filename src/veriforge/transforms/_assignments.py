@@ -46,6 +46,7 @@ def _extract_continuous_assign(
     """Extract ContinuousAssign objects from a continuous_assign subtree."""
     assigns: list[ContinuousAssign] = []
     delay3 = next((c for c in tree.children if isinstance(c, Tree) and c.data == "delay3"), None)
+    strength = drive_strength_keywords(tree)
 
     for child in tree.iter_subtrees():
         if child.data == "net_assignment":
@@ -54,9 +55,19 @@ def _extract_continuous_assign(
                 if delay3 is not None:
                     # (It was dropped: `assign #(200) y = a;` changed y at once.)
                     ca.delay = _extract_delay3(delay3, source_file, callbacks.build_expression)
+                ca.strength = strength
                 assigns.append(ca)
 
     return assigns
+
+
+def drive_strength_keywords(tree: Tree) -> list[str] | None:
+    """The lowercase keywords of *tree*'s ``drive_strength`` child
+    (``(pull0, pull1)``), or None."""
+    child = next((c for c in tree.children if isinstance(c, Tree) and c.data == "drive_strength"), None)
+    if child is None:
+        return None
+    return [str(t).lower() for t in child.scan_values(lambda v: isinstance(v, Token))] or None
 
 
 def _extract_delay3(tree: Tree, source_file: str | None, build_expression: BuildExpressionFn) -> list[Expression]:

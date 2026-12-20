@@ -49,6 +49,7 @@ class Module(VerilogNode):  # cm:b2d4f1
         "tasks",
         "timescale",
         "typedefs",
+        "unconnected_drive",
         "variables",
     )
 
@@ -104,6 +105,9 @@ class Module(VerilogNode):  # cm:b2d4f1
         # then its own `timeunit`/`timeprecision`; None when its file set
         # none before it (`Design.merge` gives it the previous file's).
         self.timescale: tuple[int, int] | None = None
+        # The pull of its unconnected input ports, 0 or 1, from an
+        # `unconnected_drive pull0/pull1 before it (None: they float).
+        self.unconnected_drive: int | None = None
 
     def __repr__(self) -> str:
         parts = [f"Module({self.name!r}"]

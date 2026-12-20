@@ -180,7 +180,7 @@ class _Analyzer:
         bits = _target_list(ca.lhs, signals, env, struct)
         if bits is None:
             return _target_bits(ca.lhs, signals, env, struct)
-        static, enable = _z_shape(ca.rhs, len(bits), lambda _n: 1, env)
+        static, enable, _ = _z_shape(ca.rhs, len(bits), lambda _n: 1, env)
         if enable is not None:
             return {}
         out: Bits = {}

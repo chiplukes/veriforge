@@ -43,7 +43,7 @@ include_statement: KW_INCLUDE FILE_PATH_SPEC ";"
 // PRIORITY: HIGH
 // EXAMPLE: module foo(); endmodule module bar(); endmodule
 // (A stray `;`, as in `endmodule;` or `end;` among module items, is accepted and dropped, as other tools do.)
-source_text: (description | TIMEUNITS | TIMESCALE_DIRECTIVE | RESETALL_DIRECTIVE | ";")*
+source_text: (description | TIMEUNITS | TIMESCALE_DIRECTIVE | RESETALL_DIRECTIVE | DRIVE_DIRECTIVE | ";")*
 // `timeunit 1ns / 1ps;`, `timeprecision 1ps;` (IEEE 1800 3.14.2), and the
 // `timescale and `resetall directives the preprocessor leaves in place
 // (IEEE 1800-2017 22.7, 22.3): the design builder gives each module the time
@@ -52,7 +52,11 @@ source_text: (description | TIMEUNITS | TIMESCALE_DIRECTIVE | RESETALL_DIRECTIVE
 TIMEUNITS: /(timeunit|timeprecision)(?![a-zA-Z0-9_$])[^;]*;/
 TIMESCALE_DIRECTIVE: /`timescale[ \t]+[0-9]+[ \t]*[a-z]+[ \t]*\/[ \t]*[0-9]+[ \t]*[a-z]+/
 RESETALL_DIRECTIVE: /`resetall(?![a-zA-Z0-9_$])/
-_in_module_directive: TIMESCALE_DIRECTIVE | RESETALL_DIRECTIVE
+// `unconnected_drive pull0/pull1 and `nounconnected_drive (IEEE 1364-2005
+// 19.9): the pull of the unconnected input ports of the modules after it
+// (`Module.unconnected_drive`).
+DRIVE_DIRECTIVE: /`unconnected_drive[ \t]+pull[01](?![a-zA-Z0-9_$])|`nounconnected_drive(?![a-zA-Z0-9_$])/
+_in_module_directive: TIMESCALE_DIRECTIVE | RESETALL_DIRECTIVE | DRIVE_DIRECTIVE
 // BNF: description ::=
 //     module_declaration
 //     | udp_declaration

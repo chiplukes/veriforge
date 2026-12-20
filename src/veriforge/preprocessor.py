@@ -91,15 +91,21 @@ _HANDLED_DIRECTIVES = frozenset(
 
 # Directives that do not contribute syntax the grammar needs to see and can be
 # blanked safely before parsing even when full preprocessing is not enabled.
-# (`timescale and `resetall stay: the grammar reads them, for each module's
-# time unit, `Module.timescale`. A `timescale it can't read, `timescale `U/1ps
-# before macro expansion, is blanked as before.)
-_KEPT_DIRECTIVES = frozenset({"timescale", "resetall"})
+# (`timescale, `resetall, `unconnected_drive and `nounconnected_drive stay:
+# the grammar reads them, for each module's time unit, `Module.timescale`, and
+# its unconnected inputs' pull, `Module.unconnected_drive`. A `timescale it
+# can't read, `timescale `U/1ps before macro expansion, is blanked as before.)
+_KEPT_DIRECTIVES = frozenset({"timescale", "resetall", "unconnected_drive", "nounconnected_drive"})
 _TIMESCALE_LINE = re.compile(r"\s*`timescale[ \t]+[0-9]+[ \t]*[a-z]+[ \t]*/[ \t]*[0-9]+[ \t]*[a-z]+")
+_DRIVE_LINE = re.compile(r"\s*`unconnected_drive[ \t]+pull[01]\b")
 
 
 def _kept_directive(line: str, name: str) -> bool:
-    return name == "resetall" or (name == "timescale" and _TIMESCALE_LINE.match(line) is not None)
+    if name == "unconnected_drive":  # (`Module.unconnected_drive`)
+        return _DRIVE_LINE.match(line) is not None
+    return name in ("resetall", "nounconnected_drive") or (
+        name == "timescale" and _TIMESCALE_LINE.match(line) is not None
+    )
 
 
 _PARSER_BLOCKING_DIRECTIVES = frozenset(
@@ -109,8 +115,6 @@ _PARSER_BLOCKING_DIRECTIVES = frozenset(
         "line",
         "celldefine",
         "endcelldefine",
-        "unconnected_drive",
-        "nounconnected_drive",
         "begin_keywords",
         "end_keywords",
     }

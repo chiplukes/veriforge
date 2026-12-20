@@ -969,7 +969,8 @@ class VerilogFormatter:
         return _emit_variable(var, ci)
 
     def _continuous_assign(self, ca: ContinuousAssign, ci: str) -> str:
-        return f"{ci}assign {emit_lhs(ca.lhs)} = {emit_expression(ca.rhs)};"
+        strength = f"({', '.join(ca.strength)}) " if ca.strength else ""
+        return f"{ci}assign {strength}{emit_lhs(ca.lhs)} = {emit_expression(ca.rhs)};"
 
     # -- Sensitivity / expression helpers -----------------------------------
 

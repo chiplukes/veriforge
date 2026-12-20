@@ -314,6 +314,7 @@ def _assign_timescales(tree: Tree, built: dict[int, Module]) -> tuple[int, int] 
     before it in source order, then its own ``timeunit``/``timeprecision``;
     returns the one in effect at the end (None if none was set)."""
     current: tuple[int, int] | None = None
+    drive: int | None = None  # (`unconnected_drive pull0/pull1: `Module.unconnected_drive`)
     directive = False  # (a `timescale given: later compilation-unit timeunits are ignored, as in Icarus)
     pending: list[Tree | Token] = [tree]
     while pending:
@@ -328,6 +329,10 @@ def _assign_timescales(tree: Tree, built: dict[int, Module]) -> tuple[int, int] 
             elif node.type == "RESETALL_DIRECTIVE":
                 current = (0, 0)
                 directive = False
+                drive = None
+            elif node.type == "DRIVE_DIRECTIVE":
+                text = str(node)
+                drive = int(text[-1]) if text.startswith("`unconnected") else None
             elif node.type == "TIMEUNITS" and not directive:  # (outside a module: for what follows)
                 base = current or (0, 0)
                 unit_v, precision_v = _timeunits(str(node), base[0], base[1])
@@ -338,6 +343,7 @@ def _assign_timescales(tree: Tree, built: dict[int, Module]) -> tuple[int, int] 
             continue
         module = built.get(id(node))
         if module is not None:
+            module.unconnected_drive = drive
             own = [str(c) for c in node.children if isinstance(c, Token) and c.type == "TIMEUNITS"]
             if own:
                 base = current or (0, 0)

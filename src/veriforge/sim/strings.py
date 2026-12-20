@@ -103,6 +103,16 @@ STRING_FUNCTION_WIDTHS: dict[str, int] = {
 }  # fmt: skip
 STRING_FUNCTIONS = frozenset(STRING_FUNCTION_WIDTHS)
 # Those returning a string (a `%s` of one prints unpadded).
+SFORMAT_ATTR = "__vf_sformat"
+"""On a ``$sformatf`` made from a ``$sformat``: its first argument is the
+format, a register's text too (`FORMAT_VALUE_ATTR`), the rest only data, and
+one the format doesn't consume is ignored, as in Icarus. A ``$sformatf``'s
+and ``$swrite``'s arguments are a ``$display``'s
+(`display_format.lower_display_args`)."""
+FORMAT_VALUE_ATTR = "__vf_format_value"
+"""On a ``$sformatf`` whose format is a value (``$sformat(r, fmt, x)`` of a
+register ``fmt``): the format is that value's text, applied when the call is
+evaluated."""
 STRING_RESULT_FUNCTIONS = frozenset(f for f, w in STRING_FUNCTION_WIDTHS.items() if w == STRING_WIDTH)
 # Those returning a signed int.
 SIGNED_STRING_FUNCTIONS = frozenset(f for f, w in STRING_FUNCTION_WIDTHS.items() if w == 32)  # noqa: PLR2004
@@ -354,7 +364,10 @@ def lower_strings(module: Module) -> Module:
             target, *rest = node.arguments
             if name[-1] in "boh":
                 rest = _with_radix(rest, name[-1])
-            replacements[id(node)] = BlockingAssign(target, _call("$sformatf", *rest), loc=node.loc)
+            call = _call("$sformatf", *rest)
+            if name == "$sformat":
+                call.attributes[SFORMAT_ATTR] = None
+            replacements[id(node)] = BlockingAssign(target, call, loc=node.loc)
     if replacements:
         _replace_statements(module, replacements, set())
     if (

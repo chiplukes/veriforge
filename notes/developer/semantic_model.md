@@ -162,6 +162,7 @@ for all design content.
 | `specify_blocks` | `list[SpecifyBlock]` | Specify timing blocks (opaque) |
 | `assertions` | `list[AssertionItem]` | Concurrent assertions, property/sequence declarations, `default disable iff` (opaque) |
 | `typedefs` | `list[TypedefDecl]` | typedef/enum/struct/union declarations |
+| `unconnected_drive` | `int \| None` | 0/1: the pull of its unconnected input ports, from an `` `unconnected_drive pull0/pull1 `` before it; `None`: they float |
 | `imports` | `list[ImportDecl]` | SV package import statements |
 | `interface_instances` | `list[tuple[str, Interface]]` | Interface instances `(instance_name, interface)` |
 | `attributes` | `dict[str, str \| None]` | Verilog attributes `(* ... *)` |
@@ -311,6 +312,7 @@ Each `ParameterBinding` can be named (`.WIDTH(8)`) or positional.
 | `lhs` | `Expression` | Target (net lvalue) |
 | `rhs` | `Expression` | Source expression |
 | `delay` | `list[Expression] \| None` | `#(rise, fall, turnoff)` values (1-3) of `assign #...` or `wire #d w = e;`; `None` without one |
+| `strength` | `list[str] \| None` | Drive strength keywords, lowercase, as written (`["pull0", "pull1"]`) of `assign (s0, s1) ...`, `wire (s0, s1) w = e;` or a gate; `None` for the default strong drive |
 
 ---
 
@@ -758,7 +760,7 @@ All model classes use `__slots__` for memory efficiency / Cython compatibility.
 | `Parameter` | `model.parameters` | name, param_type, width, signed, default_value, is_local |
 | `Net` | `model.nets` | name, kind, width, signed, dimensions, initial_value |
 | `Variable` | `model.variables` | name, kind, width, signed, dimensions, initial_value |
-| `ContinuousAssign` | `model.assignments` | lhs, rhs (Expression), delay |
+| `ContinuousAssign` | `model.assignments` | lhs, rhs (Expression), delay, strength |
 | `Instance` | `model.instances` | module_name, instance_name, instance_array, parameter_bindings, port_connections |
 | `PortConnection` | `model.instances` | port_name, expression, is_named, resolved_port |
 | `ParameterBinding` | `model.instances` | name, value |

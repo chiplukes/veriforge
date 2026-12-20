@@ -10,7 +10,7 @@ the module that holds it, before its instances are inlined:
 - ``buf``/``not`` ``(out, ..., in)``: one ``assign`` per output;
 - ``bufif0``/``bufif1``/``notif0``/``notif1`` ``(out, in, ctrl)``: the
   tri-state idiom ``ctrl ? in : 1'bz``, which `net_drivers` resolves against
-  the net's other drivers (a control of x gives x: L and H aren't modeled).
+  the net's other drivers (a control of x drives L or H: `net_drivers`).
   A gate drives a z input as x: ``buf``'s and ``bufif``'s input is
   ``in | 1'b0``;
 - ``pullup``/``pulldown`` ``(net, ...)``: ``assign net = __vf_pull1;``
@@ -18,8 +18,9 @@ the module that holds it, before its instances are inlined:
   bits (a whole net or a select) while every other driver is off.
 
 A gate's delay (``#(rise, fall, turnoff)``) is the assignment's
-(`lower_assign_delays`). Strengths aren't modeled, except a ``highz0`` or
-``highz1`` one: the gate drives z for that value. A terminal of a single gate
+(`lower_assign_delays`), its drive strength the assignment's
+(`ContinuousAssign.strength`, resolved by `net_drivers`); a ``highz0`` or
+``highz1`` one also drives z for that value. A terminal of a single gate
 is one bit (a wider input gives its LSB, as in Icarus); a gate array's
 (``and g[3:0] (...)``) is one bit, shared by every gate, or one per gate, the
 leftmost to the leftmost index. Switch-level primitives (``nmos``, ``tran``,
@@ -191,30 +192,39 @@ def _assigns(gate: Instance, terminals: list[Expression]) -> list[ContinuousAssi
 
     kind = gate.module_name
     invert = kind in _INVERTING
+    strength = gate.strength or []
+
+    def highz(value: Expression) -> Expression:
+        # (A highz0/highz1 strength drives z for that value -- inside a
+        # bufif's enable, so an off gate stays z and an x control gives
+        # `net_drivers` the data: L or H.)
+        if "highz0" in strength:
+            return TernaryOp(value, _bit("1"), _bit("z"), loc=gate.loc)
+        if "highz1" in strength:
+            return TernaryOp(value, _bit("z"), _bit("0"), loc=gate.loc)
+        return value
+
     if kind in _N_INPUT:
         rhs = terminals[1]
         for operand in terminals[2:]:
             rhs = BinaryOp(_N_INPUT[kind], rhs, operand, loc=gate.loc)
-        pairs = [(terminals[0], UnaryOp("~", rhs, loc=gate.loc) if invert else rhs)]
+        pairs = [(terminals[0], highz(UnaryOp("~", rhs, loc=gate.loc) if invert else rhs))]
     elif kind in _N_OUTPUT:
         source = terminals[-1]
         pairs = [
-            (target, UnaryOp("~", copy.deepcopy(source), loc=gate.loc) if invert else _driven(source, gate))
+            (target, highz(UnaryOp("~", copy.deepcopy(source), loc=gate.loc) if invert else _driven(source, gate)))
             for target in terminals[:-1]
         ]
     else:  # (bufif0/1, notif0/1)
         target, data, control = terminals
-        value: Expression = UnaryOp("~", data, loc=gate.loc) if invert else _driven(data, gate)
+        value: Expression = highz(UnaryOp("~", data, loc=gate.loc) if invert else _driven(data, gate))
         on, off = (value, _bit("z")) if kind.endswith("1") else (_bit("z"), value)
         pairs = [(target, TernaryOp(control, on, off, loc=gate.loc))]
-    strength = gate.strength or []
     out = []
     for target, rhs in pairs:
-        if "highz0" in strength:  # (drives z for a 0)
-            rhs = TernaryOp(rhs, _bit("1"), _bit("z"), loc=gate.loc)
-        elif "highz1" in strength:
-            rhs = TernaryOp(rhs, _bit("z"), _bit("0"), loc=gate.loc)
-        assign = ContinuousAssign(target, rhs, delay=copy.deepcopy(gate.delay), loc=gate.loc)
+        assign = ContinuousAssign(
+            target, rhs, delay=copy.deepcopy(gate.delay), strength=list(strength) or None, loc=gate.loc
+        )
         assign.attributes[GATE_OUTPUT_ATTR] = None  # (its x is a driven x: `resolve_net_drivers`)
         out.append(assign)
     return out

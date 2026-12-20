@@ -41,6 +41,7 @@ from veriforge.model.functions import unranged_return_width
 from veriforge.semantics import DIST_FUNCTIONS as _DIST_FUNCTIONS
 
 from .file_io import FILE_FUNCTIONS as _FILE_FUNCTIONS
+from .strings import FORMAT_VALUE_ATTR
 from .strings import STRING_FUNCTION_WIDTHS as _STRING_FUNCTION_WIDTHS
 from .strings import STRING_FUNCTIONS as _STRING_FUNCTIONS
 from .strings import STRING_WIDTH as _STRING_WIDTH
@@ -1795,7 +1796,12 @@ class ExpressionEvaluator:  # cm:7e8b5d
                 if self._executor is None:
                     return Value.x(_STRING_WIDTH)
                 # (A C string, as in Icarus: it ends at an embedded NUL, `%u`/`%z`'s or `%c`'s.)
-                text = self._executor._format_display(SystemTaskCall("$display", call.arguments), ctx)
+                if FORMAT_VALUE_ATTR in call.attributes:  # (the format is a value's text: `$sformat(r, fmt, x)`)
+                    fmt = _value_text(self.eval(call.arguments[0], ctx))
+                    data = [self.eval(a, ctx) for a in call.arguments[1:]]
+                    text = self._executor._apply_format(fmt, data)
+                else:
+                    text = self._executor._format_display(SystemTaskCall("$display", call.arguments), ctx)
                 return _string_value(text.split("\0", 1)[0])
             first_signed = bool(call.arguments) and _expr_signed(call.arguments[0], ctx)
             return _eval_string_function(name, args, first_signed=first_signed)

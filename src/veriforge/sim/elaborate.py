@@ -2353,19 +2353,26 @@ def _unconnected_input_defaults(inst: Instance, sub: Module) -> list[ContinuousA
     """``assign port = default;`` in the child, for each input *inst* leaves
     unconnected (omitted, or ``()``) that has a default: an expression in the
     child's scope (IEEE 1800-2017 23.2.2.4). (It was ignored, and the port
-    floated at z. ivtest sv_default_port_value1/2.)"""
-    if not any(p.direction == PortDirection.INPUT and p.default_value is not None for p in sub.ports):
+    floated at z. ivtest sv_default_port_value1/2.) One without a default, in
+    a module after `` `unconnected_drive pull0/pull1 ``, is pulled: a pull
+    marker (`net_drivers.PULL_SOURCES`)."""
+    drive = getattr(sub, "unconnected_drive", None)
+    if drive is None and not any(p.direction == PortDirection.INPUT and p.default_value is not None for p in sub.ports):
         return []
     driven = set()
     for i, conn in enumerate(inst.port_connections):
         port = _resolve_port_for_conn(conn, sub, i)
         if port is not None and conn.expression is not None:
             driven.add(port.name)
-    return [
-        ContinuousAssign(Identifier(port.name), copy.deepcopy(port.default_value), loc=port.loc)
-        for port in sub.ports
-        if port.direction == PortDirection.INPUT and port.default_value is not None and port.name not in driven
-    ]
+    out = []
+    for port in sub.ports:
+        if port.direction != PortDirection.INPUT or port.name in driven:
+            continue
+        if port.default_value is not None:
+            out.append(ContinuousAssign(Identifier(port.name), copy.deepcopy(port.default_value), loc=port.loc))
+        elif drive is not None:
+            out.append(ContinuousAssign(Identifier(port.name), Identifier(f"__vf_pull{drive}"), loc=port.loc))
+    return out
 
 
 def _wire_port_connections(flat: Module, inst: Instance, sub: Module, prefix: str) -> None:

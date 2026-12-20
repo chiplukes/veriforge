@@ -49,7 +49,7 @@ from .ascending import (
     lower_signed_indices,
 )
 from .packed import lower_packed_dimensions
-from .net_drivers import DriverConflict, resolve_net_drivers, start_nets_floating
+from .net_drivers import DriverConflict, StrengthTable, resolve_net_drivers, start_nets_floating
 from .scheduler import Scheduler
 from .display_format import lower_display_args, lower_empty_arguments
 from .reals import from_bits, lower_reals, resolve_ams_functions, to_bits
@@ -439,10 +439,11 @@ class Simulator:  # cm:a5c8f4
         # Several continuous drivers of one net: resolved, the same on every
         # engine (they used to keep the last one to run); static conflicts logged.
         start_nets_floating(module)
-        self.driver_conflicts: list[DriverConflict] = resolve_net_drivers(module)
+        strengths: StrengthTable = {}  # (nets resolved with strengths: what `%v` prints)
+        self.driver_conflicts: list[DriverConflict] = resolve_net_drivers(module, strengths)
         for conflict in self.driver_conflicts:
             _log.warning("Module '%s': %s", module.name, conflict.message())
-        lower_display_args(module)  # before lower_width_casts: needs WidthCast signedness
+        lower_display_args(module, strengths)  # before lower_width_casts: needs WidthCast signedness
         lower_width_casts(module)
         lower_two_state(module)
         mark_reference_processes(module)  # (last: sees every call)

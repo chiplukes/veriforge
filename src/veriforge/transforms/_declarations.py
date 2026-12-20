@@ -25,7 +25,7 @@ from ..model.sv_types import (
     UnionType,
 )
 from ..model.variables import INTEGER_ATOM_WIDTHS, Variable, VariableKind
-from ._assignments import _extract_delay3
+from ._assignments import _extract_delay3, drive_strength_keywords
 from ._tree_utils import _collect_text, _loc_from_tree
 
 _DIMENSION_RANGE_EXPR_COUNT = 2
@@ -520,6 +520,9 @@ def _extract_net_declaration(
         # with no declaration assignment, `wire #4 w;`, is not modeled.)
         for ca in implicit_assigns:
             ca.delay = _extract_delay3(delay3, source_file, build_expression)
+    strength = drive_strength_keywords(tree)  # (`wire (weak0, weak1) w = e;`)
+    for ca in implicit_assigns:
+        ca.strength = strength
 
     width = packed_ranges[-1] if packed_ranges else None
     extra_dims = packed_ranges[:-1] if len(packed_ranges) > 1 else []

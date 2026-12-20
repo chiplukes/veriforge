@@ -414,21 +414,42 @@ by name (`syntax_errors.py`: `UNSUPPORTED_CONSTRUCTS`, `_misplaced`), not as
 output (`--corpus=ivtest`, `gold` in `tests/test_corpus/baselines/ivtest.json`)
 found these; each needs its own fix:
 
-- **`` `unconnected_drive pull0/pull1 ``** is not modeled: a floating input
-  reads x (uncon_drive; it passed by accident before 2026-11-27, when an
-  instance's `top.pass = 0` wrote nothing).
+- **Drive strengths** (fixed 2026-12-19, every engine; `sim/net_drivers.py`
+  `_generate_strengths`, `tests/test_sim/test_drive_strengths.py`): an
+  `assign (s0, s1)`, a net declaration's (`wire (weak0, weak1) w = e`), a
+  gate's and a UDP instance's strength were ignored, so a pull-strength
+  driver conflicted with a strong one (x) instead of losing to it; supply nets
+  read x and a driver of one overrode it; two opposite pulls, a `tri0`/`tri1`
+  pull against a driver, a weak gate behind an output port and a
+  pull-strength keeper didn't resolve; a tri-state gate's x control drove x,
+  not L/H; `%v` printed every driven bit as strong; and an unconnected input
+  after `` `unconnected_drive pull0/pull1 `` floated (`Module.unconnected_drive`).
+  Such a net resolves with Icarus's strength rule on its byte encoding
+  (checked against Icarus on every pair of bufif1 drivers of every strength,
+  data and control, on assignments and buf/not gates, and on random nets of
+  up to four mixed drivers), its drivers in source order (the rule isn't
+  associative), and `%v` prints its strengths: drive_strength,
+  drive_strength1, drive_strength3, pr2725700a/b/c, pr509b, pr544,
+  multi_bit_strength, pullupdown, pullupdown3, supply1, supply2, tri3,
+  uncon_drive, swrite, sformatf (with `$sformat` taking a register's text as
+  its format and ignoring extra arguments, as Icarus does). Not modeled:
+  charge strengths (`trireg`), strengths of nets over 256 bits, and the
+  strength of a net's bit read with a variable index by `%v` (printed as a
+  strong driver). Icarus drops the strength of a driver of one bit of a
+  vector net (`assign (pull0, pull1) w[0] = a` drives `St`); it is kept here.
+  Icarus also drives `StX` from a `notif0`/`notif1` of strong0/strong1 drive
+  with an x or z control (any other drive gives L/H, as IEEE 1364-2005 Table
+  7-7 does for every one); here it is L/H (random comparisons: the only
+  difference left).
 - **Delays not modeled:** a net delay without a declaration assignment
   (`wire #4 w; assign w = a;` changes `w` at once; `wire #4 w = a;` and
   `assign #4 w = a;` are delayed, `lower_assign_delays`).
 - **Gate primitives** (since 2026-12-15, `sim/gates.py`): `and`...`xnor`,
   `buf`/`not`, `bufif0/1`/`notif0/1`, `pullup`/`pulldown`, with delays and
-  gate arrays, lower onto continuous assignments. Not modeled: drive
-  strengths (only `highz0`/`highz1` are; `(weak0, weak1)` drives like a
-  strong driver, so a pull-strength `assign` conflicts with a gate instead of
-  losing to it -- drive_strength1/3, pr2725700a-c, pr509b), `%v`
-  (pr544, pr1787394b), an x control of a tri-state gate (x, not L/H),
-  specify path delays (br_gh316a-c, br_gh356b, specify2/3, pr1587669), and
-  switch-level primitives (`nmos`, `tran`, ...: a clear error). A forced
+  gate arrays, lower onto continuous assignments, with their drive
+  strengths (since 2026-12-19, above). Not modeled: specify path delays
+  (br_gh316a-c, br_gh356b, specify2/3, pr1587669) and switch-level
+  primitives (`nmos`, `tran`, ...: a clear error; pr1787394b). A forced
   pulled net keeps the last writer (pr1598445). A pull terminal may be wider
   than one bit (Icarus rejects it).
 - **User-defined primitives** (since 2026-12-15, `sim/udps.py`):
@@ -440,8 +461,9 @@ found these; each needs its own fix:
   above), and a chain of them ripples before the NBA region (udp_sched; it
   was a nonblocking copy until 2026-12-16, one NBA region per stage).
   Inputs that change at once are taken
-  one at a time in port order (Icarus: in its own event order). Drive
-  strengths aren't modeled.
+  one at a time in port order (Icarus: in its own event order). An
+  instance's drive strength is its output's (since 2026-12-19; Icarus
+  rejects one).
 - contrib/pic runs since 2026-11-26 and diverges (pictest, piccpu): not yet
   investigated.
 - **compiled: `itrig * $time` in a continuous assignment** fails the Cython
@@ -477,10 +499,11 @@ found these; each needs its own fix:
   print a failure). Fixed then: constant functions, ranged parameters,
   named-size casts, constant `>>>`, signed calls on the reference executor
   (reliability plan). Still open, by family:
-  - net kinds and strengths: `tri0`/`tri1`/`triand`/`trior`/`supply0/1`,
-    `wreal`, drive strengths, `` `unconnected_drive `` (tri0, tri1, triand,
-    trior, supply1, supply2, tri3, con_tri, drive_strength, uncon_drive,
-    wreal);
+  - net kinds and strengths: `wreal` (wreal) is open; `tri0`/`tri1`/
+    `triand`/`trior` (tri0, tri1, triand, trior, con_tri) pass, and supply
+    nets, drive strengths and `` `unconnected_drive `` are fixed 2026-12-19
+    (supply1, supply2, tri3, drive_strength, uncon_drive: "Drive strengths"
+    above);
   - a net read in the step its driver changes sees its old value until the
     writing process waits: Icarus updates a net at once (force2's
     `force val = ...` then `val !==` with no delay between). `force`/`assign`
@@ -524,7 +547,7 @@ found these; each needs its own fix:
     on every engine; reference run and diffed against the gold file or
     Icarus). Families not listed above, by file count: gate primitives
     (73 files; supported since 2026-12-15, see above: 39 of the 125 files
-    using any primitive pass, the rest need strengths, specify or switches),
+    using any primitive pass, the rest need strengths (since 2026-12-19), specify or switches),
     switch-level primitives (51, out of scope),
     UDPs (18; supported since 2026-12-15, see above); reals in constant expressions (`real parameter ... with a
     non-constant value`, `case on a real expression`) plus `inf`/`-0`/`%G`/
@@ -563,7 +586,7 @@ found these; each needs its own fix:
     for reference and vm, `display_format.apply_format`, and compiled
     handing what its own lacks to the reference executor: `%+d`, `%-0Nb`,
     a zero-padded negative `%0Nd`, `%0Nc`, `%E`/`%G`, `%0s`/`%-Ns` keeping a
-    real leading space, `%u`/`%z`, `%v` (as a strong driver), `%Nm`, a
+    real leading space, `%u`/`%z`, `%v` (as a strong driver; its strengths since 2026-12-19), `%Nm`, a
     missing argument or unknown specifier as `<%d>`, a `%` at the end, a
     string parameter as a format, `%m`/an empty argument in `$swrite`,
     `%15.1t`'s precision, signed enum constants (also `rn < 0` on every
@@ -574,9 +597,10 @@ found these; each needs its own fix:
     write its bytes in source order, as Icarus does; a `$sformatf`/`$swrite`/
     `$sformat` result ends at an embedded NUL (a C string, as in Icarus); `%m`
     in a `$sformatf` of an instance in a design with reals gave the scope
-    without the instance (`lower_reals` dropped the call's scope). Still open
-    (swrite, sformatf): only `%v`'s strengths (no drive strengths: `Pu1` prints
-    `St1`); the constant evaluator (10, above); automatic
+    without the instance (`lower_reals` dropped the call's scope). swrite and
+    sformatf pass since 2026-12-19 (`%v`'s strengths, and `$sformat`'s
+    register format and extra arguments: "Drive strengths" above); the
+    constant evaluator (10, above); automatic
     tasks run concurrently shared their locals and arguments (9, fixed
     2026-12-16: `tests/test_sim/test_automatic_subprograms.py`); specify/specparam/path delays (7); port
     expressions (pr377, fixed 2026-12-18); the time-0 start order (br991a: Icarus starts
@@ -715,9 +739,10 @@ a;` resolve as in Icarus. A resolved bit no driver drives is z, picked bit
 by bit with a `?:` (on a net wider than 256 bits it is still x). A driver
 that reads variables only (`assign bus = drv;`) drives nothing on its z
 bits; its x bits are a driven x. Not seen: a z computed at run time through
-an operator-free expression that isn't a plain variable read, strengths,
-and nets with a procedural writer or a variable-index target (those keep
-the last writer). A `tri0`/`tri1` net or a `pullup`/`pulldown`ed bit reads
+an operator-free expression that isn't a plain variable read, and nets
+with a procedural writer or a variable-index target (those keep the last
+writer); strengths are resolved since 2026-12-19 ("Drive strengths" in the
+open families above). A `tri0`/`tri1` net or a `pullup`/`pulldown`ed bit reads
 0/1 while undriven, with any number of drivers (it read x with one driver or
 none until 2026-12-15); an output port connection whose child side can be z
 makes one net of both sides, so a pull on the parent's net shows through
