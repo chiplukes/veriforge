@@ -490,9 +490,20 @@ found these; each needs its own fix:
     still run once. A `release` of part of a whole-signal force (`force sb
     = e; release sb[1:0];`) ends nothing: the whole force stays (IEEE
     releases those bits);
-  - `$fscanf`/`$sscanf` `%u`/`%z` (fscanf_u, fscanf_z, sscanf_u, sscanf_z,
-    pr2824189); `$value$plusargs` is fixed (2026-12-18: pr2202706, pr2202706b,
-    pr2202706c, plus_arg_string; cmdline_parm1 needs `-P` overrides);
+  - fixed 2026-12-19, every engine (`sim/scanf.py`,
+    `tests/test_sim/test_scanf_formats.py`): `$fscanf`/`$sscanf` `%u`/`%z`
+    read raw binary words, as `$fwrite("%u")` writes them (they read decimal
+    text), and one the input runs out in returns -1 (or the count so far),
+    with Icarus's warning in the log, not the output; `%f`/`%e`/`%g` read
+    Icarus's grammar (no `inf`/`nan`; an exponent without digits fails the
+    conversion); `%t` reads a real in `$timeformat` units, rounded to its
+    precision and scaled to the module's unit (it read `%d`); `%m` reads the
+    scope name; an x format returns -1; a real target takes an integer
+    conversion's value (x: 0.0) and a vector a real's, rounded (each took
+    the other's bits): fscanf_u, fscanf_u_warn, fscanf_z, fscanf_z_warn,
+    sscanf_u, sscanf_z, scanf2, scanf4. `$value$plusargs` is fixed
+    (2026-12-18: pr2202706, pr2202706b, pr2202706c, plus_arg_string;
+    cmdline_parm1 needs `-P` overrides);
   - the constant evaluator held plain integers (fixed 2026-12-19 for a
     parameter calling a function, see above: constfunc15, size_cast5);
   - a real converted to a vector is 0 for an infinity or NaN; Icarus gives
@@ -558,10 +569,14 @@ found these; each needs its own fix:
     `%15.1t`'s precision, signed enum constants (also `rn < 0` on every
     engine): pr2476430, test_width, param_string, pr1699519, pr923,
     pr3366217f, br1029a, br1029b, pr2971207, format, eofmt_percent;
-    `test_display_format.py`. Still open (swrite, sformatf): `%v` strengths (no drive strengths),
-    `%u` of a string literal (Icarus
-    writes its bytes in source order), a `$sformat` format held in a
-    variable (swrite), and sformatf's `%v`/`%u`/`%z`); the constant evaluator (10, above); automatic
+    `test_display_format.py`. Fixed 2026-12-19 (`test_scanf_formats.py`):
+    `%u`/`%z` of a string literal, or a concatenation of only string literals,
+    write its bytes in source order, as Icarus does; a `$sformatf`/`$swrite`/
+    `$sformat` result ends at an embedded NUL (a C string, as in Icarus); `%m`
+    in a `$sformatf` of an instance in a design with reals gave the scope
+    without the instance (`lower_reals` dropped the call's scope). Still open
+    (swrite, sformatf): only `%v`'s strengths (no drive strengths: `Pu1` prints
+    `St1`); the constant evaluator (10, above); automatic
     tasks run concurrently shared their locals and arguments (9, fixed
     2026-12-16: `tests/test_sim/test_automatic_subprograms.py`); specify/specparam/path delays (7); port
     expressions (pr377, fixed 2026-12-18); the time-0 start order (br991a: Icarus starts

@@ -438,6 +438,8 @@ def lower_time_formats(module: Module, scale: TimeScale) -> Module:
             replacements[id(node)] = BlockingAssign(_flag(module, scale), _lit8(number), loc=node.loc)
         elif isinstance(node, SystemTaskCall) and node.task_name == "$printtimescale":
             replacements[id(node)] = _print_timescale(node, module, scale)
+        elif isinstance(node, FunctionCall) and node.name in ("$sscanf", "$fscanf"):
+            _scan_time_fields(node, module, scale)
         elif formats and isinstance(node, (SystemTaskCall, FunctionCall)):
             _format_time_fields(node, module, scale, reals)
     if replacements:
@@ -503,6 +505,49 @@ def _print_timescale(call: SystemTaskCall, module: Module, scale: TimeScale) -> 
     display = SystemTaskCall("$display", [StringLiteral(text)], loc=call.loc)
     display.attributes[MODULE_SCOPE_ATTR] = None  # (Icarus: the module's scope, not a named block's)
     return display
+
+
+def _scan_time_fields(call: FunctionCall, module: Module, scale: TimeScale) -> None:
+    """Each ``%t`` of a ``$sscanf``/``$fscanf`` format literal with the
+    precision and scale of the format ``__vf_timeformat`` names
+    (`scanf.time_spec`): a choice of format literals when the design has
+    ``$timeformat`` calls."""
+    from .scanf import time_spec  # noqa: PLC0415
+
+    if len(call.arguments) < 2 or not isinstance(call.arguments[1], StringLiteral):  # noqa: PLR2004
+        return
+    text = call.arguments[1].value
+    unit = (module.timescale or DEFAULT)[0]
+
+    def encoded(fmt: tuple[int, int, str, int]) -> str | None:
+        out: list[str] = []
+        found = False
+        i = 0
+        while i < len(text):
+            if text[i] != "%":
+                out.append(text[i])
+                i += 1
+                continue
+            j = i + 1
+            while j < len(text) and (text[j].isdigit() or text[j] == "*"):
+                j += 1
+            if j < len(text) and text[j] in "tT":
+                out.append(time_spec(text[i + 1 : j], fmt[1], fmt[0] - unit))
+                found = True
+            else:
+                out.append(text[i : j + 1])
+            i = j + 1
+        return "".join(out) if found else None
+
+    default = encoded((scale.precision, 0, "", 20))
+    if default is None:
+        return
+    choice: Expression = StringLiteral(default)
+    for number, fmt in enumerate(scale.time_formats, 1):
+        choice = TernaryOp(
+            BinaryOp("==", _flag(module, scale), _lit8(number)), StringLiteral(encoded(fmt) or default), choice
+        )
+    call.arguments[1] = choice
 
 
 def _format_time_fields(call: SystemTaskCall | FunctionCall, module: Module, scale: TimeScale, reals: set[str]) -> None:

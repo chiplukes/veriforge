@@ -10,6 +10,7 @@ that the caller provides. This keeps the evaluator pure and testable.
 
 from __future__ import annotations
 
+import logging
 import math
 from typing import TYPE_CHECKING
 
@@ -1503,17 +1504,27 @@ class ExpressionEvaluator:  # cm:7e8b5d
             )
         return Value(value & 0xFFFFFFFF, width=32)
 
-    def _write_scanned(self, targets: list[Expression], items: list, ctx: EvalContext) -> None:
-        """Write `scanf.scan` items to their output arguments, in order."""
-        from .reals import to_bits  # noqa: PLC0415
+    def _write_scanned(self, targets: list[Expression], items: list, ctx: EvalContext, reals: int = 0) -> None:
+        """Write `scanf.scan` items to their output arguments, in order;
+        *reals*: a bit per target that is a real variable (`scan_targets`),
+        which takes an integer as its value (x: 0.0), as a vector takes a
+        real rounded (Icarus)."""
+        from .reals import exact_int, to_bits  # noqa: PLC0415
+        from .scanf import Item  # noqa: PLC0415
 
         if self._executor is None:
             return
-        for target, item in zip(targets, items, strict=False):
+        for k, (target, item) in enumerate(zip(targets, items, strict=False)):
             if not _is_lvalue(target):
                 continue
             width = max(self.eval(target, ctx).width, 1)
             full = (1 << width) - 1
+            if reals >> k & 1 and item.kind == "int":
+                number = 0 if item.mask else item.val
+                item = Item("real", float(number))  # noqa: PLW2901
+            elif not reals >> k & 1 and item.kind == "real":
+                x = float(item.val)
+                item = Item("int", 0, 1, 1) if not math.isfinite(x) else Item("int", exact_int(x), 0, width)  # noqa: PLW2901
             if item.kind == "real":
                 value = Value(to_bits(item.val) & full, width=width)
             elif item.kind == "str":
@@ -1559,7 +1570,7 @@ class ExpressionEvaluator:  # cm:7e8b5d
                         items = [Item("int", 0, 1, 1) if not math.isfinite(x) else Item("int", exact_int(x), 0, 64)]
                     else:
                         items = [item]
-                    self._write_scanned(call.arguments[1:2], items, ctx)
+                    self._write_scanned(call.arguments[1:2], items, ctx, int(real_target))
                 return Value(1, width=32)
         return Value(0, width=32)
 
@@ -1635,7 +1646,7 @@ class ExpressionEvaluator:  # cm:7e8b5d
     ) -> Value:
         """``$fopen``, ``$fgetc``, ``$fscanf``, ... on the executor's
         `file_io.FileTable` (an x descriptor is none open)."""
-        from .scanf import Item, scan  # noqa: PLC0415
+        from .scanf import Item, scan, scan_targets  # noqa: PLC0415
 
         assert self._executor is not None
         files = self._executor.files
@@ -1685,10 +1696,14 @@ class ExpressionEvaluator:  # cm:7e8b5d
             if rest is None:
                 return result(-1)
             text, pos = rest
+            if args[1].mask and not isinstance(call.arguments[1], StringLiteral):
+                return result(-1)  # (an undefined format, as in Icarus)
             fmt = _string_arg(call.arguments[1], args[1])
-            scanned = scan(text, fmt)
+            targets, reals = scan_targets(call.arguments[2:])
+            scanned = scan(text, fmt, [max(self.eval(t, ctx).width, 1) for t in targets])
             files.consumed(fd(0), pos, scanned.end, at_end=scanned.end >= len(text))
-            self._write_scanned(call.arguments[2:], scanned.items, ctx)
+            self._write_scanned(targets, scanned.items, ctx, reals)
+            _scan_warning(call, scanned.warning)
             return result(scanned.value)
         # $ferror: no error is recorded (0, and the message is left alone).
         return result(0)
@@ -1757,12 +1772,16 @@ class ExpressionEvaluator:  # cm:7e8b5d
             return self._eval_dist(call, name, args, ctx)
 
         if name == "$sscanf" and len(args) >= 2:  # noqa: PLR2004
-            from .scanf import scan  # noqa: PLC0415
+            from .scanf import scan, scan_targets  # noqa: PLC0415
 
+            if args[1].mask and not isinstance(call.arguments[1], StringLiteral):
+                return Value(0xFFFFFFFF, width=32)  # (an undefined format: -1, as in Icarus)
             text = _value_text(args[0])
             fmt = call.arguments[1].value if isinstance(call.arguments[1], StringLiteral) else _value_text(args[1])
-            result = scan(text, fmt)
-            self._write_scanned(call.arguments[2:], result.items, ctx)
+            targets, reals = scan_targets(call.arguments[2:])
+            result = scan(text, fmt, [max(self.eval(t, ctx).width, 1) for t in targets])
+            self._write_scanned(targets, result.items, ctx, reals)
+            _scan_warning(call, result.warning)
             return Value(result.value & 0xFFFFFFFF, width=32)
 
         if name in ("$test$plusargs", "$value$plusargs") and args:
@@ -1775,7 +1794,9 @@ class ExpressionEvaluator:  # cm:7e8b5d
             if name == "$sformatf":
                 if self._executor is None:
                     return Value.x(_STRING_WIDTH)
-                return _string_value(self._executor._format_display(SystemTaskCall("$display", call.arguments), ctx))
+                # (A C string, as in Icarus: it ends at an embedded NUL, `%u`/`%z`'s or `%c`'s.)
+                text = self._executor._format_display(SystemTaskCall("$display", call.arguments), ctx)
+                return _string_value(text.split("\0", 1)[0])
             first_signed = bool(call.arguments) and _expr_signed(call.arguments[0], ctx)
             return _eval_string_function(name, args, first_signed=first_signed)
 
@@ -2533,6 +2554,14 @@ def _value_text(v: Value) -> str:
     width = max(v.width, 1)
     data = (v.val & ~v.mask).to_bytes((width + 7) // 8, "big")
     return data.lstrip(b"\0").decode("latin-1")
+
+
+def _scan_warning(call: FunctionCall, warning: str) -> None:
+    """Log Icarus's warning for a ``%u``/``%z`` the input ran out in."""
+    if warning:
+        loc = call.loc
+        where = f"{loc.file}:{loc.line}: " if loc is not None and loc.file and loc.line else ""
+        logging.getLogger(__name__).warning("%s%s() %s", where, call.name, warning)
 
 
 def _string_arg(expr: Expression, value: Value) -> str:

@@ -415,8 +415,26 @@ def _is_scope_call(node: object) -> TypeGuard[SystemTaskCall | FunctionCall]:
 
 def _iter_scope_tasks(node: object, seen: set[int]) -> Iterator[SystemTaskCall | FunctionCall]:
     for n in iter_nodes(node, seen):
-        if _is_scope_call(n):
+        if _is_scope_call(n) or (isinstance(n, FunctionCall) and n.name in ("$sscanf", "$fscanf")):
             yield n
+
+
+def _scan_scope(fmt: Expression, scope: str) -> None:
+    """Each ``%m`` of a ``$sscanf``/``$fscanf`` format literal (or of each
+    literal of a choice of them, sim/timescale.py) as `scanf.scope_spec`."""
+    from veriforge.model.expressions import TernaryOp  # noqa: PLC0415
+
+    from .scanf import scope_spec  # noqa: PLC0415
+
+    if isinstance(fmt, TernaryOp):
+        _scan_scope(fmt.true_expr, scope)
+        _scan_scope(fmt.false_expr, scope)
+    elif isinstance(fmt, StringLiteral) and "%" in fmt.value:
+        fmt.value = re.sub(
+            r"%(%|\*?[mM])",
+            lambda m: "%%" if m.group(1) == "%" else "%" + m.group(1)[:-1] + scope_spec(scope)[1:],
+            fmt.value,
+        )
 
 
 def _substitute_scope(node: object, named: str, top: str, seen: set[int]) -> None:
@@ -429,6 +447,9 @@ def _substitute_scope(node: object, named: str, top: str, seen: set[int]) -> Non
         named = f"{named}.{node.name}"
     if isinstance(node, SystemTaskCall) and not _is_scope_call(node):
         return
+    if isinstance(node, FunctionCall) and node.name in ("$sscanf", "$fscanf") and len(node.arguments) > 1:
+        inst = node.attributes.get(_SCOPE_ATTR)
+        _scan_scope(node.arguments[1], f"{top}{'.' + inst if inst else ''}{named}")
     if _is_scope_call(node):
         inst = node.attributes.get(_SCOPE_ATTR)
         scope = f"{top}{'.' + inst if inst else ''}{'' if MODULE_SCOPE_ATTR in node.attributes else named}"
@@ -664,6 +685,8 @@ def _canonical(
             elif spec in CONSUMING and i < len(args):
                 consumed = args[i]
                 i += 1
+                if spec in "uz":
+                    consumed = _string_words(consumed)
                 data.append(consumed)
                 if spec in "defg" and SIGNED_FLAG not in piece and _signed(consumed, signed_of):
                     piece = f"%{SIGNED_FLAG}{piece[1:]}"
@@ -671,6 +694,26 @@ def _canonical(
                     piece = f"%{STRING_FLAG}{piece[1:]}"
             out.append(piece)
     return StringLiteral(value="".join(out)), data
+
+
+def _string_words(expr: Expression) -> Expression:
+    """A ``%u``/``%z`` argument: a string literal (or a concatenation of
+    only string literals) as Icarus writes it, its characters in order (a
+    vector's 32-bit words are each written little-endian): the literal with
+    each word's bytes reversed."""
+    from veriforge.model.expressions import Concatenation, Literal  # noqa: PLC0415
+
+    if isinstance(expr, StringLiteral):
+        text = expr.value
+    elif isinstance(expr, Concatenation) and expr.parts and all(isinstance(p, StringLiteral) for p in expr.parts):
+        text = "".join(p.value for p in expr.parts)  # type: ignore[attr-defined]
+    else:
+        return expr
+    data = text.encode("latin-1", "replace")
+    words = max((len(data) + 3) // 4, 1)
+    data = data.ljust(4 * words, b"\0")
+    value = sum(int.from_bytes(data[4 * k : 4 * k + 4], "little") << (32 * k) for k in range(words))
+    return Literal(value, width=32 * words, original_text=f"{32 * words}'h{value:x}")
 
 
 def _is_real_marker(expr: Expression) -> bool:

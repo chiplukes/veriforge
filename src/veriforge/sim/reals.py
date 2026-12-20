@@ -643,7 +643,9 @@ class _Lowerer:
                     continue
                 lowered, is_real = self.lower(arg)
                 out.append(FunctionCall(DISPLAY_MARKER, [lowered]) if is_real else lowered)
-            return FunctionCall(e.name, out, loc=e.loc), False
+            call = FunctionCall(e.name, out, loc=e.loc)
+            call.attributes = dict(e.attributes)  # (its instance scope, for `%m`: display_format)
+            return call, False
         if name in _OUTPUT_ARG_FUNCTIONS:
             # (An output argument stays a name: a real one gets the double's bits.)
             out = [a if self.is_real_target(a) else self.integral(a) for a in args]
@@ -651,7 +653,16 @@ class _Lowerer:
                 # (An internal third argument: the target is a real, which
                 # takes a `%d` as a real and gives a `%f` to a vector rounded.)
                 out.append(Literal(1, width=1, original_text="1'b1"))
-            return FunctionCall(e.name, out, loc=e.loc), False
+            elif name in ("$sscanf", "$fscanf"):
+                # (A trailing marker of the real targets: scanf.scan_targets.)
+                from .scanf import REAL_TARGETS  # noqa: PLC0415
+
+                reals = sum(1 << k for k, a in enumerate(args[2:]) if self.is_real_target(a))
+                if reals and not (isinstance(args[-1], Literal) and args[-1].original_text == REAL_TARGETS):
+                    out.append(Literal(reals, width=max(len(args) - 2, 1), original_text=REAL_TARGETS))
+            call = FunctionCall(e.name, out, loc=e.loc)
+            call.attributes = dict(e.attributes)  # (its instance scope, for `%m`: display_format)
+            return call, False
         func = self.scope.functions.get(e.name)
         if func is not None:
             real_ports = self.scope.real_ports.get(e.name, [])
