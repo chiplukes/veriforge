@@ -11,8 +11,10 @@ Verilog before any engine sees the module (each was refused as unsupported):
   *code*, isn't modeled).
 - ``$deposit(target, value)`` on a variable is a blocking assignment
   (`lower_deposits`, after flattening: its target is often hierarchical,
-  ``U1.r``). On a net, whose deposited value lasts until a driver changes,
-  it raises ``NotImplementedError``.
+  ``U1.r``). On a net, the deposited value lasts until its drivers' value
+  next changes: a ``deposit`` `ProceduralContinuousAssign`, lowered with the
+  forces (`sv_functions.lower_procedural_assign`; it raised
+  ``NotImplementedError``, ivtest deposit_wire).
 
 ``$abstime`` is lowered with the time units (sim/timescale.py), and
 ``$abs``/``$min``/``$max`` with the reals (sim/reals.py).
@@ -23,7 +25,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from veriforge.model.expressions import Expression, FunctionCall, Identifier, Literal, WidthCast
-from veriforge.model.statements import BlockingAssign, SystemTaskCall
+from veriforge.model.statements import BlockingAssign, ProceduralContinuousAssign, SystemTaskCall
 from veriforge.semantics import expr_signed
 
 if TYPE_CHECKING:
@@ -65,8 +67,9 @@ def lower_icarus_functions(module: Module) -> Module:
 
 # cm:8e1f6b
 def lower_deposits(module: Module) -> Module:
-    """``$deposit(v, value)`` on a variable as ``v = value``, in place, in
-    the flattened *module* (see the module docstring)."""
+    """``$deposit(v, value)`` on a variable as ``v = value``, on a net as a
+    ``deposit``, in place, in the flattened *module* (see the module
+    docstring)."""
     from .sv_functions import _replace_statements, iter_nodes  # noqa: PLC0415
 
     nets = {n.name for n in module.nets} | {p.name for p in module.ports if not getattr(p, "data_type", None)}
@@ -82,9 +85,12 @@ def lower_deposits(module: Module) -> Module:
             root = root.target  # type: ignore[attr-defined]
         name = ".".join([*root.hierarchy, root.name]) if isinstance(root, Identifier) and root.hierarchy else None
         name = name or (root.name if isinstance(root, Identifier) else None)
-        if name is None or name in nets:
-            raise NotImplementedError(f"$deposit to a net ({target}) is not supported")
-        replacements[id(node)] = BlockingAssign(target, value, loc=node.loc)
+        if name is None:
+            raise NotImplementedError(f"$deposit to {target} is not supported")
+        if name in nets:
+            replacements[id(node)] = ProceduralContinuousAssign("deposit", target, value, loc=node.loc)
+        else:
+            replacements[id(node)] = BlockingAssign(target, value, loc=node.loc)
     if replacements:
         _replace_statements(module, replacements, set())
     return module

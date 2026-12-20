@@ -211,7 +211,8 @@ engines agree, but these are still wrong on reference itself:
   `$fread`, Icarus' `$abs`/`$min`/`$max`/`$abstime`/`$sizeof`/`$is_signed`/
   `$ivlh_to_unsigned`/`$deposit` and Verilog-AMS `abs`/`sqrt`/... since
   2026-12-18, `test_icarus_system_functions.py`.) `$deposit` to a net (its
-  value lasting until a driver changes: deposit, deposit_wire) raises.
+  value lasting until a driver changes) works since 2026-12-20 (deposit_wire;
+  Icarus cuts a deposited value to 32 bits, which isn't followed).
   `$ferror` always reports no error (0) and leaves its message argument
   alone (pr2800985a checks the errors).
 - File I/O (sim/file_io.py) runs only on the reference executor: a vm
@@ -450,7 +451,7 @@ found these; each needs its own fix:
   strengths (since 2026-12-19, above). Not modeled: specify path delays
   (br_gh316a-c, br_gh356b, specify2/3, pr1587669) and switch-level
   primitives (`nmos`, `tran`, ...: a clear error; pr1787394b). A forced
-  pulled net keeps the last writer (pr1598445). A pull terminal may be wider
+  pulled net resolves since 2026-12-20 (pr1598445). A pull terminal may be wider
   than one bit (Icarus rejects it).
 - **User-defined primitives** (since 2026-12-15, `sim/udps.py`):
   combinational and sequential tables lower onto an assignment or an
@@ -504,15 +505,30 @@ found these; each needs its own fix:
     nets, drive strengths and `` `unconnected_drive `` are fixed 2026-12-19
     (supply1, supply2, tri3, drive_strength, uncon_drive: "Drive strengths"
     above);
-  - a net read in the step its driver changes sees its old value until the
-    writing process waits: Icarus updates a net at once (force2's
-    `force val = ...` then `val !==` with no delay between). `force`/`assign`
-    of a constant select works since 2026-11-29 (`lower_procedural_assign`),
-    and of a constant element of a net array with its own driver since
-    2026-12-12; a select with a variable index, and one of an undriven net,
-    still run once. A `release` of part of a whole-signal force (`force sb
-    = e; release sb[1:0];`) ends nothing: the whole force stays (IEEE
-    releases those bits);
+  - fixed 2026-12-20, every engine (`sim/immediate_nets.py`,
+    `lower_procedural_assign`'s `force_chain`, `tests/test_sim/test_force_nets.py`):
+    a net read in the step its inputs change (a write, `force`, `release`,
+    with no wait between) saw its old value until the process waited;
+    Icarus updates most nets at once (force1, force2, real_wire_force_rel,
+    pr1832097a). Such a read now computes the net's driver expression first,
+    through the nets Icarus updates at once: copies, selects, arithmetic,
+    comparisons, reductions, resolved and forced nets, `assign #0`; not a
+    gate's output, a bitwise or logical binary operator, `~`, `?:`, a
+    concatenation, a shift, `/` or `%` (Icarus's own rule also delays a bit
+    select and a division, but not a replication; not followed). Only reads
+    in the writing process's own statements count (not inside a function or
+    a task it calls after the write). A forced net is now forced after
+    resolution (its drivers and pulls drive `__vf_unforced_n`): forcing a
+    pulled net with tri-state drivers lost the pull (pr1598445), forced
+    selects of one net combine and `release` of the net ends them
+    (pr1832097a), and `$deposit` to a net holds until its drivers' value
+    changes (deposit_wire). A copy of a floating net drives nothing (`tri0
+    foo = bar;` read x: pr1032). `force`/`assign` of a constant select works
+    since 2026-11-29, and of a constant element of a net array with its own
+    driver since 2026-12-12; a select with a variable index, and one of an
+    undriven net, still run once. A `release` of part of a whole-signal force
+    (`force sb = e; release sb[1:0];`) ends nothing: the whole force stays
+    (IEEE releases those bits);
   - fixed 2026-12-19, every engine (`sim/scanf.py`,
     `tests/test_sim/test_scanf_formats.py`): `$fscanf`/`$sscanf` `%u`/`%z`
     read raw binary words, as `$fwrite("%u")` writes them (they read decimal

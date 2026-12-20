@@ -104,6 +104,7 @@ src/veriforge/
 │   ├── elaborate.py      # Generate elaboration, hierarchy flattening, enum/package/struct resolution, interface binding
 │   ├── ascending.py      # Range lowering: ascending [L:R] packed ranges -> descending (lower_ascending_ranges), memories rebased to start at 0 (lower_memory_bases), multi-dim unpacked arrays flattened (flatten_unpacked_arrays), sub-array assignments expanded per element
 │   ├── net_drivers.py    # Nets with several continuous drivers resolved for every engine, drive strengths (resolve_strength); static conflicts (resolve_net_drivers)
+│   ├── immediate_nets.py # A net read in the step its inputs change, updated at once as in Icarus (propagate_net_reads)
 │   ├── z_values.py       # Which expressions keep z (data movement) and the compiled engine's z-capable signal analysis
 │   ├── gates.py          # Gate primitives (and/buf/bufif1/pullup/...) as continuous assignments (lower_gate_primitives)
 │   ├── udps.py           # User-defined primitive instances as assigns / always blocks (lower_udp_instances)
@@ -111,7 +112,7 @@ src/veriforge/
 │   ├── readmem.py        # $readmemh/$readmemb file loading (1364-2005 rules: x/z digits, comments, start/end, @address in declared addresses), shared by executor and VM; $writememh/$writememb text (dump)
 │   ├── sv_functions.py   # SV query/bit functions ($size/$left/$countones/$countbits...), width casts, 2-state lowering, automatic local defaults, event-net expressions, dynamic initializers, reference-process marking
 │   ├── reals.py          # real/realtime lowering: 64-bit IEEE 754 bit patterns, $__vf_real operations incl. the real math functions, real %, $abs/$min/$max, Verilog-AMS abs/sqrt/... (lower_reals, real_op, resolve_ams_functions)
-│   ├── icarus_functions.py # Icarus's own $sizeof/$is_signed/$ivlh_to_unsigned/$finish_and_return and $deposit on variables, lowered (lower_icarus_functions, lower_deposits)
+│   ├── icarus_functions.py # Icarus's own $sizeof/$is_signed/$ivlh_to_unsigned/$finish_and_return and $deposit, lowered (lower_icarus_functions, lower_deposits)
 │   ├── port_expressions.py # Verilog-95 port expressions (`m({a, b}, d[7:0], , .B(A[2:1]))`) as ordinary ports plus continuous assigns (lower_port_expressions)
 │   ├── display_format.py # $display-family formatting (Icarus conventions), %m scope names, display-arg lowering
 │   ├── file_io.py        # $fopen/$fclose/$fgetc/$fgets/$fread/$fscanf/$fseek/$feof/... file table (FileTable, C stdio semantics)
@@ -334,6 +335,7 @@ tests/
 │   ├── test_ivtest_gold_findings.py # Bugs ivtest's gold files found (empty args, $urandom, overrides, signed enums, $monitor)
 │   ├── test_gate_primitives.py    # Gate primitives on every engine: arrays, delays, tri-state, pulls, force/release, round trip
 │   ├── test_drive_strengths.py    # Drive strengths on every engine: resolution vs Icarus, %v, supply/tri0/tri1, ports, keeper, `unconnected_drive, $sformat
+│   ├── test_force_nets.py         # force/release/$deposit of nets and net reads in the step their inputs change, every engine
 │   ├── test_udp_primitives.py     # UDPs on every engine: combinational/sequential tables, edges, initial, delays, by-name terminals, round trip
 │   ├── test_event_wait_timing.py  # In-body @/wait/@(ev) resume before the NBA region on every engine (Icarus-checked, 72-bit, memory)
 │   ├── test_automatic_subprograms.py  # Automatic task/function storage: per-call storage of a timed task, per-call local defaults, @(m[j]) armed values (Icarus-checked, 72-bit)

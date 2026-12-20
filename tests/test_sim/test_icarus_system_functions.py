@@ -139,13 +139,3 @@ def test_icarus_system_functions(engine, tmp_path):
         "5 363738390a00000001",
         "0 101100010",
     ]
-
-
-def test_deposit_to_a_net_is_refused():
-    source = """module t;
-  reg in; wire w = in;
-  initial $deposit(w, 1'b1);
-endmodule
-"""
-    with pytest.raises(NotImplementedError, match=r"\$deposit to a net"):
-        _display(source, "reference")

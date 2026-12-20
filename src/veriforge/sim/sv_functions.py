@@ -2425,6 +2425,14 @@ def lower_assign_delays(module: Module) -> Module:  # noqa: PLR0915
     if not delayed:
         return module
     env = {k: v for k, v in _build_param_env(module).items() if isinstance(v, int)}
+    # (A constant zero delay is no delay: `assign #0 y = e;` changes `y` at
+    # once, as in Icarus -- not a delta later through the scheduler.)
+    for ca in delayed:
+        if all(const_int(d, env) == 0 for d in ca.delay or []):
+            ca.delay = None
+    delayed = [ca for ca in delayed if ca.delay]
+    if not delayed:
+        return module
     decls = _declarations(module, env)
 
     def width_of(name: str) -> int:
@@ -2586,10 +2594,19 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
     (0: none); a generated ``always @*`` re-applies its expression (force
     over assign) whenever an input or ``q`` itself changes; and every other
     procedural write of ``q`` is skipped while either is active. ``deassign``/``release`` keep
-    the value until the next write. For a net driven by a continuous
-    assignment, ``force`` overrides it through ``__vf_forceval_n`` and
-    ``release`` restores the driver; so for a variable a continuous
-    assignment drives, and for an element of a net array with its own
+    the value until the next write. A net ``n`` that a ``force``/``release``
+    (or ``$deposit``: kind ``deposit``) names is forced after its drivers
+    resolve (``force_chain``): its drivers and pulls move to
+    ``__vf_unforced_n`` (so a pull and tri-state drivers still resolve), then
+    ``__vf_forcebase_n`` and one ``__vf_forcelayer_n_i`` per forced select
+    (the selects of one net combine), then ``__vf_deposited_n`` (a deposit
+    holds until the drivers' value changes), and ``n`` is the whole-net force
+    over that. Each is a continuous assignment a read sees at once
+    (`IMMEDIATE_ATTR`, as Icarus), and a ``release`` of the whole net also
+    ends its forced selects. A deposit to any other target is a one-time
+    assignment. For a variable a continuous assignment drives, ``force``
+    overrides it through ``__vf_forceval_q`` and ``release`` restores the
+    driver; so for an element of a net array with its own
     ``assign a[1] = e;`` (the holder is written before the selector, so the
     driver never reads a stale holder). A constant bit, range or part select
     of a variable (``assign q[0] = 1;``, ``force q[3:2] = e;``) is a target
@@ -2606,7 +2623,9 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
     from veriforge.model.statements import (  # noqa: PLC0415
         CaseItem,
         CaseStatement,
+        EventControl,
         IfStatement,
+        SensitivityEdge,
         NonblockingAssign,
         ProceduralContinuousAssign,
         SeqBlock,
@@ -2616,7 +2635,7 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
     from veriforge.model.nets import Net, NetKind  # noqa: PLC0415
     from veriforge.model.variables import Variable, VariableKind  # noqa: PLC0415
 
-    from .net_drivers import pull_value  # noqa: PLC0415
+    from .net_drivers import IMMEDIATE_ATTR, pull_value  # noqa: PLC0415
 
     statements = [n for n in module.walk() if isinstance(n, ProceduralContinuousAssign)]
     if not statements:
@@ -2655,6 +2674,23 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
     # the driver's write and the re-applying block's.)
     for driven_variable in driven & variables.keys():
         nets[driven_variable] = variables.pop(driven_variable)
+    # A forced net (not an array, not a variable a continuous assignment
+    # drives): its drivers and pulls drive `__vf_unforced_n` instead, which
+    # resolves as the net did, and `n` takes it or the forced value
+    # (`force_chain` below). Forcing each driver instead lost a pull and a
+    # tri-state driver's z (ivtest pr1598445), and forced selects didn't
+    # combine (pr1832097a).
+    lhs_names = {
+        node.name
+        for a in module.continuous_assigns
+        for node in a.lhs.walk()
+        if isinstance(node, Identifier) and not node.hierarchy
+    }
+    retargetable = {
+        name for name, net in nets.items() if isinstance(net, Net) and not net.dimensions and name in lhs_names
+    }
+    forced_nets: dict[str, list[str]] = {}  # net -> its keys (whole, selects, a deposit)
+    forced_selects: dict[str, tuple[int, int, int]] = {}  # select key -> (net width, low position, width)
     int32 = Range(Literal(31, width=32), Literal(0, width=32))
 
     from veriforge.codegen.verilog_emitter import emit_expression  # noqa: PLC0415
@@ -2697,6 +2733,29 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
     def target(stmt: ProceduralContinuousAssign) -> str | None:
         lhs = stmt.lhs
         selected = constant_select(lhs)
+        whole = lhs.name if isinstance(lhs, Identifier) and not lhs.hierarchy else None
+        if stmt.kind in ("force", "release", "deposit") and (selected or whole) in retargetable:
+            base = selected or whole
+            assert base is not None
+            if stmt.kind == "deposit":
+                if whole is None:
+                    return None
+                key = f"{base}#deposit"
+            elif whole is not None:
+                key = base
+            else:
+                key = f"{base}#{emit_expression(lhs)}"
+                if key not in forced_selects:
+                    found = _select_span(lhs, _declared_range(nets[base]), env)
+                    if found is None:
+                        return None
+                    forced_selects[key] = found
+            keys = forced_nets.setdefault(base, [])
+            if key not in keys:
+                keys.append(key)
+            return key
+        if stmt.kind == "deposit":
+            return None
         if selected is not None and selected in variables:
             key = f"{selected}#{emit_expression(lhs)}"
             if key not in templates:
@@ -2728,7 +2787,8 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
     for stmt in statements:
         name = target(stmt)
         if name is not None and stmt.rhs is not None:
-            exprs.setdefault(name, {"assign": [], "force": []})[stmt.kind].append(stmt.rhs)
+            kind = "force" if stmt.kind == "deposit" else stmt.kind  # (a deposit: a force a driver ends)
+            exprs.setdefault(name, {"assign": [], "force": []})[kind].append(stmt.rhs)
         elif name is not None:
             exprs.setdefault(name, {"assign": [], "force": []})
 
@@ -2816,10 +2876,14 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
             kind = "assign" if stmt.kind in ("assign", "deassign") else "force"
             if stmt.rhs is None:
                 # (also ends each overlapping select of the same variable:
-                # `force q[1] = 1; release q[2:0];`, or `release q;`)
+                # `force q[1] = 1; release q[2:0];`, or `release q;` -- of a
+                # forced net too: `release bus;` ends `force bus[0] = 1;`)
+                ended = overlapping(name)
+                if name in forced_nets:
+                    ended += [key for key in forced_nets[name] if key in forced_selects]
                 clears: list[Statement] = [
                     BlockingAssign(Identifier(sel[key, kind]), Literal(0, width=32))
-                    for key in [name, *overlapping(name)]
+                    for key in [name, *ended]
                     if (key, kind) in sel
                 ]
                 return SeqBlock(clears, loc=stmt.loc) if len(clears) > 1 else clears[0]
@@ -2852,7 +2916,19 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
         if name in templates:
             continue  # (re-applied with its variable's other selects, below)
         holder = name
-        if name in net_selects:
+        owner = name.split("#", 1)[0]
+        if owner in forced_nets and name in forced_nets[owner]:  # (`force_chain` reads the holder)
+            holder = f"__vf_forceval_{safe(name)}"
+            forced = nets[owner]
+            if name in forced_selects:
+                module.variables.append(Variable(holder, kind=VariableKind.REG, width=_range(forced_selects[name][2])))
+            elif forced.data_type in ("real", "realtime"):
+                module.variables.append(Variable(holder, kind=VariableKind.REAL))
+            else:
+                module.variables.append(
+                    Variable(holder, kind=VariableKind.REG, width=copy.deepcopy(forced.width), signed=forced.signed)
+                )
+        elif name in net_selects:
             # (a forced select of a net: its driver takes these bits from the
             # holder -- `force bus[0] = 0;` of `wire [1:0] bus = b;`)
             net_name, full, low, width = net_selects[name]
@@ -2923,6 +2999,71 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
                 AlwaysBlock(body, sensitivity_list=[], sensitivity_type=SensitivityType.COMBINATIONAL)
             )
     module.continuous_assigns.extend(extra)
+
+    def force_chain(base: str, keys: list[str]) -> None:
+        """*base*'s drivers drive ``__vf_unforced_<base>``; *base* takes it,
+        its forced selects (each a layer of its own), a deposit (until the
+        drivers' value next changes) and a whole force, innermost first."""
+        net = nets[base]
+        unforced = copy.deepcopy(net)
+        unforced.name = f"__vf_unforced_{safe(base)}"
+        module.nets.append(unforced)
+        if net.kind not in (NetKind.WIRE, NetKind.LOGIC):
+            net.kind = NetKind.WIRE  # (its kind -- `tri0`, `wand`, a supply -- resolves the unforced net)
+        for assign in module.continuous_assigns:
+            for node in assign.lhs.walk():
+                if isinstance(node, Identifier) and node.name == base and not node.hierarchy:
+                    node.name = unforced.name
+        current = unforced.name
+
+        def chain(name: str, rhs: Expression, width: Range | None) -> str:
+            if width is None:
+                layer = copy.deepcopy(net)
+                layer.name, layer.kind, layer.initial_value = name, NetKind.WIRE, None
+            else:
+                layer = Net(name, NetKind.WIRE, width=width)
+            module.nets.append(layer)
+            assign = ContinuousAssign(Identifier(name), rhs, loc=net.loc)
+            assign.attributes[IMMEDIATE_ATTR] = None
+            module.continuous_assigns.append(assign)
+            return name
+
+        def forced(key: str) -> Expression:
+            return eq(sel[key, "force"], 0, "!=")
+
+        selects = [key for key in keys if key in forced_selects]
+        if selects:
+            full = forced_selects[selects[0]][0]
+            current = chain(f"__vf_forcebase_{safe(base)}", Identifier(current), _range(full))
+            for n, key in enumerate(selects):
+                _, low, width = forced_selects[key]
+                pieces: list[Expression] = []
+                if low + width < full:
+                    pieces.append(RangeSelect(Identifier(current), Literal(full - 1), Literal(low + width)))
+                pieces.append(Identifier(f"__vf_forceval_{safe(key)}"))
+                if low > 0:
+                    pieces.append(RangeSelect(Identifier(current), Literal(low - 1), Literal(0)))
+                merged = TernaryOp(forced(key), Concatenation(pieces), Identifier(current))
+                current = chain(f"__vf_forcelayer_{safe(base)}_{n}", merged, _range(full))
+        deposit = f"{base}#deposit"
+        if deposit in keys:
+            # (Ended by the next change of the drivers' value: `always @(u) sel = 0;`.)
+            kept = TernaryOp(forced(deposit), Identifier(f"__vf_forceval_{safe(deposit)}"), Identifier(current))
+            current = chain(f"__vf_deposited_{safe(base)}", kept, None)
+            ends = EventControl(
+                [SensitivityEdge("level", Identifier(unforced.name))],
+                BlockingAssign(Identifier(sel[deposit, "force"]), Literal(0, width=32)),
+            )
+            module.always_blocks.append(AlwaysBlock(SeqBlock([ends]), loc=net.loc))
+        value: Expression = Identifier(current)
+        if base in keys:
+            value = TernaryOp(forced(base), Identifier(f"__vf_forceval_{safe(base)}"), value)
+        assign = ContinuousAssign(Identifier(base), value, loc=net.loc)
+        assign.attributes[IMMEDIATE_ATTR] = None
+        module.continuous_assigns.append(assign)
+
+    for base, keys in forced_nets.items():
+        force_chain(base, keys)
     for var in parts:
         # (Reads the variable, so another process's write wakes it.)
         guard = BinaryOp("===", Identifier(var), Identifier(var))

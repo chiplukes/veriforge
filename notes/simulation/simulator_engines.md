@@ -185,6 +185,20 @@ as hidden `__vf_ndv*`/`__vf_nde*` nets, combined into `__vf_nres*` -- so the
 four engines agree without engine code. Static conflicts (two always-on
 drivers) are `Simulator.driver_conflicts` and logged as warnings.
 
+### Net Reads in the Step Their Inputs Change
+
+Every engine updates a continuously assigned net in the delta after its
+inputs change, so a process that writes a variable (or forces a net) and
+reads a net it drives before waiting would see the old value; Icarus
+updates most nets at once. `sim/immediate_nets.py` (`propagate_net_reads`,
+after `lower_display_args`) rewrites such a read without engine code: the
+statement first computes the net's driver expression (through a chain of
+nets) into a `__vf_now*` variable and reads that. After the step settles the
+two agree, so a read the pass over-approximates changes nothing. Gates,
+bitwise operators, `?:`, concatenations and shifts keep the delta (as Icarus
+schedules them); a forced net's selection and the resolution logic are
+marked `net_drivers.IMMEDIATE_ATTR`.
+
 ### Mask Propagation in Compiled Engine
 
 The compiled engine's continuous assign code generation tracks per-expression

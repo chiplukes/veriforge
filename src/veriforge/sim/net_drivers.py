@@ -104,6 +104,11 @@ GATE_OUTPUT_ATTR = "__vf_gate_output"
 """Marks a gate primitive's ``assign`` (`lower_gate_primitives`): its unknown
 bits are a driven x even when it reads a variable -- a gate never passes a
 z through (``buf`` of z is x)."""
+IMMEDIATE_ATTR = "__vf_immediate"
+"""Marks a generated assignment whose net a process reads updated at once,
+whatever its operators (`immediate_nets.propagate_net_reads`): the
+resolution logic here, a forced net's selection (`lower_procedural_assign`)."""
+_DRIVER_VALUE_ATTR = "__vf_driver_value"
 StrengthTable = dict[str, list[tuple[str, int, int]]]
 """Each signal `resolve_net_drivers` resolved with strengths: its bits'
 strength bytes (`strength_byte`), LSB first, as (strength net, the byte's
@@ -227,7 +232,9 @@ def resolve_net_drivers(module: Module, strengths: StrengthTable | None = None) 
                     changed = True
 
     drivers = [_driver(i, ca, bits_of, width_of, env) for i, ca in enumerate(module.continuous_assigns)]
-    variables = {v.name for v in module.variables}
+    # (A copy of a net drives nothing on its z bits too: `tri0 foo = bar;`
+    # with `bar` floating pulls `foo` to 0; it read x, ivtest pr1032.)
+    variables = {v.name for v in module.variables} | {n.name for n in module.nets}
     for drv in drivers:
         drv.from_variable = GATE_OUTPUT_ATTR not in drv.assign.attributes and _reads_variables(
             drv.assign.rhs, variables, env
@@ -349,6 +356,9 @@ def resolve_net_drivers(module: Module, strengths: StrengthTable | None = None) 
         if not with_strengths:  # (a net with strengths resolves its conflicts by them)
             conflicts.extend(_conflicts(component, drivers, class_drivers, members, kinds, driver_is_z))
 
+    for ca in out_assigns:  # (each driver's own expression keeps its operators' timing)
+        if ca.attributes.pop(_DRIVER_VALUE_ATTR, 0) == 0:
+            ca.attributes[IMMEDIATE_ATTR] = None
     if resolved or out_assigns:  # (a tri0/tri1 net with no driver replaces no assignment)
         module.continuous_assigns[:] = [
             ca for i, ca in enumerate(module.continuous_assigns) if i not in resolved
@@ -510,6 +520,13 @@ def _driver(index: int, ca: ContinuousAssign, bits_of, width_of, env) -> _Driver
         data=data if enable is not None else None,
         strength=strength_pair(ca.strength),
     )
+
+
+def _driver_value(ca: ContinuousAssign, drv: _Driver) -> ContinuousAssign:
+    """*ca*, the net holding *drv*'s value, marked as one (a gate's stays one)."""
+    ca.attributes.update({k: v for k, v in drv.assign.attributes.items() if k in (GATE_OUTPUT_ATTR, IMMEDIATE_ATTR)})
+    ca.attributes[_DRIVER_VALUE_ATTR] = None
+    return ca
 
 
 def _z_shape(rhs: Expression, width: int, width_of, env) -> tuple[int, Expression | None, Expression]:
@@ -837,7 +854,7 @@ def _generate(  # noqa: PLR0913
         width = len(drv.targets)
         value_of[index] = fresh("ndv")
         holder = net(value_of[index], width, layout_name(drv.assign.lhs))
-        out.append(ContinuousAssign(holder, drv.assign.rhs, loc=drv.assign.loc))
+        out.append(_driver_value(ContinuousAssign(holder, drv.assign.rhs, loc=drv.assign.loc), drv))
         mask = "".join("0" if driver_is_z(index, k) else "1" for k in reversed(range(width)))
         if drv.enable is not None:
             enable_of[index] = fresh("nde")
@@ -1258,7 +1275,7 @@ def _generate_strengths(  # noqa: PLR0913
         width = len(drv.targets)
         value_of[index] = fresh("ndv")
         source = drv.data if drv.data is not None else drv.assign.rhs
-        out.append(ContinuousAssign(net(value_of[index], width), source, loc=drv.assign.loc))
+        out.append(_driver_value(ContinuousAssign(net(value_of[index], width), source, loc=drv.assign.loc), drv))
         if drv.enable is not None:
             mask = "".join("0" if driver_is_z(index, k) else "1" for k in reversed(range(width)))
             enable_of[index] = fresh("nde")

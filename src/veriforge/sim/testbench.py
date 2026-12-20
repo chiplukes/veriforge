@@ -54,6 +54,7 @@ from .scheduler import Scheduler
 from .display_format import lower_display_args, lower_empty_arguments
 from .reals import from_bits, lower_reals, resolve_ams_functions, to_bits
 from .icarus_functions import lower_deposits, lower_icarus_functions
+from .immediate_nets import propagate_net_reads
 from .port_expressions import lower_port_expressions
 from .enum_methods import lower_enum_methods
 from .struct_members import lower_struct_member_types
@@ -444,6 +445,7 @@ class Simulator:  # cm:a5c8f4
         for conflict in self.driver_conflicts:
             _log.warning("Module '%s': %s", module.name, conflict.message())
         lower_display_args(module, strengths)  # before lower_width_casts: needs WidthCast signedness
+        propagate_net_reads(module)  # (after lower_display_args: `%v` reads strength nets; makes WidthCasts)
         lower_width_casts(module)
         lower_two_state(module)
         mark_reference_processes(module)  # (last: sees every call)
