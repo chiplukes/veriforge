@@ -785,6 +785,9 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
         sim = self._sim
         if not self._coro_waits:
             self._coro_commit_held_nba()
+            # (A child's port copy of the clock first: its clocked processes
+            # fire with the parent's, in declaration order, as on vm.)
+            sim.settle_edge_conts()
             sim.step()
             return False
         finish = False
@@ -993,6 +996,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
         # posedge/negedge detection.
         if hasattr(self._sim, "refresh_data_snapshot"):
             self._sim.refresh_data_snapshot()
+        self._sim.settle_edge_conts()  # (after the snapshot: the copies' edges stay visible)
         self._sim.step()
         self._drain_compiled_output()
         self._has_drive_snapshot = False

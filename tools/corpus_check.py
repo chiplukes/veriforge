@@ -263,7 +263,14 @@ def oracle_passes(oracle: dict, display: list[str], line_open: bool = False) -> 
     if oracle["gold"] is None:
         return any(re.fullmatch(r"\s*passed\s*", ln, re.I) for ln in lines)
     gold = list(oracle["gold"])
+    # (The messages left out of the gold lines are left out of these too: a
+    # runtime `WARNING: file:line: ...` of a unique case -- its `Time:` line
+    # stays on both sides; ivtest case_priority.)
+    lines = [ln for ln in lines if not _GOLD_MESSAGE_RE.match(ln)]
     return sorted(lines) == sorted(gold) if oracle["unordered"] else lines == gold
+
+
+IVTEST_TESTBENCH_TIME = 1 << 60  # (an ivtest test's time limit, in its top's units: none in practice)
 
 
 def ivtest_meta(corpus: Path, test: IvTest) -> dict:
@@ -288,6 +295,9 @@ def ivtest_meta(corpus: Path, test: IvTest) -> dict:
         # (ivtest runs from its root: tests read `ivltests/<file>` and write
         # `work/<file>`, so `$fopen` failed from anywhere else.)
         "run_dir": {"links": [str((corpus / test.srcdir).resolve())], "dirs": ["work"]},
+        # (Run to the end, as Icarus does -- every `normal` test ends: abstime
+        # runs to 10 s, sqrt32 to 910255 ns, past the default limit.)
+        "testbench_time": IVTEST_TESTBENCH_TIME,
     }
 
 
@@ -761,7 +771,8 @@ def plan_unit(  # noqa: PLR0913
 
     *meta* (`test_file_meta`): the unit's ``defines`` and extra
     ``include_dirs``, and its ``oracle`` (`ivtest_oracle`), given to the
-    check of its ``top`` -- or of its only testbench, without one.
+    check of its ``top`` -- or of its only testbench, without one; its
+    ``testbench_time``, when given, replaces *testbench_time*.
     """
     meta = meta or {}
     files = [p for p, _ in entries]
@@ -814,7 +825,7 @@ def plan_unit(  # noqa: PLR0913
                         "resets": resets,
                         "pickle": str(pkl),
                         "cycles": cycles,
-                        **({"testbench_time": testbench_time} if testbench else {}),
+                        **({"testbench_time": meta.get("testbench_time", testbench_time)} if testbench else {}),
                     }
                 )
     if meta.get("run_dir"):

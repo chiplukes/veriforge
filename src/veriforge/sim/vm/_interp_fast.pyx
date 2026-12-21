@@ -4620,7 +4620,7 @@ cdef int _run_delta_loop_core(DeltaCtx *dc, int *p_changed_count) noexcept nogil
     cdef int triggered_count, total_nba_count, total_nba_mem_count
     cdef int i, j, c, sid, esid, pid, off, plen, status
     cdef int nba_room, dirty_room, nba_mem_room
-    cdef int hit, etype
+    cdef int hit, etype, seq_lo, seq_hi
     cdef long long v, m, rm, new_v, new_m
     cdef int old_bit, old_x, new_bit, new_x
     cdef int n_flat
@@ -4650,6 +4650,8 @@ cdef int _run_delta_loop_core(DeltaCtx *dc, int *p_changed_count) noexcept nogil
 
         # ── Collect triggered procs ──
         triggered_count = 0
+        seq_lo = dc.proc_count
+        seq_hi = -1
         if delta == 1 and dc.all_combos_first:
             # (The ones that run at time 0: always_comb/always_latch.)
             for pid in range(dc.proc_count):
@@ -4692,10 +4694,22 @@ cdef int _run_delta_loop_core(DeltaCtx *dc, int *p_changed_count) noexcept nogil
                                 hit = 1
                                 break
                     if hit:
+                        # (Queued after the loop, in process order.)
                         dc.seq_fired[pid] = 1
-                        dc.trig_flag[pid] = 1
-                        dc.triggered_buf[triggered_count] = pid
-                        triggered_count += 1
+                        dc.trig_flag[pid] = 2
+                        if pid < seq_lo:
+                            seq_lo = pid
+                        if pid > seq_hi:
+                            seq_hi = pid
+        # The clocked processes the changes fired, after the combinational
+        # ones and in process order (as vm's `_collect_triggered`): not in
+        # the order their signals changed -- a child's `@(posedge clk)` on
+        # its port's copy of clk ran after its parent's (ivtest pr587).
+        for pid in range(seq_lo, seq_hi + 1):
+            if dc.trig_flag[pid] == 2:
+                dc.trig_flag[pid] = 1
+                dc.triggered_buf[triggered_count] = pid
+                triggered_count += 1
 
         if triggered_count == 0 and dc.seq_only:
             break

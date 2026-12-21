@@ -64,6 +64,7 @@ from .timescale import TimeScale, design_time_format, design_timescale, lower_ti
 from .event_conditions import lower_event_conditions, lower_implicit_event_controls, lower_mixed_sensitivity
 from .jumps import lower_assertions, lower_jumps, lower_unique_priority
 from .timed_tasks import inline_timed_tasks
+from .task_outputs import lower_task_output_conversions
 from .expr_assign import lower_expression_assignments
 from .implication import lower_logical_implications
 from .interfaces import lower_interfaces
@@ -415,6 +416,7 @@ class Simulator:  # cm:a5c8f4
         lower_struct_patterns(module)  # (before lower_width_casts: makes casts)
         materialize_task_locals(module)
         expand_array_concat_operands(module)
+        lower_task_output_conversions(module)  # (before lower_reals and lower_two_state: makes assignments)
         self._reals: set[str] = set()  # (real signals: `drive(name, 1.5)`, `read_real`)
         lower_reals(module, self._reals)  # (first: every later pass sees only integral types)
         lower_sv_functions(module)

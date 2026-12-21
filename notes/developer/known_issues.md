@@ -473,7 +473,19 @@ found these; each needs its own fix:
   we start every `initial` block before every `always` block, so a race
   between them (an `always` waiting on an event an `initial` triggers at
   t=0) goes the other way (pr2053944, pr3064375). IEEE leaves the order
-  open.
+  open. Across the hierarchy we follow Icarus since 2026-12-20
+  (`flatten_module`, `tests/test_sim/test_process_order.py`): an instance's
+  processes, its own instances' first, start ahead of its parent's (they
+  started after: pr985, pr812). A generate block's scope isn't one of those
+  levels: its processes start with its parent's own, after every instance
+  (Icarus starts each generate scope, its instances first, in its place). The VM printed a timed initial block's output from
+  before its first delay after the blocks started after it (fixed then too).
+  Processes one edge wakes run in that same process order on every engine
+  (since 2026-12-21), a child's `@(posedge clk)` on its port's copy of clk
+  included: vm-fast's kernel fired them in the order their signals changed,
+  and compiled ran the continuous assigns after the edge check, so the
+  parent's fired a delta first (pr587; `settle_edge_conts`). Icarus's own
+  order there changes from edge to edge.
 - **`%m`** prints our flattened scope names, not Icarus' (pr2091455,
   pr1898983, pr985).
 - **Reals**: `$itor` of a wide value, `-0`, `inf`, `%G` (several gold diffs).
@@ -545,6 +557,27 @@ found these; each needs its own fix:
     unsigned bits: clog2); a parameter using `===`/`!==` read x
     (signed_equality); `$countbits` with a control bit that isn't a
     constant was refused (sf_countbits);
+  - fixed 2026-12-20, every engine (`sim/task_outputs.py`,
+    `tests/test_sim/test_task_output_conversions.py`): a task output whose
+    argument needs an assignment's conversion -- a real port and an
+    integral argument or the reverse (raised `NotImplementedError`), a
+    signed port narrower than its argument (zero-extended), a 4-state port
+    into a 2-state argument (x/z kept) -- now writes a temporary of the
+    port's type that an ordinary assignment copies (implicit_cast11);
+  - fixed 2026-12-20, every engine (`clip_out_of_range_writes`,
+    `tests/test_sim/test_unknown_select_bounds.py`): a range select with an
+    x/z bound (`a[7:'dx]`) reads x in every bit and a write through it does
+    nothing (it read `000x`; vm and compiled failed at setup). The corpus
+    doesn't see it: pr2434688, pr2434688b and sel_rval_part_ob test it only
+    with `__ICARUS__` defined (below);
+  - corpus harness, 2026-12-20 (`tools/corpus_check.py`): an ivtest test
+    runs to its end, as in Icarus (it stopped at time 100000: abstime,
+    stime, test_tliteral, sint_test and uint_test pass now), and the
+    messages left out of a gold file (`WARNING: file:line: ...`) are left
+    out of an engine's output too (case_priority, case_unique). Not changed:
+    `__ICARUS__` stays undefined -- it turns on Icarus extensions the LRM
+    doesn't have (`wire bit` and `wire real` ports: implicit_cast13, and
+    array_lval_select4a's forced `wire real` element);
   - fixed 2026-12-19, every engine (`sim/scanf.py`,
     `tests/test_sim/test_scanf_formats.py`): `$fscanf`/`$sscanf` `%u`/`%z`
     read raw binary words, as `$fwrite("%u")` writes them (they read decimal
@@ -603,8 +636,8 @@ found these; each needs its own fix:
     cast_int_ams, constfunc4_ams, constfunc6_ams, br_gh175, br_gh414,
     concat1, concat2, pr1494799, pr2428890c, br978, br_ml20150424, sysargs,
     fread). Still open: `$bits(real)` is 64 (IEEE; Icarus says 1:
-    pr1771903, not copied), abstime (runs to 10 s, past the corpus's time
-    limit; passes), pr2913404 (a 65-bit integer converted to real: not
+    pr1771903, not copied), abstime (passes since the corpus runs an ivtest
+    test to its end, 2026-12-20), pr2913404 (a 65-bit integer converted to real: not
     supported, above); clog2's `-(2**31)` is fixed 2026-12-20 (the next
     section); constfunc12's and implicit_cast7/9/10's x and z
     arguments, 2-state parameters and ports are fixed 2026-12-19,
@@ -637,8 +670,8 @@ found these; each needs its own fix:
     2026-12-16: `tests/test_sim/test_automatic_subprograms.py`); specify/specparam/path delays (7); port
     expressions (pr377, fixed 2026-12-18); the time-0 start order (br991a: Icarus starts
     processes in source order); and pr2986528, an `always @*` reading only
-    constant-driven wires, which Icarus wakes at time 0 (the start-up note
-    below: not replicated). The pr2470181b difference left is x/z. Fixed
+    constant-driven wires, which Icarus wakes at time 0 (fixed 2026-12-20,
+    above). The pr2470181b difference left is x/z. Fixed
     2026-12-14 (`tests/test_sim/test_ivtest_wrong_values.py`): unnamed
     generate block names, block/task/function parameters, package names
     bound in the importing module, input port defaults, `always_comb` reads
@@ -646,9 +679,11 @@ found these; each needs its own fix:
     4-state function result starting at x, `localparam_query`,
     `array_packed` (a packed struct's `time` member), lh_memcat3,
     pr1988310, string12 and `$writememh`/`$writememb`. Icarus-only
-    behavior (param-width, pr1742910: `__ICARUS_UNSIZED__` parameter widths)
-    and the corpus time cap (pr511, pr913, test_tliteral, stime run past it) are not
-    defects.
+    behavior (param-width, pr1742910: `__ICARUS_UNSIZED__` parameter widths;
+    sqrt32: Icarus widens an unsized `1 << ss` past 32 bits, so `%d` pads
+    it a column more than the LRM's 32-bit signed value) is not a defect.
+    The corpus time cap (pr511, pr913, test_tliteral, stime ran past it) is
+    gone since 2026-12-20: an ivtest test runs to its end.
 
 ## Reference notes (not defects)
 

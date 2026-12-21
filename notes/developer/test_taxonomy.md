@@ -78,10 +78,12 @@ ivtest is read the way its own `vvp_reg.pl` reads it: the lists
 `regress-v12.list`, `ivl2`, `ivl1`, `vlg`, `vams`, `sv`, `synth` in that
 order, the first definition of a test winning (a `v12:` line replaces it);
 only `normal` and `CO` tests run, with `-D__ICARUS_UNSIZED__`, the test's
-`-D`/`-I` arguments and its top module. Each engine's `$display` output is
-also checked the way ivtest checks Icarus's (`perl-lib/Diff.pm`): against
-the test's gold file (`gold=`/`unordered=`, Icarus's own `file:line:`
-messages and `VCD info` lines left out), or, without one, for a line that is
+`-D`/`-I` arguments and its top module (not `__ICARUS__`: it turns on Icarus
+extensions), run to its end as in Icarus (no time limit in practice). Each
+engine's `$display` output is also checked the way ivtest checks Icarus's
+(`perl-lib/Diff.pm`): against the test's gold file (`gold=`/`unordered=`,
+Icarus's own `file:line:` messages, `WARNING:` lines and `VCD info` lines
+left out, of the engine's output too), or, without one, for a line that is
 just `PASSED`. A test whose gold file records an Icarus error or "sorry" has
 no oracle. The result is the baseline's `gold` entry, `{engine: passes}`:
 this is what tells which engine is right when they disagree, and it catches

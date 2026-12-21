@@ -124,6 +124,7 @@ src/veriforge/
 │   ├── timescale.py       # `timescale/timeunit: the design's tick, and module delays/$time/%t rewritten in ticks
 │   ├── jumps.py          # return / break / continue as flags and guards (lower_jumps)
 │   ├── timed_tasks.py    # calls of tasks that wait, inlined into their processes (inline_timed_tasks)
+│   ├── task_outputs.py   # task output arguments needing an assignment's conversion, via a temporary (lower_task_output_conversions)
 │   ├── struct_members.py # signed struct members and members with several packed ranges (lower_struct_member_types)
 │   ├── enum_methods.py   # SV enum methods (first/last/num/next/prev/name) as plain expressions (lower_enum_methods)
 │   ├── system_calls.py   # the system tasks/functions the engines implement; check_system_calls rejects any other
@@ -338,6 +339,9 @@ tests/
 │   ├── test_force_nets.py         # force/release/$deposit of nets and net reads in the step their inputs change, every engine
 │   ├── test_constant_arithmetic.py # $clog2 of signed negative constants, === in parameters, $countbits with signal control bits, every engine
 │   ├── test_constant_net_wakeup.py # a constant-driven net wakes its combinational readers at time 0 (run() and settle()), every engine
+│   ├── test_process_order.py      # t=0 process start order across the hierarchy (children first, as Icarus), every engine
+│   ├── test_task_output_conversions.py # task outputs converted as assignments (real/integral, sign extension, 2-state), every engine
+│   ├── test_unknown_select_bounds.py # range selects with an x/z bound read x and write nothing, every engine
 │   ├── test_udp_primitives.py     # UDPs on every engine: combinational/sequential tables, edges, initial, delays, by-name terminals, round trip
 │   ├── test_event_wait_timing.py  # In-body @/wait/@(ev) resume before the NBA region on every engine (Icarus-checked, 72-bit, memory)
 │   ├── test_automatic_subprograms.py  # Automatic task/function storage: per-call storage of a timed task, per-call local defaults, @(m[j]) armed values (Icarus-checked, 72-bit)

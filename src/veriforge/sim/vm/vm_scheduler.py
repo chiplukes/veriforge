@@ -1370,7 +1370,13 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
         block = proc.source_block
         if block is None:
             return False
-        return self._run_initial_coro(block.body, id(proc))
+        stopped = self._run_initial_coro(block.body, id(proc))
+        # (What it displayed before its first suspension, ahead of the next
+        # initial block's: a suspension doesn't run `_coro_post_resume`.)
+        if self._ref_executor is not None and self._ref_executor.display_output:
+            self.display_output.extend(self._ref_executor.display_output)
+            self._ref_executor.display_output.clear()
+        return stopped
 
     def _schedule_timed_always_blocks(self, *, event_controlled: bool) -> None:
         """Start the always blocks with timing controls as coroutines: those

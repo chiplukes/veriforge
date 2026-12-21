@@ -892,6 +892,14 @@ def flatten_module(top: Module, design: Design | None = None) -> Module:  # cm:9
     if has_interfaces:
         _flatten_interface_instances(flat, top.interface_instances)
 
+    # Children first: the processes inlined from instances (each already in
+    # this order, flattened recursively) run ahead of this scope's own, as in
+    # Icarus -- the LRM leaves the order open (ivtest pr985, pr812).
+    for attr in ("always_blocks", "initial_blocks"):
+        blocks = getattr(flat, attr)
+        own = len(getattr(top, attr))
+        setattr(flat, attr, [*blocks[own:], *blocks[:own]])
+
     flat.hierarchy_map = hierarchy_map
 
     return flat

@@ -720,6 +720,40 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
             return [*head, "        pass"]
         return [*head, "        cdef SimCtx *c = &self.ctx", "        cdef int _sens_hit = 0", *body]
 
+    def _settle_edge_conts_lines(self) -> list[str]:
+        """``settle_edge_conts()``: `settle_dirty_conts` restricted to the
+        continuous assigns that lead to a clocked process's edge signal (a
+        child's port copy of clk), the marks kept. Run before a time step's
+        delta loop, so the edge and its copies are seen in the same iteration
+        and their processes fire together in declaration order -- as vm
+        propagates the event changes first (`_run_delta_pass`). A parent's
+        ``@(posedge clk)`` used to run a delta ahead of its child's (ivtest
+        pr587). Only ordering depends on it (write sets come from
+        ``mark_dirty`` calls; a missed one just fires a delta later)."""
+        writes = [{int(m) for line in body for m in _DIRTY_WRITE_RE.findall(line)} for _sens, body in self._processes]
+        need = {sid for edges, _sens, _body in self._seq_processes for sid in edges}
+        feeding: set[int] = set()
+        grew = True
+        while grew:
+            grew = False
+            for i, (sens, _body) in enumerate(self._processes):
+                if i not in feeding and writes[i] & need:
+                    feeding.add(i)
+                    need |= set(sens)
+                    grew = True
+        cont_order, _acyclic = _cont_dependency_order(self._processes)
+        body: list[str] = []
+        for i in cont_order:
+            sens = self._processes[i][0]
+            if i not in feeding or not sens or i in self._boot_only_conts:
+                continue
+            body.extend(_emit_sens_check_lines(sorted(sens), "        ", also_dirty=None))
+            body.append(f"            cont_{i}(c)")
+        head = ["    cpdef void settle_edge_conts(self):"]
+        if not body:
+            return [*head, "        pass"]
+        return [*head, "        cdef SimCtx *c = &self.ctx", "        cdef int _sens_hit = 0", *body]
+
     def _negedge_block_lines(self, sn: int) -> list[str]:
         """batch_run's clk-fall step.  When nothing can react to a falling
         edge of ``clk_sid`` (no negedge-triggered seq process on it, no
@@ -3370,6 +3404,8 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
                 ),
                 "",
                 *self._settle_dirty_conts_lines(),
+                "",
+                *self._settle_edge_conts_lines(),
             ]
         )
         lines.extend(

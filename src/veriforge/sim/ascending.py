@@ -789,11 +789,22 @@ def _select_bounds(lhs: Expression, widths: dict[str, int]) -> tuple[str, int, i
     return (name, base + width - 1, base) if lhs.direction == "+:" else (name, base, base - width + 1)
 
 
+def _unknown_range(expr: object) -> bool:
+    """Whether *expr* is a range select with an x/z bound (``a[7:'dx]``; a
+    constant bound with an x/z literal in it, as `lower_ascending_ranges`
+    rebases ``p[1'bx:1]`` of ``parameter [4:1] p`` to ``p[1'bx - 1:0]``)."""
+    return isinstance(expr, RangeSelect) and any(
+        isinstance(n, Literal) and (n.is_x or n.is_z) for b in (expr.msb, expr.lsb) for n in (b, *iter_nodes(b, set()))
+    )
+
+
 def _clip_write(stmt: object, widths: dict[str, int]) -> bool | None:
     """Clip *stmt*'s target in place when it is a constant select past its
-    vector's ends: True if no bit is left (the statement does nothing),
-    False if clipped, None if not such a write."""
+    vector's ends: True if no bit is left (the statement does nothing; also
+    for an x/z bound), False if clipped, None if not such a write."""
     lhs = getattr(stmt, "lhs", None)
+    if _unknown_range(lhs) and getattr(stmt, "op", None) is None:
+        return True
     bounds = _select_bounds(lhs, widths) if isinstance(lhs, (RangeSelect, PartSelect)) else None
     if bounds is None or lhs is None or getattr(stmt, "op", None) is not None:
         return None
@@ -837,7 +848,12 @@ def clip_out_of_range_writes(module: Module) -> Module:
     whose rebasing gives such selects negative bounds: every engine read
     them as huge unsigned numbers (vm, vm-fast: a negative-width resize or
     an overflow at setup; compiled: a negative shift count, or a mask
-    literal of thousands of digits; ivtest br_gh531)."""
+    literal of thousands of digits; ivtest br_gh531).
+
+    A range select with an x/z bound (``a[7:'dx]``, IEEE 1364-2005 5.2.1)
+    writes nothing, as above, and reads as x -- an unsized ``'bx``, x in
+    every bit of its context (Icarus; the engines read ``000x``, and vm and
+    compiled failed at setup on the bound; ivtest pr2434688)."""
     from .elaborate import _build_param_env  # noqa: PLC0415
 
     env = {k: v for k, v in _build_param_env(module).items() if isinstance(v, int)}
@@ -885,4 +901,11 @@ def clip_out_of_range_writes(module: Module) -> Module:
             scope.update(_vector_widths([_ReturnVariable(tf.name, ret)], env))
         if clip_in(tf, scope) and all(v.name != _DISCARD for v in tf.locals):
             tf.locals.append(discard_variable())
+
+    def unknown_read(expr: Expression) -> Expression | None:
+        if not _unknown_range(expr):
+            return None
+        return Literal("x", width=None, base="b", is_x=True, original_text="'bx", loc=expr.loc)
+
+    _rewrite(module, unknown_read, set())
     return module
