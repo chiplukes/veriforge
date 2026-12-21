@@ -23,6 +23,7 @@ from veriforge.model.ports import PortDirection
 from .elaborate import (
     FINAL_SCOPE_ATTR,
     hoist_scoped_parameters,
+    reject_specparam_parameters,
     mark_comb_function_reads,
     resolve_builtin_type_parameters,
     expand_typedef_aliases,
@@ -344,6 +345,7 @@ class Simulator:  # cm:a5c8f4
         design_time_format(design.modules if design is not None else [module], self._timescale)
         for each in design.modules if design is not None else [module]:
             lower_port_expressions(each)  # (`module m(d[7:0], , {a, b})`: ordinary ports, before anything reads them)
+            reject_specparam_parameters(each)  # (IEEE 1800-2017 6.20.5; before hoisting renames any)
             hoist_scoped_parameters(each)  # (first: a task's `parameter W` is a module parameter for the rest)
             lower_logical_implications(each)  # (`->`, `<->`: `||`, `==` for every later pass)
             lower_assertions(each)  # (immediate ones as plain ifs, before any pass rebuilds an if)

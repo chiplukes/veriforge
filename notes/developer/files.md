@@ -340,6 +340,7 @@ tests/
 │   ├── test_constant_arithmetic.py # $clog2 of signed negative constants, === in parameters, $countbits with signal control bits, every engine
 │   ├── test_constant_net_wakeup.py # a constant-driven net wakes its combinational readers at time 0 (run() and settle()), every engine
 │   ├── test_process_order.py      # t=0 process start order across the hierarchy (children first, as Icarus), every engine
+│   ├── test_specparams.py         # specparams (module level and in specify blocks) as local parameters, every engine; a parameter assigned one is an error
 │   ├── test_task_output_conversions.py # task outputs converted as assignments (real/integral, sign extension, 2-state), every engine
 │   ├── test_unknown_select_bounds.py # range selects with an x/z bound read x and write nothing, every engine
 │   ├── test_udp_primitives.py     # UDPs on every engine: combinational/sequential tables, edges, initial, delays, by-name terminals, round trip

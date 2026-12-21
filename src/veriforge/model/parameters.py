@@ -7,9 +7,26 @@ from .expressions import Expression, Range
 
 
 class Parameter(VerilogNode):
-    """A parameter or localparam declaration."""
+    """A parameter, localparam or specparam declaration.
 
-    __slots__ = ("default_value", "dimensions", "in_port_list", "is_local", "name", "param_type", "signed", "width")
+    A specparam (``is_specparam``) is a local parameter, as IEEE 1800-2017
+    6.20.5 makes it for a design's own use (SDF annotation, which may change
+    one, is out of scope); ``in_specify``: declared in a specify block, whose
+    opaque source text emits it.
+    """
+
+    __slots__ = (
+        "default_value",
+        "dimensions",
+        "in_port_list",
+        "in_specify",
+        "is_local",
+        "is_specparam",
+        "name",
+        "param_type",
+        "signed",
+        "width",
+    )
 
     def __init__(
         self,
@@ -22,6 +39,8 @@ class Parameter(VerilogNode):
         is_local: bool = False,
         dimensions: list[Range] | None = None,
         in_port_list: bool = False,
+        is_specparam: bool = False,
+        in_specify: bool = False,
         loc: SourceLocation | None = None,
     ):
         super().__init__(loc=loc)
@@ -34,9 +53,11 @@ class Parameter(VerilogNode):
         self.dimensions = dimensions or []  # unpacked: `parameter t_t A [4] = '{...}`
         # Declared in the `#(...)` list: a `localparam` there stays in the header.
         self.in_port_list = in_port_list
+        self.is_specparam = is_specparam
+        self.in_specify = in_specify
 
     def __repr__(self) -> str:
-        kw = "localparam" if self.is_local else "parameter"
+        kw = "specparam" if self.is_specparam else "localparam" if self.is_local else "parameter"
         return f"Parameter({kw} {self.name})"
 
     def _child_nodes(self) -> list[VerilogNode]:
@@ -57,6 +78,10 @@ class Parameter(VerilogNode):
             d["is_local"] = True
         if self.in_port_list:
             d["in_port_list"] = True
+        if self.is_specparam:
+            d["is_specparam"] = True
+        if self.in_specify:
+            d["in_specify"] = True
         if self.param_type:
             d["param_type"] = self.param_type
         if self.width:

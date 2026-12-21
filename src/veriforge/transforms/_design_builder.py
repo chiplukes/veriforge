@@ -86,7 +86,7 @@ _MODULE_WRAPPER_NODES = frozenset(
     }
 )
 _MODULE_SKIP_NODES = frozenset({"attribute_instance", "port_declaration"})
-_UNMODELED_MODULE_ITEMS = frozenset({"dpi_import_export", "specparam_declaration"})
+_UNMODELED_MODULE_ITEMS = frozenset({"dpi_import_export"})
 _DIRECTION_TOKENS = {
     "KW_INPUT": PortDirection.INPUT,
     "KW_OUTPUT": PortDirection.OUTPUT,
@@ -857,6 +857,9 @@ def _extract_module_items(  # noqa: PLR0912
             items.parameters.extend(callbacks.extract_parameters(node, source_file, True))
         elif node.data == "parameter_declaration":
             items.parameters.extend(callbacks.extract_parameters(node, source_file, False))
+        elif node.data == "specparam_declaration":
+            # (Local parameters; they were dropped, and read x. ivtest specparam1)
+            items.parameters.extend(callbacks.extract_parameters(node, source_file, True))
         elif node.data == "module_instantiation":
             items.instances.extend(callbacks.extract_module_instantiation(node, source_file))
         elif node.data == "udp_instantiation":
@@ -912,6 +915,11 @@ def _extract_non_declaration_module_item(  # noqa: PLR0912
         _append_optional(items.generate_blocks, callbacks.extract_case_generate(node, source_file))
     elif node.data == "specify_block":
         items.specify_blocks.append(_extract_specify_block(node, source_file, source_text))
+        # Its specparams are the module's too (emitted with the block's text).
+        for decl in (t for t in node.iter_subtrees_topdown() if t.data == "specparam_declaration"):
+            for param in callbacks.extract_parameters(decl, source_file, True):
+                param.in_specify = True
+                items.parameters.append(param)
     elif node.data in ASSERTION_ITEM_NODES:
         items.assertions.append(extract_assertion_item(node, source_file))
     elif node.data == "typedef_declaration":

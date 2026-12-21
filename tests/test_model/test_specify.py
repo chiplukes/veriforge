@@ -358,3 +358,39 @@ endspecify
 endmodule"""
         m = _parse_module(parser, source)
         assert m.specify_blocks[0]._child_nodes() == []
+
+
+# ---- Specparams as parameters ----
+
+
+class TestSpecparams:
+    """Specparams are local parameters (`is_specparam`), at module level and
+    in a specify block (`in_specify`, emitted with the block's text). The
+    module-level ones used to be dropped."""
+
+    _SOURCE = """\
+module m;
+specparam [69:0] wide = 70'h2a_0000_0000_0000_0001, plain = 3;
+specify
+  specparam tr = 1.5;
+  (a => b) = tr;
+endspecify
+endmodule"""
+
+    def test_extracted_as_local_parameters(self, parser):
+        m = _parse_module(parser, self._SOURCE)
+        assert [(p.name, p.is_local, p.is_specparam, p.in_specify) for p in m.parameters] == [
+            ("wide", True, True, False),
+            ("plain", True, True, False),
+            ("tr", True, True, True),
+        ]
+        assert m.parameters[0].width is not None
+        assert repr(m.parameters[0]) == "Parameter(specparam wide)"
+        assert m.parameters[2].to_dict()["in_specify"] is True
+
+    def test_emitted_once_with_their_keyword(self, parser):
+        out = emit_module(_parse_module(parser, self._SOURCE))
+        assert "specparam [69:0] wide = 70'h2a0000000000000001;" in out
+        assert "specparam [69:0] plain = 3;" in out  # (the declaration's range is each one's)
+        assert out.count("specparam tr = 1.5;") == 1  # (the block's text only)
+        assert "localparam" not in out

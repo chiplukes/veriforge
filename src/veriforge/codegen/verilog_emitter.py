@@ -386,7 +386,7 @@ def _emit_module(module: Module, *, indent: str, emit_comments: bool) -> str:  #
 
     # Localparams (from parameter list with is_local=True)
     for p in module.parameters:
-        if p.is_local and not p.in_port_list:
+        if p.is_local and not p.in_port_list and not p.in_specify:  # (a specify block's: with its text)
             if emit_comments:
                 body_items.extend(_emit_leading_comments(p, indent))
             item = _emit_localparam(p, indent)
@@ -689,8 +689,8 @@ def _emit_parameter_port(param: Parameter) -> str:
 
 
 def _emit_localparam(param: Parameter, indent: str) -> str:
-    """Emit a localparam declaration as a body statement."""
-    parts = [f"{indent}localparam"]
+    """Emit a localparam (or specparam) declaration as a body statement."""
+    parts = [f"{indent}{'specparam' if param.is_specparam else 'localparam'}"]
     parts.extend(_parameter_type_parts(param))
     parts.append(emit_name(param.name) + _emit_unpacked_dims(param.dimensions))
     if param.default_value:

@@ -300,6 +300,40 @@ def mark_comb_function_reads(module: Module) -> None:
             block.attributes[COMB_FUNCTION_READS_ATTR] = sorted(found)
 
 
+# cm:3b8f52
+def reject_specparam_parameters(module: Module) -> None:
+    """Raise ValueError for a parameter assigned a specparam -- in its
+    declaration, an instance's override or a ``defparam``: IEEE 1800-2017
+    6.20.5 (Table 6-10; 1364-2005 Table 4-8) leaves only specparams able to
+    take them. Icarus accepts it (ivtest specparam2). Specparams themselves
+    are local parameters (`Parameter.is_specparam`), usable anywhere else."""
+    specparams = {p.name for p in module.parameters if p.is_specparam}
+    if not specparams:
+        return
+
+    def named(expr: Expression | None) -> str | None:
+        if expr is None:
+            return None
+        return next(
+            (n.name for n in expr.walk() if isinstance(n, Identifier) and not n.hierarchy and n.name in specparams),
+            None,
+        )
+
+    uses = [(f"parameter {p.name}", named(p.default_value)) for p in module.parameters if not p.is_specparam]
+    uses += [
+        (f"instance {inst.instance_name}'s parameter {b.name or '(positional)'}", named(b.value))
+        for inst in module.instances
+        for b in inst.parameter_bindings
+    ]
+    uses += [(f"defparam {d.path}", named(d.value)) for d in module.defparams]
+    for what, sp in uses:
+        if sp is not None:
+            raise ValueError(
+                f"{what} is assigned specparam {sp!r} in module {module.name!r}: a parameter can't be "
+                "assigned a specparam (IEEE 1800-2017 6.20.5)"
+            )
+
+
 # cm:7d3e61
 def hoist_scoped_parameters(module: Module) -> None:
     """Move the parameters a task, function or ``begin``/``fork`` block
@@ -2353,6 +2387,7 @@ def _apply_param_overrides(
             signed=signed,
             default_value=copy.deepcopy(value) if value else None,
             is_local=param.is_local,
+            is_specparam=param.is_specparam,
         )
         flat.parameters.append(p)
 

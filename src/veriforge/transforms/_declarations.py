@@ -397,6 +397,8 @@ def _extract_parameters(
         for param in params:
             param.in_port_list = True
         return params
+    if tree.data == "specparam_declaration":
+        return _extract_specparams(tree, source_file, build_constant_expression)
 
     params = []
     param_type: str | None = None
@@ -454,6 +456,37 @@ def _extract_parameters(
                     )
                 )
 
+    return params
+
+
+def _extract_specparams(
+    tree: Tree, source_file: str | None, build_constant_expression: BuildConstantExpressionFn
+) -> list[Parameter]:
+    """``specparam [range] a = e, ...;``: local parameters marked specparams
+    (a ``PATHPULSE$`` one, a pulse limit for path delays, is left out)."""
+    width: Range | None = None
+    params: list[Parameter] = []
+    for child in tree.children:
+        if isinstance(child, Tree) and child.data == "range":
+            width = _build_range(child, source_file, build_constant_expression)
+    for node in tree.iter_subtrees_topdown():
+        if node.data != "specparam_assignment":
+            continue
+        name = next((str(c) for c in node.children if isinstance(c, Token) and c.type == "SPECPARAM_IDENTIFIER"), "")
+        value = next(
+            (c for c in node.children if isinstance(c, Tree) and c.data == "constant_mintypmax_expression"), None
+        )
+        if name and value is not None:
+            params.append(
+                Parameter(
+                    name=name,
+                    width=width,
+                    default_value=build_constant_expression(value, source_file),
+                    is_local=True,
+                    is_specparam=True,
+                    loc=_loc_from_tree(node, source_file),
+                )
+            )
     return params
 
 

@@ -334,12 +334,16 @@ dropped, `.a` was unconnected, unknown/local parameter overrides and
 `defparam` were silently ignored). Still open, none of them silent in
 simulation unless noted:
 
-- **The formatter and emitter drop DPI imports and module-level
-  `specparam`s** (silent): `transforms/_design_builder.py`'s
-  `_UNMODELED_MODULE_ITEMS` skips them, so `veriforge format --write`
-  deletes `import "DPI-C" function ...;` and `specparam T = 5;` from the
-  file. Needs a model node (or verbatim source text, as `SpecifyBlock`
-  keeps) and emission.
+- **The formatter and emitter drop DPI imports** (silent):
+  `transforms/_design_builder.py`'s `_UNMODELED_MODULE_ITEMS` skips them,
+  so `veriforge format --write` deletes `import "DPI-C" function ...;` from
+  the file. Needs a model node (or verbatim source text, as `SpecifyBlock`
+  keeps) and emission. (Module-level `specparam`s were dropped too; since
+  2026-12-21 they are `Parameter`s with `is_specparam`, emitted as such.)
+- **A specify block emitted without its source text** (`parse_text`, or a
+  tree built without `source_text`) is rebuilt from its tokens, losing
+  punctuation (`specparam 1 0 sp5 sp2 + 1 ;`): `_emit_specify_block`'s
+  documented fallback.
 - **Interfaces: what `lower_interfaces` leaves out** (raises
   NotImplementedError): multi-dimensional arrays of interfaces, an array of
   an interface with header ports or its own logic, an array of interface
@@ -606,7 +610,11 @@ found these; each needs its own fix:
     then `$timeformat`/`$printtimescale` and `$sformatf` of a real:
     pr1698658, pr3477107, pr530a/b/c, time6b, timeform2, pr1701855b,
     sv_timeunit_prec3a/3c/3d/4a and more;
-  - specparams (specparam1/2); nested modules (sv_timeunit_prec3b/4b);
+  - specparams (specparam1, pr3309391, pr3306516: fixed 2026-12-21, local
+    `Parameter`s with `is_specparam`, `tests/test_sim/test_specparams.py`;
+    specparam2 assigns one to a localparam, an error per IEEE 1800-2017
+    6.20.5 that Icarus accepts); path delays stay unmodeled (specify5,
+    specify_01); nested modules (sv_timeunit_prec3b/4b);
     package/compilation-unit time units (br1003b/c/d);
   - retriaged 2026-12-14 (full40 baseline: 389 files fail their gold check
     on every engine; reference run and diffed against the gold file or
