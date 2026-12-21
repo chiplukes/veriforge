@@ -83,15 +83,15 @@ class TestDriveWakesAlwaysStar:
         assert sim.read("o") == Value(7, width=8)
 
     @pytest.mark.parametrize("engine", ENGINES)
-    def test_constant_assign_does_not_wake(self, engine, tmp_path):
-        # The rule the fixes keep: a continuous assign's starting value isn't
-        # a change (Icarus counts it; see known_issues.md).
+    def test_constant_assign_wakes(self, engine, tmp_path):
+        # A constant continuous assign's starting value wakes its readers at
+        # t=0, as in Icarus (it didn't until 2026-12-20; see known_issues.md).
         design = _parse(
             tmp_path, "module t(output reg [7:0] o); wire [7:0] c; assign c = 3; always @* o = c; endmodule"
         )
         sim = _sim(design, engine)
         sim.run(max_time=0)
-        assert sim.read("o").is_x
+        assert sim.read("o") == Value(3, width=8)
 
     @pytest.mark.parametrize("engine", ENGINES)
     def test_struct_field_of_memory_written_and_read_settles(self, engine, tmp_path):

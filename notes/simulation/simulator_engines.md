@@ -231,6 +231,14 @@ Initial blocks and always-with-timing scheduling run only once (guarded by
 `_bootstrapped` flag). Continuous assign re-evaluation and combinational always
 blocks run on every `run()` call to propagate external `drive()` changes.
 
+At the first `run()` or `settle()`, `always_comb`/`always_latch` run once;
+an `always @*` or level-sensitive block waits for a change, as in Icarus.
+The changes it sees there, never as edges, are drives made before start-up
+and the nets continuous assignments of constants drive
+(`scheduler.constant_driven_signals`: `wire w = 8'h5;` and its continuous
+fan-out, when not all x or z), which reach their value before any block
+waits. A variable's declaration initializer isn't one (Icarus -g2012).
+
 ### Compiled Delta-Loop Engines (`VERIFORGE_DELTA_ENGINE`)
 
 The compiled engine's `delta_loop` (the per-edge settle loop) has two

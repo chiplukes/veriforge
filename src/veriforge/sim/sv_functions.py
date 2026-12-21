@@ -137,10 +137,15 @@ def lower_sv_functions(module: Module) -> Module:
                     return _integer_literal(bits)
             return None
         if name == "$countbits" and len(expr.arguments) >= 2:
-            controls = [_control_bit(c, env) for c in expr.arguments[1:]]
-            if None in controls:
-                raise ValueError("$countbits: each control bit must be a constant ('0, '1, 'x or 'z)")
-            return _as_int(_count_bits(expr.arguments[0], decls, env, width_of, sorted(set(controls))))  # type: ignore[arg-type]
+            # (A control that isn't a constant, `$countbits(e, b)`, is compared
+            # as it is, its least significant bit: it raised; ivtest sf_countbits.)
+            fixed = sorted({c for c in (_control_bit(a, env) for a in expr.arguments[1:]) if c is not None})
+            dynamic = [
+                a if expr_width(a, width_of, env) == 1 else WidthCast(Literal(1, width=32), a)
+                for a in expr.arguments[1:]
+                if _control_bit(a, env) is None
+            ]
+            return _as_int(_count_bits(expr.arguments[0], decls, env, width_of, [*fixed, *dynamic]))
         if name in _BIT_FUNCS and len(expr.arguments) == 1:
             arg = expr.arguments[0]
             if name == "$isunknown":
@@ -1183,8 +1188,10 @@ def _control_bit(arg: Expression, env) -> str | None:
     return None if value is None else str(value & 1)
 
 
-def _count_bits(arg: Expression, decls, env, width_of, controls: list[str]) -> Expression:
-    """``32'd0 + (bit === c0 || bit === c1 ...) + ...`` over every bit of *arg*."""
+def _count_bits(arg: Expression, decls, env, width_of, controls: list[str | Expression]) -> Expression:
+    """``32'd0 + (bit === c0 || bit === c1 ...) + ...`` over every bit of
+    *arg*; each control a constant bit ("0", "1", "x", "z") or a 1-bit
+    expression."""
     bits: list[Expression] = []
     name = _arg_name(arg)
     decl = decls.get(name or "")
@@ -1210,7 +1217,8 @@ def _count_bits(arg: Expression, decls, env, width_of, controls: list[str]) -> E
     for bit in bits:
         match: Expression | None = None
         for control in controls:
-            test = BinaryOp("===", bit, _CONTROL_LITERALS[control]())
+            value = _CONTROL_LITERALS[control]() if isinstance(control, str) else copy.deepcopy(control)
+            test = BinaryOp("===", bit, value)
             match = test if match is None else BinaryOp("||", match, test)
         assert match is not None  # (at least one control)
         total = BinaryOp("+", total, match)

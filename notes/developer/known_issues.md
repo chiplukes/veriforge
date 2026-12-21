@@ -529,6 +529,22 @@ found these; each needs its own fix:
     undriven net, still run once. A `release` of part of a whole-signal force
     (`force sb = e; release sb[1:0];`) ends nothing: the whole force stays
     (IEEE releases those bits);
+  - fixed 2026-12-20, every engine (`scheduler.constant_driven_signals`,
+    `tests/test_sim/test_constant_net_wakeup.py`): a net a continuous
+    assignment of a constant drives (`wire w = 8'h5;`, `assign p = P;`), and
+    its continuous fan-out, never woke an `always @*` or `always @(w)`
+    reading it: the net was settled before the block waited, so the block
+    left its target x (pr2986528). Icarus wakes them on the net's first
+    value; now every engine's bootstrap (run() and settle()) wakes the
+    combinational readers of those whose value isn't all x or z, not as
+    edges. A variable's initializer still wakes nothing: Icarus wakes on one
+    under -g2005, not -g2012;
+  - fixed 2026-12-20, every engine (`tests/test_sim/test_constant_arithmetic.py`):
+    `$clog2` of a signed negative constant (`-(2**31)`, `8'sh80`, a signed
+    parameter) is at least 32, as Icarus folds it (it was the clog2 of the
+    unsigned bits: clog2); a parameter using `===`/`!==` read x
+    (signed_equality); `$countbits` with a control bit that isn't a
+    constant was refused (sf_countbits);
   - fixed 2026-12-19, every engine (`sim/scanf.py`,
     `tests/test_sim/test_scanf_formats.py`): `$fscanf`/`$sscanf` `%u`/`%z`
     read raw binary words, as `$fwrite("%u")` writes them (they read decimal
@@ -588,9 +604,9 @@ found these; each needs its own fix:
     concat1, concat2, pr1494799, pr2428890c, br978, br_ml20150424, sysargs,
     fread). Still open: `$bits(real)` is 64 (IEEE; Icarus says 1:
     pr1771903, not copied), abstime (runs to 10 s, past the corpus's time
-    limit; passes), clog2's `-(2**31)` (32 in Icarus, which evaluates an
-    unsized constant without overflow; 31 here, as IEEE's 32-bit integer
-    arithmetic gives); constfunc12's and implicit_cast7/9/10's x and z
+    limit; passes), pr2913404 (a 65-bit integer converted to real: not
+    supported, above); clog2's `-(2**31)` is fixed 2026-12-20 (the next
+    section); constfunc12's and implicit_cast7/9/10's x and z
     arguments, 2-state parameters and ports are fixed 2026-12-19,
     `test_constant_values.py`; implicit_cast13 needs `wire bit`/`wire real`
     ports, which don't parse, and `__ICARUS__`); x and z sharing one representation (20:
@@ -868,12 +884,13 @@ reference (69 of 87 mismatches in the first `tools/corpus_check.py` run;
 `rst_n = 0` is a t=0 event and does fire it, through ports too, as in Icarus.
 A declaration initializer (`reg rst_n = 0;`) doesn't, also as in Icarus.
 
-One Icarus difference remains: Icarus does wake an `always @*` reading a
-*constant*-driven wire (`wire c = 1'b1;`) at t=0, though not one reading a
-wire driven from a declaration-initialized register (`wire b = a;`). The
-LRM doesn't order these; veriforge treats every continuous assign's t=0
-value the same (no event). Not a veriforge bug -- do not replicate.
-Icarus also leaves a wire's continuous assign unevaluated while all its
+A *constant*-driven wire (`wire c = 1'b1;`, and its continuous fan-out)
+wakes an `always @*` reading it at t=0, as in Icarus, since 2026-12-20
+(`scheduler.constant_driven_signals`; it was left x, ivtest pr2986528). The
+LRM doesn't order a t=0 net update against a block starting to wait, so
+either is conforming; this used to be recorded as "do not replicate". A
+wire driven from a declaration-initialized register (`wire b = a;`) still
+doesn't wake one (Icarus -g2012 doesn't either). Icarus also leaves a wire's continuous assign unevaluated while all its
 operands are x, so `assign w = {59'b0, ~r ~^ i};` (r never written) only
 changes there when the vector-0 drive of `i` arrives, waking a reader;
 veriforge already settled w to `{59'b0, x}` before t=0 and the drive

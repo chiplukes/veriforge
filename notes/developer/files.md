@@ -336,6 +336,8 @@ tests/
 │   ├── test_gate_primitives.py    # Gate primitives on every engine: arrays, delays, tri-state, pulls, force/release, round trip
 │   ├── test_drive_strengths.py    # Drive strengths on every engine: resolution vs Icarus, %v, supply/tri0/tri1, ports, keeper, `unconnected_drive, $sformat
 │   ├── test_force_nets.py         # force/release/$deposit of nets and net reads in the step their inputs change, every engine
+│   ├── test_constant_arithmetic.py # $clog2 of signed negative constants, === in parameters, $countbits with signal control bits, every engine
+│   ├── test_constant_net_wakeup.py # a constant-driven net wakes its combinational readers at time 0 (run() and settle()), every engine
 │   ├── test_udp_primitives.py     # UDPs on every engine: combinational/sequential tables, edges, initial, delays, by-name terminals, round trip
 │   ├── test_event_wait_timing.py  # In-body @/wait/@(ev) resume before the NBA region on every engine (Icarus-checked, 72-bit, memory)
 │   ├── test_automatic_subprograms.py  # Automatic task/function storage: per-call storage of a timed task, per-call local defaults, @(m[j]) armed values (Icarus-checked, 72-bit)

@@ -165,6 +165,17 @@ def test_countbits(engine):
         assert int(sim.read("c1")) == 0
 
 
-def test_countbits_needs_constant_controls():
-    with pytest.raises(ValueError, match="countbits"):
-        _sim("module t(input [7:0] a, input c, output [3:0] y); assign y = $countbits(a, c); endmodule", "reference")
+@pytest.mark.parametrize("engine", ENGINES)
+def test_countbits_with_a_signal_control(engine: str) -> None:
+    # (It raised until 2026-12-20: the control is compared as it is; ivtest sf_countbits.)
+    sim = _sim("module t(input [7:0] a, input c, output [3:0] y); assign y = $countbits(a, c); endmodule", engine)
+    sim.drive("a", 0b1011_0001)
+    sim.drive("c", 0)
+    sim.settle()
+    assert int(sim.read("y")) == 4
+    sim.drive("c", 1)
+    sim.settle()
+    assert int(sim.read("y")) == 4
+    sim.drive("a", 0b1111_0001)
+    sim.settle()
+    assert int(sim.read("y")) == 5

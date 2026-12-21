@@ -33,7 +33,7 @@ from ..event_queue import (
     timed_always_body,
 )
 from ..executor import StatementExecutor, StopExecution
-from ..scheduler import init_declaration_info
+from ..scheduler import constant_driven_signals, init_declaration_info
 from ...semantics import calls_user_function, starts_with_event_control
 from ..trace import flush_dump, start_dump
 from ..value import Value
@@ -129,6 +129,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
         "_const_c_mask",
         "_const_c_val",
         "_const_c_width",
+        "_constant_driven",
         "_continuous_procs",
         "_coro_disabled",
         "_coro_sync_names",
@@ -205,6 +206,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
         self._prev_sig_mask: list[int] = []
         self._triggered_seq: set[int] = set()
         self._pending_drives: set[int] = set()
+        self._constant_driven: list[int] = []  # (`constant_driven_signals`: woken at bootstrap)
         self._pre_initial: tuple[list[int], list[int]] | None = None  # see _fire_initial_edges
         self._initial_dirty: set[int] = set()
         self._combo_boot_changed: set[int] = set()  # (see `_fire_initial_edges`)
@@ -265,6 +267,8 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
         """Compile the module and set up the scheduler."""
         # Compile all processes
         self.compiler.compile_module(module)
+        signal_map = self.compiler.signal_map
+        self._constant_driven = [signal_map[n] for n in constant_driven_signals(module) if n in signal_map]
 
         # Create interpreter with signal storage from compiler
         self.interpreter = Interpreter(
@@ -759,7 +763,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
             self._combo_bootstrapped = True
             # (Drives before this first run() wake the combinational blocks
             # reading them -- not as edges, as before.)
-            drives = boot_drives | self._pending_drives
+            drives = boot_drives | self._pending_drives | self._constant_drives()
             self._pending_drives.clear()
             self._bootstrap_combos(drives)
 
@@ -1719,6 +1723,13 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
             raise RuntimeError(f"Delta cycle limit ({self.delta_limit}) exceeded at t={self.time}")
         interp.dirty.clear()
 
+    def _constant_drives(self) -> set[int]:
+        """The signals continuous assignments of constants drive whose value
+        isn't all x or z: the bootstrap wakes their combinational readers
+        (`scheduler.constant_driven_signals`)."""
+        names, widths = self.compiler.sig_names, self.compiler.sig_width
+        return {sid for sid in self._constant_driven if self.read_signal(names[sid]).mask != (1 << widths[sid]) - 1}
+
     def _bootstrap_combos(self, drives: Collection[int] = ()) -> None:
         """Run every `always_comb`/`always_latch` block once (IEEE 1800-2017
         9.2.2.2.2; an `always @*` waits for its first change -- it used to
@@ -2266,7 +2277,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
             self._settle_starting_values()  # (before the flag below: it checks it)
         self._combo_bootstrapped = True
         if bootstrap and not self._pending_drives:
-            self._bootstrap_combos()
+            self._bootstrap_combos(self._constant_drives())
             return
 
         if not self._pending_drives:
@@ -2278,7 +2289,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
             # included (`_settle_starting_values`, above). `drive("clk", 1);
             # settle()` used to fire `@(posedge clk)` here only.
             self._pending_drives_snapshot_now()
-        changed = set(self._pending_drives)
+        changed = set(self._pending_drives) | (self._constant_drives() if bootstrap else set())
         self._pending_drives.clear()
 
         # See the identical drain in `_run_event_loop` -- same reasoning.

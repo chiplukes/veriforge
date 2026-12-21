@@ -590,12 +590,11 @@ endmodule
 
 
 @pytest.mark.parametrize("engine", ENGINES)
-def test_64_bit_values_with_the_top_bit_set_wake_nothing_at_start(engine):
-    # (Icarus prints `1 1 ...`: it wakes a reader of a constant-driven wire
-    # at t=0 -- a known start-order difference, known_issues.md.)
+def test_64_bit_values_with_the_top_bit_set_at_start(engine):
+    # A reader of a constant-driven wire wakes once at t=0, as in Icarus.
     assert _run(_TOP_BIT_SET_AT_START, engine) == [
         "posedge r[63] at 0",
-        "0 0 2 8000000000000005 ffff000000000001 8000000000000005",
+        "1 1 2 8000000000000005 ffff000000000001 8000000000000005",
     ]
 
 

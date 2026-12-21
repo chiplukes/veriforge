@@ -36,7 +36,7 @@ from veriforge.sim.event_queue import (
     timed_always_body,
 )
 from veriforge.sim.executor import StatementExecutor, StopExecution
-from veriforge.sim.scheduler import init_declaration_info
+from veriforge.sim.scheduler import constant_driven_signals, init_declaration_info
 from veriforge.sim.trace import flush_dump, start_dump
 from veriforge.sim.value import Value
 from veriforge.sim.sv_functions import event_net_expressions, iter_nodes
@@ -366,6 +366,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
         "_codegen",
         "_combo_bootstrapped",
         "_compiler",
+        "_constant_driven",
         "_coro_disabled",
         "_coro_waits",
         "_event_nets",
@@ -403,6 +404,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
         self._codegen: CythonCodegen | None = None
         self._sim: object = None  # CompiledSim instance from generated module
         self._signal_map: dict[str, int] = {}
+        self._constant_driven: set[str] = set()  # (`constant_driven_signals`: woken at bootstrap)
         self._sig_widths: list[int] = []
         self._sig_signed: list[bool] = []
         self._mem_map: dict[str, int] = {}
@@ -487,6 +489,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
                 If provided, codegen results are cached and reused
                 when source files haven't changed.
         """
+        self._constant_driven = constant_driven_signals(module)
         # Try codegen cache: skip .pyx generation if sources unchanged
         elab_hash: str | None = None
         if source_files and get_env("NO_COMPILE_CACHE", "") != "1":
@@ -911,6 +914,17 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
                     else:
                         self._sim.mem_write(mid, k, _to_i64(elem.val), _to_i64(elem.mask))
 
+    def _mark_constant_driven(self) -> None:
+        """Mark the signals continuous assignments of constants drive (not all
+        x or z) changed, so the first pass wakes their combinational readers,
+        not as edges (`scheduler.constant_driven_signals`)."""
+        for name in self._constant_driven:
+            sid = self._signal_map.get(name)
+            if sid is not None:
+                value = self._signal_value(sid)
+                if value.mask != (1 << value.width) - 1:
+                    self._sim.mark_signal(sid)
+
     def settle(self) -> None:
         """Propagate pending external drives through combinational logic at the current time."""
         # One-time bootstrap: force every signal's dirty flag on the FIRST
@@ -965,6 +979,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
             # fan-out (port wiring) is settled into it first: a starting
             # value too, not an edge (`negedge rst_n` on a submodule's port
             # net used to fire here).
+            self._mark_constant_driven()
             self._sim.settle_conts_keep_marks()
             self._sim.snapshot()
             self._has_drive_snapshot = True
@@ -1180,6 +1195,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
         # is a starting value too: settled first, or the first step took the
         # port net's x->0 for a `negedge rst_n`. Reference doesn't.)
         if not self._combo_bootstrapped:
+            self._mark_constant_driven()
             self._sim.settle_conts_keep_marks()
         self._sim.snapshot()
         self._has_drive_snapshot = True

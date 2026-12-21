@@ -45,6 +45,7 @@ from ..semantics import (
     calls_user_function,
     comb_function_reads,
     for_loop_only_indices,
+    has_impure_call,
     iter_lhs_indices,
     starts_with_event_control,
 )
@@ -228,6 +229,7 @@ class Scheduler:  # cm:9a7f2c
         "_combo_bootstrapped",
         "_combo_proc_set",
         "_combo_procs",
+        "_constant_driven",
         "_continuous_procs",
         "_disabled",
         "_edge_changed",
@@ -311,6 +313,7 @@ class Scheduler:  # cm:9a7f2c
         # Pending external drives: names of signals written by drive_signal()
         # since the last settle() or run() call.
         self._pending_drives: set[str] = set()
+        self._constant_driven: set[str] = set()  # (`constant_driven_signals`: woken at bootstrap)
         # Signal state captured just before the first pending drive — used by
         # settle() as the "previous" snapshot for edge detection.
         self._settle_snapshot: dict[str, Value] = {}
@@ -515,6 +518,7 @@ class Scheduler:  # cm:9a7f2c
         self.ctx._struct_types.update(struct_signal_map)
 
         # Create continuous assign processes
+        self._constant_driven = constant_driven_signals(module)
         for assign in module.continuous_assigns:
             sens = _collect_reads(assign.rhs)
             proc = ContinuousProcess(assign, sens)
@@ -674,7 +678,7 @@ class Scheduler:  # cm:9a7f2c
         bootstrapping = not self._combo_bootstrapped
         drives: set[str] = set()
         if bootstrapping:
-            drives = set(self._pending_drives)
+            drives = set(self._pending_drives) | self._constant_drives()
             self._pending_drives.clear()
             if drives:
                 for _ in range(self.delta_limit):
@@ -1576,7 +1580,7 @@ class Scheduler:  # cm:9a7f2c
                         if not self._run_dirty_continuous_assigns(pre_dirty):
                             break
                     boot_dirty = pre_dirty  # (for the drive pass: already propagated)
-                self._bootstrap_combos("settle() bootstrap")
+                self._bootstrap_combos("settle() bootstrap", drives=self._constant_drives())
 
         if not self._pending_drives:
             return
@@ -1624,6 +1628,17 @@ class Scheduler:  # cm:9a7f2c
 
         # Update snapshot so the next run()/edge detection starts from settled state.
         self._last_run_signals = self._snapshot_signals()
+
+    def _constant_drives(self) -> set[str]:
+        """The signals continuous assignments of constants drive whose value
+        isn't all x or z: the bootstrap wakes their combinational readers
+        (`constant_driven_signals`)."""
+        out: set[str] = set()
+        for name in self._constant_driven:
+            value = self.ctx._signals.get(name)
+            if value is not None and value.mask != (1 << value.width) - 1:
+                out.add(name)
+        return out
 
     def _bootstrap_combos(self, where: str = "bootstrap", drives: Collection[str] = ()) -> None:
         """Run every `always_comb`/`always_latch` block once (IEEE 1800-2017
@@ -1718,6 +1733,36 @@ def _has_timing(stmt) -> bool:  # noqa: PLR0911
     if stype in (WhileLoop, RepeatLoop, ForeverLoop):
         return _has_timing(stmt.body)
     return False
+
+
+# cm:b4e7a2
+def constant_driven_signals(module: Module) -> set[str]:
+    """The signals a continuous assignment of a constant drives at time 0
+    (``wire w = 8'h5;``, ``assign p = P;``: its right side reads only
+    parameters), and those that read them through other continuous
+    assignments (``assign b = w + 1;``). Every engine's bootstrap wakes the
+    combinational blocks reading those whose value isn't all x or z, as
+    the drives before the first run do: Icarus wakes an ``always @*`` or
+    ``always @(w)`` on the net's first value, x to 5 (not an edge one).
+    They were already settled before the blocks waited, so ``always @* o =
+    w % 3;`` left o x on every engine (ivtest pr2986528). A variable's
+    initializer is left alone: Icarus wakes on it under -g2005, not -g2012."""
+    params = {p.name for p in module.parameters}
+    readers: dict[str, list[ContinuousAssign]] = {}
+    out: set[str] = set()
+    for assign in module.continuous_assigns:
+        reads = _collect_reads(assign.rhs)
+        if reads <= params and not has_impure_call(assign.rhs):
+            out |= _lhs_base_names(assign.lhs)
+        for name in reads - params:
+            readers.setdefault(name, []).append(assign)
+    frontier = list(out)
+    while frontier:
+        for assign in readers.get(frontier.pop(), ()):
+            for name in _lhs_base_names(assign.lhs) - out:
+                out.add(name)
+                frontier.append(name)
+    return out
 
 
 def init_declaration_info(ctx: EvalContext, module: Module) -> None:

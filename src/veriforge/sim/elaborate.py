@@ -3017,6 +3017,11 @@ _BINARY_OPS: dict[str, object] = {
     "%": lambda a, b: const_mod(a, b) if b else 0,
     "==": lambda a, b: int(a == b),
     "!=": lambda a, b: int(a != b),
+    # (Of known values (an x or z operand isn't an integer): as `==`; they
+    # were unsupported, leaving `parameter P = 6'sb111000 === 4'sb1000` x;
+    # ivtest signed_equality.)
+    "===": lambda a, b: int(a == b),
+    "!==": lambda a, b: int(a != b),
     "<": lambda a, b: int(a < b),
     ">": lambda a, b: int(a > b),
     "<=": lambda a, b: int(a <= b),

@@ -3375,6 +3375,11 @@ class _GenSectionsMixin(_GenWideSectionsMixin):
         lines.extend(
             [
                 "",
+                # (A constant continuous assignment's target: its readers
+                # wake at the first pass; `CompiledScheduler._mark_constant_driven`.)
+                "    cpdef void mark_signal(self, int sid):",
+                "        mark_dirty(&self.ctx, sid)",
+                "",
                 "    cpdef void mark_all_dirty(self):",
                 "        cdef int i",
                 "        for i in range(N_SIGS):",
