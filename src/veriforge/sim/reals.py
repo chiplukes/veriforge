@@ -34,8 +34,8 @@ first (Icarus). ``atoreal`` (sim/strings.py) returns a double's bits.
 A ``case`` on a real expression or item becomes ``case (1'b1)`` with real
 ``==`` items (``casez``/``casex`` of a real is an error, as in the LRM).
 
-Not supported (raise ``NotImplementedError``): converting an integral
-operand wider than 64 bits.
+An integral operand wider than 64 bits converts through a 64-bit window
+of it (`_wide_itor`), correctly rounded.
 """
 
 from __future__ import annotations
@@ -409,6 +409,71 @@ def _as_signed_int(real: Expression, op: int = RTOI, width: int = 64) -> Express
     return TernaryOp(finite, converted(copy.deepcopy(real)), unknown)
 
 
+def _wide_itor(x: Expression, width: int, *, signed: bool) -> Expression:
+    """The integral *x* of *width* > 64 bits as a double, correctly rounded,
+    in Verilog the engines' 64-bit `ITOR_U` runs: a 64-bit window of it whose
+    top 9 bits hold its leading one (so at least 55 significant bits, the
+    round bit among them), every bit below the window ORed into the window's
+    bit 0 (a sticky bit), converted, then scaled by the window's exact power
+    of two. A signed negative *x* converts its magnitude, negated. (It raised
+    NotImplementedError; ivtest pr2913404.) *x* is repeated, so a function
+    call in it is refused; its x/z bits aren't read as 0 as a narrower
+    operand's are."""
+    if any(isinstance(n, FunctionCall) and not n.is_system for n in x.walk()):
+        raise NotImplementedError(f"converting a {width}-bit integer expression with a function call to real")
+
+    def lit(value: int) -> Literal:
+        return Literal(value, width=width, original_text=f"{width}'h{value:x}")
+
+    def unsigned(v: Expression) -> Expression:
+        out: Expression = FunctionCall(REAL_FUNC, [_lit32(ITOR_U), WidthCast(_lit32(64), copy.deepcopy(v)), _lit32(64)])
+        for shift in range(width % 8 or 8, width - 63, 8):
+            window = BinaryOp(
+                "|",
+                WidthCast(_lit32(64), BinaryOp(">>", copy.deepcopy(v), _lit32(shift))),
+                UnaryOp("|", BinaryOp("&", copy.deepcopy(v), lit((1 << shift) - 1))),
+            )
+            converted = FunctionCall(REAL_FUNC, [_lit32(ITOR_U), window, _lit32(64)])
+            scaled = _call(MUL, converted, _lit64(to_bits(2.0**shift)))
+            top = BinaryOp("!=", BinaryOp(">>", copy.deepcopy(v), _lit32(shift + 55)), lit(0))
+            out = TernaryOp(top, scaled, out)
+        return out
+
+    if not signed:
+        return unsigned(x)
+    negative = BinaryOp("!=", BinaryOp(">>", copy.deepcopy(x), _lit32(width - 1)), lit(0))
+    magnitude = WidthCast(_lit32(width), UnaryOp("-", copy.deepcopy(x)))
+    return TernaryOp(negative, _neg(unsigned(magnitude)), unsigned(x))
+
+
+def _wide_rtoi(real: Expression, width: int) -> Expression:
+    """The double *real* as a signed integer of *width* > 64 bits: one of
+    magnitude 2**63 or more is an integer, scaled down exactly by a power of
+    two into `RTOI`'s 64-bit range, converted and shifted back (`<<<`); a
+    smaller one rounds as before. x for an infinity or NaN. (It was rounded
+    as a 64-bit value, so `r = 2.0**64; u65 = r;` gave 0; ivtest pr2913404.)"""
+
+    def extended(value: Expression) -> Expression:
+        # Sign-extended by a concatenation, so the result is *width* bits
+        # whatever the context (a `WidthCast` becomes a >64-bit function
+        # argument the compiled engine can't bind).
+        zero = Literal(0, width=64, base="d", signed=True, original_text="64'sd0")
+        negative = BinaryOp("<", _as_signed_int(copy.deepcopy(value)), zero)
+        return Concatenation([Replication(_lit32(width - 64), negative), _as_signed_int(value)])
+
+    magnitude = BinaryOp("&", copy.deepcopy(real), _lit64(_SIGN - 1))
+    out = extended(copy.deepcopy(real))
+    for shift in range(8, width - 54, 8):
+        big = _call(LE, _lit64(to_bits(2.0 ** (shift + 55))), copy.deepcopy(magnitude))
+        scaled = _call(MUL, copy.deepcopy(real), _lit64(to_bits(2.0**-shift)))
+        out = TernaryOp(big, BinaryOp("<<<", extended(scaled), _lit32(shift)), out)
+    # An infinity or NaN (exponent all ones) converts to x in every bit, not
+    # to a 64-bit x shifted left.
+    non_finite = BinaryOp(">=", copy.deepcopy(magnitude), _lit64(_EXPONENT))
+    unknown = Literal("x", width=width, base="b", is_x=True, original_text=f"{width}'bx")
+    return TernaryOp(non_finite, unknown, out)
+
+
 class _Scope:
     """Which names are real (and the values of real parameters) in a module
     or a function/task body, plus the width/signedness lookups `itor` needs."""
@@ -465,8 +530,6 @@ class _Lowerer:
         if is_real:
             return out
         width = expr_width(e, lambda n: self.scope.widths.get(n, 32), self.scope.env)
-        if width > 64:  # noqa: PLR2004
-            raise NotImplementedError(f"converting a {width}-bit integer to real (at most 64 bits are supported)")
         signed = self._signed(e)
         if isinstance(out, Identifier) and not out.hierarchy and out.name in self.scope.xz_params:
             out = self.scope.xz_params[out.name]
@@ -476,16 +539,27 @@ class _Lowerer:
         if _is_lit(out):
             value = to_bits(int_to_real(_lit_int(out), 0, width, signed=signed))
             return _lit64(value)
+        if width > 64:  # noqa: PLR2004
+            return _wide_itor(out, width, signed=signed)
         return FunctionCall(REAL_FUNC, [_lit32(ITOR_S if signed else ITOR_U), out, _lit32(width)])
 
-    def integral(self, e: Expression) -> Expression:
-        """*e* in an integral context (a real rounds)."""
+    def integral(self, e: Expression, width: int = 64) -> Expression:
+        """*e* in an integral context (a real rounds; for a target of *width*
+        bits, wider than 64: `_wide_rtoi`)."""
         out, is_real = self.lower(e)
-        return _as_signed_int(out) if is_real else out
+        if not is_real:
+            return out
+        return _wide_rtoi(out, width) if width > 64 else _as_signed_int(out)  # noqa: PLR2004
 
     def condition(self, e: Expression) -> Expression:
         out, is_real = self.lower(e)
         return _truth(out) if is_real else out
+
+    def _width(self, e: Expression) -> int:
+        try:
+            return expr_width(e, lambda n: self.scope.widths.get(n, 32), self.scope.env)
+        except Exception:  # noqa: BLE001 -- unusual target: as 64 bits
+            return 64
 
     def _signed(self, e: Expression) -> bool:
         try:
@@ -727,7 +801,7 @@ class _Lowerer:
     def statement(self, obj: object) -> None:  # noqa: PLR0912
         if isinstance(obj, (BlockingAssign, NonblockingAssign, ContinuousAssign)):
             real_target = self.is_real_target(obj.lhs)
-            obj.rhs = self.real(obj.rhs) if real_target else self.integral(obj.rhs)
+            obj.rhs = self.real(obj.rhs) if real_target else self.integral(obj.rhs, self._width(obj.lhs))
             obj.lhs = self.target(obj.lhs)
             return
         if isinstance(obj, SystemTaskCall):
@@ -1077,7 +1151,11 @@ def _lower_decl(decl: Variable, lowerer: _Lowerer) -> None:
     real = _is_real_kind(decl)
     _lower_range(decl.width, lowerer)
     if decl.initial_value is not None:
-        decl.initial_value = lowerer.real(decl.initial_value) if real else lowerer.integral(decl.initial_value)
+        decl.initial_value = (
+            lowerer.real(decl.initial_value)
+            if real
+            else lowerer.integral(decl.initial_value, _width_of_decl(decl, lowerer.scope.env))
+        )
     if real:
         decl.kind = VariableKind.REG
         decl.width = _range64()

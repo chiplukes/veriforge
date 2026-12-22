@@ -343,6 +343,9 @@ tests/
 │   ├── test_specparams.py         # specparams (module level and in specify blocks) as local parameters, every engine; a parameter assigned one is an error
 │   ├── test_task_output_conversions.py # task outputs converted as assignments (real/integral, sign extension, 2-state), every engine
 │   ├── test_unknown_select_bounds.py # range selects with an x/z bound read x and write nothing, every engine
+│   ├── test_readmem_diagnostics.py # readmem/writemem file-name, address and file-character errors (Icarus's messages) and $readmempath, every engine
+│   ├── test_referenced_roots.py   # a hierarchical name into another top-level module (instantiated alongside the top), every engine
+│   ├── test_wide_real_conversions.py # integral values wider than 64 bits to and from real, correctly rounded, every engine
 │   ├── test_udp_primitives.py     # UDPs on every engine: combinational/sequential tables, edges, initial, delays, by-name terminals, round trip
 │   ├── test_event_wait_timing.py  # In-body @/wait/@(ev) resume before the NBA region on every engine (Icarus-checked, 72-bit, memory)
 │   ├── test_automatic_subprograms.py  # Automatic task/function storage: per-call storage of a timed task, per-call local defaults, @(m[j]) armed values (Icarus-checked, 72-bit)

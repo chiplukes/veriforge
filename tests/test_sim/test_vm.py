@@ -1691,11 +1691,11 @@ class TestReadmem:
         assert sim.read("out") == 0xAA
 
     def test_readmemh_missing_file(self, engine):
-        """$readmemh with missing file should raise FileNotFoundError."""
+        """$readmemh with a missing file prints Icarus's warning and goes on."""
         m = _make_readmemh_module("nonexistent_file.hex")
         sim = Simulator(m, engine=engine)
-        with pytest.raises(FileNotFoundError):
-            sim.run(lambda s: s.drive("addr", Value(0, width=2)), max_time=0)
+        sim.run(lambda s: s.drive("addr", Value(0, width=2)), max_time=0)
+        assert sim.display_output == ["WARNING: $readmemh: Unable to open nonexistent_file.hex for reading."]
 
 
 # ── TernaryOp x-condition merge Tests ────────────────────────────────

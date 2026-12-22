@@ -326,7 +326,6 @@ def test_unsupported_and_illegal_uses():
     for body, error in (
         ("real r; reg [3:0] b; initial b = r[1];", TypeError),
         ("real r; reg [3:0] b; initial b = r & 1;", TypeError),
-        ("real r; reg [99:0] w; initial r = w;", NotImplementedError),
         ("real r; reg b; initial casez (r) 1.0: b = 1; endcase", NotImplementedError),  # (`case`: supported)
     ):
         design = _design(f"module t;\n  {body}\nendmodule\n")

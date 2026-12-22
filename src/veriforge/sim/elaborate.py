@@ -2684,6 +2684,45 @@ def _resolve_top_references(module: Module) -> None:
             strip(node)
 
 
+# cm:6a1d97
+def instantiate_referenced_roots(module: Module, design: Design | None) -> None:
+    """Add to *module* (the simulation's top) an instance named after each
+    other top-level module of *design* (one nothing instantiates) that a
+    hierarchical name in it starts with -- `other_main.passed;`, `z.delay;`
+    -- and in those, transitively: a hierarchical name may start at any root
+    (IEEE 1800-2017 23.3.1), and the root's own processes run too, as in
+    Icarus, which elaborates every root. A local name of the same spelling
+    comes first. (Such a call was an unresolved-task error; ivtest
+    mhead_task, pr2076425.) Only references in the roots themselves count,
+    not in their instances' modules. Nothing when *module* is itself
+    instantiated somewhere: a root then contains it, and instantiating the
+    root inside it would recurse."""
+    if design is None:
+        return
+    instantiated = {n.module_name for m in design.modules for n in m.walk() if isinstance(n, Instance)}
+    if module.name in instantiated:
+        return
+    roots = {m.name: m for m in design.modules if m.name not in instantiated and m.name != module.name}
+    local = {i.instance_name for i in module.instances} | {
+        d.name for d in [*module.ports, *module.nets, *module.variables, *module.tasks, *module.functions]
+    }
+    added: set[str] = set()
+    pending = [module]
+    while pending:
+        scope = pending.pop()
+        for node in _hierarchy_references(scope):
+            if isinstance(node, Identifier):
+                first = node.hierarchy[0] if node.hierarchy else None
+            else:
+                name = node.task_name if isinstance(node, TaskEnable) else node.name
+                first = name.split(".", 1)[0] if "." in name else None
+            first = first.split("[", 1)[0] if first else None
+            if first in roots and first not in added and first not in local:
+                added.add(first)
+                module.instances.append(Instance(first, first, loc=getattr(node, "loc", None)))
+                pending.append(roots[first])
+
+
 def _validate_hierarchical_calls(module: Module) -> None:
     functions = {func.name for func in module.functions}
     tasks = {task.name for task in module.tasks}
@@ -3341,6 +3380,8 @@ def _eval_const_expr(expr: Expression, env: dict[str, int | str]) -> int | str:
                         local_env.pop(v.name, None)
             for port, val in zip(func.ports, arg_vals):
                 w = widths.get(port.name)
+                if isinstance(val, str) and port.data_type != "string":
+                    val = _const_string_bits(val)  # (`"FOO"` into `input [23:0]`; ~ of it crashed: ivtest br_gh345)
                 if isinstance(val, int) and w is not None:
                     val &= (1 << w) - 1  # (an argument is assigned to its input port)
                     if port.signed and val >> (w - 1):

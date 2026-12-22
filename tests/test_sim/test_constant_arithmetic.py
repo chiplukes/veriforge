@@ -84,3 +84,26 @@ def test_case_equality_in_parameters(engine: str) -> None:
 @pytest.mark.parametrize("engine", ENGINES)
 def test_countbits_with_signal_control_bits(engine: str) -> None:
     assert _run(_COUNTBITS, engine) == ["1 2 1 1", "18 48", "1"]
+
+
+# A string into a constant function's integral input is its bits (2026-12-21):
+# `~` of it raised a Python TypeError (ivtest br_gh345).
+_STRINGS = """module t;
+  parameter P = "FOO";
+  function automatic [23:0] flip(input [23:0] v);
+    flip = ~v;
+  endfunction
+  function automatic [79:0] pad(input [79:0] v);
+    pad = v + 1;
+  endfunction
+  localparam [23:0] A = flip(P);
+  localparam [79:0] B = pad("HELLO");
+  localparam C = flip(P) == flip("FOO");
+  initial $display("%h %h %0d", A, B, C);
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_string_argument_of_a_constant_function(engine: str) -> None:
+    assert _run(_STRINGS, engine) == ["b9b0b0 000000000048454c4c50 1"]

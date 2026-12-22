@@ -140,7 +140,7 @@ class Interpreter:  # cm:e3f1b4
 
         # $readmemh/$readmemb task table (set by scheduler from compiler)
         # (filename, mem_id, is_hex, start, end, address base) -- see Compiler
-        self.readmem_tasks: list[tuple[str, int, bool, int | None, int | None, int | None]] = []
+        self.readmem_tasks: list[tuple[str, int, bool, int | None, int | None, int | None, str, str, str]] = []
 
         # $fopen task table (set by scheduler from compiler)
         self.fopen_tasks: list[tuple[str, str]] = []  # (filename, mode)
@@ -876,30 +876,32 @@ class Interpreter:  # cm:e3f1b4
             if op == Op.SYS_READMEM:
                 # arg1 = task_id into readmem_tasks table
                 if arg1 < len(self.readmem_tasks):
-                    filename, mid, is_hex, start, end, base = self.readmem_tasks[arg1]
+                    filename, mid, is_hex, start, end, base, task_name, mem_name, where = self.readmem_tasks[arg1]
                     if mid < len(self.mem_info):
                         ew, depth, mem_base = self.mem_info[mid]
+                        low = base or 0
+                        issue = readmem.bounds_issue(
+                            task_name, start, end, low, low + depth - 1, mem_name, f"ERROR: {where}"
+                        )
+                        if issue is not None:
+                            self.display_output.append(issue)
+                            continue
 
                         def store(slot: int, val: int, mask: int, mem_base=mem_base, depth=depth) -> None:
                             if 0 <= slot < depth:
                                 self.mem_val[mem_base + slot] = val
                                 self.mem_mask[mem_base + slot] = mask
 
+                        text, failure = readmem.read(task_name, filename, [], where)
+                        if text is None:
+                            self.display_output.append(failure)
+                            continue
                         try:
-                            with open(filename) as f:
-                                text = f.read()
-                        except FileNotFoundError:
-                            raise FileNotFoundError("VM interpreter: $readmemh/$readmemb file not found") from None
-                        readmem.load(
-                            text,
-                            is_hex=is_hex,
-                            width=ew,
-                            depth=depth,
-                            base=base or 0,
-                            start=start,
-                            end=end,
-                            store=store,
-                        )
+                            readmem.load(
+                                text, is_hex=is_hex, width=ew, depth=depth, base=low, start=start, end=end, store=store
+                            )
+                        except readmem.ReadmemError as err:
+                            self.display_output.append(f"ERROR: {where}{task_name}({filename}): {err}")
                 continue
 
             # ── Ternary merge ────────────────────────────────────

@@ -70,8 +70,10 @@ from ..evaluator import evaluate_constant
 from ..event_queue import add_edge
 from ..file_io import FILE_FUNCTIONS as _FILE_FUNCTIONS
 from ..readmem import BASE_ARG
+from ..readmem import memory_label
+from ..readmem import where as readmem_where
 from ...model.functions import unranged_return_width
-from ..sv_functions import is_two_state
+from ..sv_functions import is_two_state, iter_nodes
 from ..severity import WRITE_MARK, severity_display
 from ...semantics import range_width as _range_width
 from ...semantics import iter_lhs_indices
@@ -197,6 +199,7 @@ class Compiler:  # cm:8c1e4a
         "_mem_signals",
         "_memory_bases",
         "_param_env",
+        "_readmem_path",
         "_signal_bases",
         "_signed_memories",
         "_struct_signal_types",
@@ -255,7 +258,8 @@ class Compiler:  # cm:8c1e4a
 
         # $readmemh/$readmemb task table: (filename, mem_id, is_hex)
         # (filename, mem_id, is_hex, start, end, address base)
-        self.readmem_tasks: list[tuple[str, int, bool, int | None, int | None, int | None]] = []
+        # (file, mem id, is_hex, start, end, base, task name, memory name, message location)
+        self.readmem_tasks: list[tuple[str, int, bool, int | None, int | None, int | None, str, str, str]] = []
 
         # $fopen task table: (filename, mode) per task_id
         self.fopen_tasks: list[tuple[str, str]] = []
@@ -456,6 +460,11 @@ class Compiler:  # cm:8c1e4a
         self._func_call_depth: int = 0
         self._inlining: set[str] = set()
         self._signed_memories = signed_memory_names(module)
+        # (`$readmempath`'s search path is the reference executor's: with one
+        # in the design, every readmem runs there.)
+        self._readmem_path = any(
+            isinstance(n, SystemTaskCall) and n.task_name == "$readmempath" for n in iter_nodes(module, set())
+        )
         self._register_signals(module)
         self._compile_continuous_assigns(module)
         self._compile_always_blocks(module)
@@ -2708,11 +2717,18 @@ class Compiler:  # cm:8c1e4a
             program.append(instr(Op.SYS_FINISH))
             return False
 
+        if name == "$readmempath" or (name in ("$readmemh", "$readmemb") and getattr(self, "_readmem_path", False)):
+            raise NeedsReference(f"VM bytecode compiler: {name} runs on the reference executor")
+
         if name in ("$readmemh", "$readmemb"):
             if len(task.arguments) >= 2:
                 filename_expr = task.arguments[0]
                 mem_expr = task.arguments[1]
-                if isinstance(filename_expr, StringLiteral) and isinstance(mem_expr, Identifier):
+                if not isinstance(filename_expr, StringLiteral):
+                    # (A register's name, checked as it runs: on the reference
+                    # executor. It was skipped.)
+                    raise NeedsReference(f"VM bytecode compiler: {name} of a register runs on the reference executor")
+                if isinstance(mem_expr, Identifier):
                     if self._is_memory(self._resolve_id_name(mem_expr)):
                         mid = self.mem_map[self._resolve_id_name(mem_expr)]
                         is_hex = name == "$readmemh"
@@ -2729,7 +2745,8 @@ class Compiler:  # cm:8c1e4a
                                 raise NotImplementedError(f"{name}: the vm engine needs constant address arguments")
                             addrs.append(value)
                         task_id = len(self.readmem_tasks)
-                        self.readmem_tasks.append((filename_expr.value, mid, is_hex, *addrs))
+                        where = (name, memory_label(task, self._resolve_id_name(mem_expr)), readmem_where(task.loc))
+                        self.readmem_tasks.append((filename_expr.value, mid, is_hex, *addrs, *where))
                         program.append(instr(Op.SYS_READMEM, task_id))
             return False
 

@@ -205,9 +205,11 @@ engines agree, but these are still wrong on reference itself:
   read x or did nothing before): `$cast`,
   `$typename`, `$bitstoshortreal`/`$shortrealtobits`, `$fmonitor`,
   `$dumpports` (sv-tests 6.24, 20.5, 20.6, 21.7), and Icarus' own
-  `$readmempath` (pr2509349a/b), `$countdrivers` (countdrivers1-5), the
+  `$countdrivers` (countdrivers1-5), the
   stochastic queue tasks `$q_initialize`/`$q_add`/... (queue, queue_stat).
-  (`$simtime` and `$swriteb`/`o`/`h` are supported since 2026-12-16;
+  (`$readmempath` is supported since 2026-12-21, pr2509349a; pr2509349b's
+  gold indents a warning's second line under Icarus's `./ivltests/` path.
+  `$simtime` and `$swriteb`/`o`/`h` are supported since 2026-12-16;
   `$fread`, Icarus' `$abs`/`$min`/`$max`/`$abstime`/`$sizeof`/`$is_signed`/
   `$ivlh_to_unsigned`/`$deposit` and Verilog-AMS `abs`/`sqrt`/... since
   2026-12-18, `test_icarus_system_functions.py`.) `$deposit` to a net (its
@@ -239,6 +241,17 @@ engines agree, but these are still wrong on reference itself:
   the opcode enum, so removing an opcode renumbers the later ones).
 - A NaN result is always the canonical `7ff8...` (`reals.CANONICAL_NAN`);
   Icarus keeps the hardware's sign (`$sqrt(-1.0)` is `fff8...`).
+- Readmem/writemem errors (fixed 2026-12-21, `sim/readmem.py`,
+  `tests/test_sim/test_readmem_diagnostics.py`): a file name held in a
+  register is read (it was skipped); an invalid file character, a start or
+  finish address outside the memory and an unusable file name print
+  Icarus's `ERROR:`/`WARNING:` lines and stop (a Python ValueError, a
+  partial load, or nothing before). Still missing: Icarus's warnings for a
+  real address argument and for too many or too few words in the file.
+  readmem-error/writemem-error still differ from their gold files only in
+  the `./ivltests/` path Icarus prints. A missing file prints Icarus's
+  `Unable to open ... for reading.` warning and loads nothing (it raised
+  FileNotFoundError).
 
 ### A constant division by zero is 0, not x
 
@@ -273,8 +286,12 @@ real`), and `Simulator.drive(name, 1.5)` / `read_real(name)`. Before this,
 `real r = 3.25;` stored 325: the parser also dropped a real literal's `.`.
 
 Limits (each raises rather than running wrong):
-- an integral operand wider than 64 bits converted to real
-  (`NotImplementedError`);
+- an integral operand wider than 64 bits with a function call in it,
+  converted to real (`NotImplementedError`: `_wide_itor` repeats the
+  operand; one without converts, correctly rounded, since 2026-12-21, and a
+  real into a target wider than 64 bits too, `_wide_rtoi`: pr2913404,
+  `tests/test_sim/test_wide_real_conversions.py`); its x/z bits aren't read
+  as 0 as a narrower operand's are;
 - `casez`/`casex` on a real expression (`NotImplementedError`; `case` on one
   compares every item as a real since 2026-12-17);
 - a real parameter whose value isn't constant (a constant function call, an
@@ -334,6 +351,14 @@ dropped, `.a` was unconnected, unknown/local parameter overrides and
 `defparam` were silently ignored). Still open, none of them silent in
 simulation unless noted:
 
+- **Hierarchical names into another root** (`other_top.task;`) work since
+  2026-12-21: the simulated top gets an instance of each root it (or such
+  a root, transitively) names, whose processes then run too
+  (`instantiate_referenced_roots`; mhead_task, pr2076425). A reference to a
+  root from inside an instance's module isn't followed, nor any when the
+  simulated module is itself instantiated (a root contains it). A root
+  that uses something unsupported now stops the run (real_delay's roots
+  call `$sdf_annotate`).
 - **The formatter and emitter drop DPI imports** (silent):
   `transforms/_design_builder.py`'s `_UNMODELED_MODULE_ITEMS` skips them,
   so `veriforge format --write` deletes `import "DPI-C" function ...;` from
@@ -645,8 +670,8 @@ found these; each needs its own fix:
     concat1, concat2, pr1494799, pr2428890c, br978, br_ml20150424, sysargs,
     fread). Still open: `$bits(real)` is 64 (IEEE; Icarus says 1:
     pr1771903, not copied), abstime (passes since the corpus runs an ivtest
-    test to its end, 2026-12-20), pr2913404 (a 65-bit integer converted to real: not
-    supported, above); clog2's `-(2**31)` is fixed 2026-12-20 (the next
+    test to its end, 2026-12-20), pr2913404 (a 65-bit integer converted to real: fixed
+    2026-12-21, above); clog2's `-(2**31)` is fixed 2026-12-20 (the next
     section); constfunc12's and implicit_cast7/9/10's x and z
     arguments, 2-state parameters and ports are fixed 2026-12-19,
     `test_constant_values.py`; implicit_cast13 needs `wire bit`/`wire real`

@@ -23,13 +23,89 @@ whatever the declared direction (1364-2005; Icarus agrees).
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Callable, Iterator
+from typing import TYPE_CHECKING
+
+from veriforge.model.statements import SystemTaskCall
+
+if TYPE_CHECKING:
+    from veriforge.model.design import Module
 
 #: Index of the internal address-base argument added by `lower_memory_bases`.
 BASE_ARG = 4
 
 _COMMENTS = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
+_HEX_DIGITS = "0123456789abcdefABCDEF"
+
+
+class ReadmemError(ValueError):
+    """A readmem file's invalid character (`load` stores the words before
+    it); Icarus reports ``Invalid input character: u`` and stops loading.
+    (A Python ``ValueError`` escaped: ivtest readmem-error.)"""
+
+    def __init__(self, char: str) -> None:
+        super().__init__(f"Invalid input character: {char}")
+        self.char = char
+
+
+#: A readmem/writemem call's top-module name, for its messages' memory
+#: names (`mark_memory_scope`).
+MEMORY_SCOPE_ATTR = "__vf_memory_scope"
+_TASKS = frozenset({"$readmemh", "$readmemb", "$writememh", "$writememb"})
+
+
+def mark_memory_scope(module: Module) -> None:
+    """Record the (flattened) top *module*'s name on its readmem/writemem
+    calls: Icarus's messages name a memory from the top, ``t.m[0:3]``."""
+    from .sv_functions import iter_nodes  # noqa: PLC0415
+
+    for node in iter_nodes(module, set()):
+        if isinstance(node, SystemTaskCall) and node.task_name in _TASKS:
+            node.attributes[MEMORY_SCOPE_ATTR] = module.name
+
+
+def memory_label(task: SystemTaskCall, name: str) -> str:
+    """*name* (a flattened memory name) as the task's messages show it."""
+    scope = task.attributes.get(MEMORY_SCOPE_ATTR)
+    return f"{scope}.{name}" if scope else name
+
+
+def where(loc: object) -> str:
+    """``file.v:12: ``, a message's location prefix (empty without one)."""
+    file, line = getattr(loc, "file", None), getattr(loc, "line", None)
+    return f"{os.path.basename(file)}:{line}: " if file and line else ""
+
+
+def file_name_issues(task_name: str, text: str | None, kind: str, prefix: str) -> list[str]:
+    """Icarus's warnings for a readmem/writemem file name argument that
+    isn't a usable string -- *text* None: its value has x/z bits (*kind*:
+    ``vpiReg``, ``vpiIntegerVar``); or it has a non-printable character --
+    the task then does nothing. Empty for a good name. *prefix*:
+    ``WARNING: file.v:12: ``."""
+    if text is None:
+        return [f"{prefix}{task_name}'s file name argument ({kind}) is not a valid string."]
+    if all(32 <= ord(c) < 127 for c in text):  # noqa: PLR2004
+        return []
+    shown = "".join(c if 32 <= ord(c) < 127 else f"\\{ord(c):03o}" for c in text)  # noqa: PLR2004
+    return [
+        f"{prefix}{task_name}'s file name argument contains non-printable characters.",
+        f'{" " * len(prefix)}"{shown}"',
+    ]
+
+
+def bounds_issue(  # noqa: PLR0913
+    task_name: str, start: int | None, end: int | None, low: int, high: int, memory: str, prefix: str
+) -> str | None:
+    """Icarus's error for a start or finish address outside the memory's
+    addresses *low*..*high* (the task then does nothing; it used to load or
+    write the part inside): ``ERROR: file.v:12: $readmemb: Start address -1
+    is out of bounds for memory 'array[0:7]'!``. None when both are in."""
+    for label, addr in (("Start", start), ("Finish", end)):
+        if addr is not None and not low <= addr <= high:
+            return f"{prefix}{task_name}: {label} address {addr} is out of bounds for memory '{memory}[{low}:{high}]'!"
+    return None
 
 
 def _tokens(text: str) -> Iterator[str]:
@@ -48,8 +124,9 @@ def _word(token: str, is_hex: bool, width: int) -> tuple[int, int]:
         if ch in "xXzZ?":
             mask |= (1 << bits) - 1
             continue
-        digit = int(ch, 16 if is_hex else 2)  # ValueError for a bad digit
-        val |= digit
+        if ch not in (_HEX_DIGITS if is_hex else "01"):
+            raise ReadmemError(ch)
+        val |= int(ch, 16)
     full = (1 << width) - 1
     # A short word is zero-extended, x digits included (Icarus: `x` into
     # 8 bits is `0x`, not `xx`).
@@ -87,6 +164,28 @@ def load(
         val, mask = _word(token, is_hex, width)
         store(addr - base, val, mask)
         addr += step
+
+
+def find(filename: str, path: list[str]) -> str:
+    """The readmem file *filename*: a relative one in the first of
+    `$readmempath`'s directories *path* that holds it, else as given."""
+    if not os.path.isabs(filename):
+        for directory in path:
+            candidate = os.path.join(directory, filename)
+            if os.path.isfile(candidate):
+                return candidate
+    return filename
+
+
+def read(task_name: str, filename: str, path: list[str], where: str) -> tuple[str | None, str | None]:
+    """The text of readmem file *filename* (searched as `find` does) and
+    None, or None and Icarus's warning when it can't be opened (the task
+    then does nothing; it raised FileNotFoundError)."""
+    try:
+        with open(find(filename, path)) as f:
+            return f.read(), None
+    except OSError:
+        return None, f"WARNING: {where}{task_name}: Unable to open {filename} for reading."
 
 
 # cm:2b8f4a

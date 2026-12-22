@@ -443,11 +443,13 @@ class TestReadmem:
 
     @pytest.mark.parametrize("engine", ENGINES)
     def test_readmemh_missing_file(self, engine):
-        """$readmemh with missing file raises FileNotFoundError."""
+        """$readmemh with a missing file prints Icarus's warning and loads
+        nothing (it raised FileNotFoundError)."""
         m = _make_readmemh_module("nonexistent_file.hex")
         sim = Simulator(m, engine=engine)
-        with pytest.raises(FileNotFoundError):
-            sim.run(lambda s: None, max_time=0)
+        sim.run(lambda s: None, max_time=0)
+        assert sim.display_output == ["WARNING: $readmemh: Unable to open nonexistent_file.hex for reading."]
+        assert sim.read("out").mask != 0  # (nothing loaded: x)
 
     @pytest.mark.parametrize("engine", ENGINES)
     def test_readmemh_multiple_tokens_per_line(self, tmp_path, engine):

@@ -23,6 +23,7 @@ from veriforge.model.ports import PortDirection
 from .elaborate import (
     FINAL_SCOPE_ATTR,
     hoist_scoped_parameters,
+    instantiate_referenced_roots,
     reject_specparam_parameters,
     mark_comb_function_reads,
     resolve_builtin_type_parameters,
@@ -66,6 +67,7 @@ from .event_conditions import lower_event_conditions, lower_implicit_event_contr
 from .jumps import lower_assertions, lower_jumps, lower_unique_priority
 from .timed_tasks import inline_timed_tasks
 from .task_outputs import lower_task_output_conversions
+from .readmem import mark_memory_scope
 from .expr_assign import lower_expression_assignments
 from .implication import lower_logical_implications
 from .interfaces import lower_interfaces
@@ -375,6 +377,7 @@ class Simulator:  # cm:a5c8f4
             declare_implicit_nets(each)  # (after resolve_sv_imports: package names are declared)
             lower_parameter_arrays(each)  # (before lower_struct_array_fields: `A[i].f` of a parameter)
             lower_struct_array_fields(each)
+        instantiate_referenced_roots(module, design)  # (`other_top.task;`: before flattening)
         # Flatten hierarchy if instances, generate blocks or defparams are present
         # (`defparam c = 2'd2;` of its own parameter; ivtest param-width)
         if module.generate_blocks or module.instances or module.defparams:
@@ -449,6 +452,7 @@ class Simulator:  # cm:a5c8f4
         for conflict in self.driver_conflicts:
             _log.warning("Module '%s': %s", module.name, conflict.message())
         lower_display_args(module, strengths)  # before lower_width_casts: needs WidthCast signedness
+        mark_memory_scope(module)  # (readmem messages name a memory from the top, as Icarus)
         propagate_net_reads(module)  # (after lower_display_args: `%v` reads strength nets; makes WidthCasts)
         lower_width_casts(module)
         lower_two_state(module)

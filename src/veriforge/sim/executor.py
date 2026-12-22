@@ -11,6 +11,7 @@ matching (single pointer compare, no MRO walk).
 from __future__ import annotations
 
 import logging
+import os
 from collections.abc import Generator
 from typing import TYPE_CHECKING
 
@@ -51,7 +52,7 @@ from .evaluator import (
     ExpressionEvaluator,
     _expr_self_width,
     _expr_signed,
-    _string_arg,
+    _value_text,
     _resolve_struct_write_target,
     _write_whole_memory,
 )
@@ -205,6 +206,7 @@ class StatementExecutor:  # cm:c2f9a1
         "loop_limit",
         "nba_queue",
         "plusargs",
+        "readmem_path",
         "time",
     )
 
@@ -242,6 +244,8 @@ class StatementExecutor:  # cm:c2f9a1
         self.plusargs: list[str] = []
         # $fopen's files (sim/file_io.py).
         self.files = FileTable()
+        # `$readmempath`'s directories, searched for a relative readmem file.
+        self.readmem_path: list[str] = []
         # Cross-process `disable` (`_request_disable`): the named blocks (and
         # inlined timed tasks) each coroutine started by `process_coroutine`
         # is inside, innermost last, by its scheduler key; the list of the one
@@ -1465,6 +1469,10 @@ class StatementExecutor:  # cm:c2f9a1
             self._exec_readmem(task, ctx, is_hex=(name == "$readmemh"))
             return
 
+        if name == "$readmempath":
+            self._exec_readmempath(task, ctx)
+            return
+
         if name in ("$writememh", "$writememb"):
             self._exec_writemem(task, ctx, is_hex=(name == "$writememh"))
             return
@@ -1561,17 +1569,14 @@ class StatementExecutor:  # cm:c2f9a1
 
     def _exec_readmem(self, task: SystemTaskCall, ctx: EvalContext, *, is_hex: bool) -> None:
         """Execute $readmemh or $readmemb: load file contents into a memory array."""
-        from veriforge.model.expressions import StringLiteral  # noqa: PLC0415
-
         if len(task.arguments) < 2:  # noqa: PLR2004
             return
-        fname_expr = task.arguments[0]
         mem_expr = task.arguments[1]
-        if not isinstance(fname_expr, StringLiteral):
-            return
         if not isinstance(mem_expr, Identifier):
             return
-        filename = fname_expr.value
+        filename = self._memory_file_name(task, ctx)  # (a register's too: it was skipped)
+        if filename is None:
+            return
         mem_name = mem_expr.name
         if mem_expr.hierarchy:
             mem_name = ".".join(mem_expr.hierarchy) + "." + mem_name
@@ -1596,28 +1601,98 @@ class StatementExecutor:  # cm:c2f9a1
                 mem_data[slot] = Value.raw(val, elem_w, mask)
                 loaded = True
 
-        with open(filename) as f:
+        base, start, end = address_arg(readmem.BASE_ARG) or 0, address_arg(2), address_arg(3)
+        where = readmem.where(task.loc)
+        issue = readmem.bounds_issue(
+            task.task_name,
+            start,
+            end,
+            base,
+            base + len(mem_data) - 1,
+            readmem.memory_label(task, mem_name),
+            f"ERROR: {where}",
+        )
+        if issue is not None:
+            self.display_output.append(issue)
+            return
+        text, failure = readmem.read(task.task_name, filename, self.readmem_path, where)
+        if text is None:
+            self.display_output.append(failure)
+            return
+        try:
             readmem.load(
-                f.read(),
-                is_hex=is_hex,
-                width=elem_w,
-                depth=len(mem_data),
-                base=address_arg(readmem.BASE_ARG) or 0,
-                start=address_arg(2),
-                end=address_arg(3),
-                store=store,
+                text, is_hex=is_hex, width=elem_w, depth=len(mem_data), base=base, start=start, end=end, store=store
             )
+        except readmem.ReadmemError as err:
+            self.display_output.append(f"ERROR: {where}{task.task_name}({filename}): {err}")
         # Flag memory as dirty so combo blocks re-trigger
         if loaded and ctx._originals is not None and mem_name not in ctx._originals:
             ctx._originals[mem_name] = Value(0)
 
+    def _memory_file_name(self, task: SystemTaskCall, ctx: EvalContext) -> str | None:
+        """A readmem/writemem task's file name: a literal's text or a
+        register's characters; None, after Icarus's warning, for one with
+        x/z bits or a non-printable character (the task does nothing)."""
+        from veriforge.model.expressions import StringLiteral  # noqa: PLC0415
+
+        arg = task.arguments[0]
+        text: str | None
+        integer = False
+        if isinstance(arg, StringLiteral):
+            text = arg.value
+        else:
+            value = self.evaluator.eval(arg, ctx)
+            text = None if value.mask else _value_text(value)
+            integer = value.width == 32 and _expr_signed(arg, ctx)  # noqa: PLR2004
+        issues = readmem.file_name_issues(
+            task.task_name, text, "vpiIntegerVar" if integer else "vpiReg", f"WARNING: {readmem.where(task.loc)}"
+        )
+        self.display_output.extend(issues)
+        return None if issues else text
+
+    def _exec_readmempath(self, task: SystemTaskCall, ctx: EvalContext) -> None:
+        """Icarus's ``$readmempath("dir:dir2")``: the directories a relative
+        readmem file is looked for in, with Icarus's warnings for a bad
+        argument (the path is then unchanged) or path element."""
+        from veriforge.model.expressions import StringLiteral  # noqa: PLC0415
+
+        loc = task.loc
+        where = f"{os.path.basename(loc.file)}:{loc.line}: " if loc is not None and loc.file and loc.line else ""
+        prefix = f"WARNING: {where}"
+        arg = task.arguments[0] if task.arguments else None
+        if isinstance(arg, StringLiteral):
+            text = arg.value
+        else:
+            value = self.evaluator.eval(arg, ctx) if arg is not None else None
+            if value is None or value.mask:
+                self.display_output.append(f"{prefix}$readmempath's argument (vpiReg) is not a valid string.")
+                return
+            data = value.val.to_bytes((value.width + 7) // 8, "big").lstrip(b"\0")
+            text = data.decode("latin-1")
+        if any(not 32 <= ord(c) < 127 for c in text):  # noqa: PLR2004
+            shown = "".join(c if 32 <= ord(c) < 127 else f"\\{ord(c):03o}" for c in text)  # noqa: PLR2004
+            self.display_output.append(f"{prefix}$readmempath's argument contains non-printable characters.")
+            self.display_output.append(f'{" " * len(prefix)}"{shown}"')
+            return
+        self.readmem_path = []
+        for element in text.split(":"):
+            if not element:
+                continue
+            if os.path.isdir(element):
+                self.readmem_path.append(element)
+            elif os.path.exists(element):
+                self.display_output.append(f'{prefix}$readmempath\'s path element "{element}" is not a directory!')
+            else:
+                self.display_output.append(f'{prefix}$readmempath could not find directory "{element}"!')
+
     def _exec_writemem(self, task: SystemTaskCall, ctx: EvalContext, *, is_hex: bool) -> None:
         """Execute $writememh or $writememb: write a memory array's words to a file (`readmem.dump`)."""
-        args = task.arguments
-        filename = _string_arg(args[0], self.evaluator.eval(args[0], ctx)) if args else ""
         mem_expr = task.arguments[1] if len(task.arguments) > 1 else None
-        if not filename or not isinstance(mem_expr, Identifier):
+        if not isinstance(mem_expr, Identifier):
             raise ValueError(f"{task.task_name}: needs a file name and a memory")
+        filename = self._memory_file_name(task, ctx)  # (x/z bits: a warning; it raised)
+        if filename is None:
+            return
         mem_name = ".".join([*mem_expr.hierarchy, mem_expr.name]) if mem_expr.hierarchy else mem_expr.name
         if mem_name not in ctx._memory_names:
             raise ValueError(f"{task.task_name}: {mem_name!r} is not a memory")
@@ -1626,18 +1701,27 @@ class StatementExecutor:  # cm:c2f9a1
         def address_arg(index: int) -> int | None:
             if len(task.arguments) <= index:
                 return None
-            value = self.evaluator.eval(task.arguments[index], ctx)
-            return None if value.mask else value.val
+            arg = task.arguments[index]
+            value = self.evaluator.eval(arg, ctx)
+            if value.mask:
+                return None
+            return value.as_signed() if _expr_signed(arg, ctx) else value.val  # (`-1` was 4294967295)
 
-        words = [(word.val, word.mask) if word is not None else (0, (1 << elem_w) - 1) for word in mem_data]
-        text = readmem.dump(
-            words,
-            is_hex=is_hex,
-            width=elem_w,
-            base=address_arg(readmem.BASE_ARG) or 0,
-            start=address_arg(2),
-            end=address_arg(3),
+        base, start, end = address_arg(readmem.BASE_ARG) or 0, address_arg(2), address_arg(3)
+        issue = readmem.bounds_issue(
+            task.task_name,
+            start,
+            end,
+            base,
+            base + len(mem_data) - 1,
+            readmem.memory_label(task, mem_name),
+            f"ERROR: {readmem.where(task.loc)}",
         )
+        if issue is not None:
+            self.display_output.append(issue)
+            return
+        words = [(word.val, word.mask) if word is not None else (0, (1 << elem_w) - 1) for word in mem_data]
+        text = readmem.dump(words, is_hex=is_hex, width=elem_w, base=base, start=start, end=end)
         with open(filename, "w") as f:
             f.write(text)
 
