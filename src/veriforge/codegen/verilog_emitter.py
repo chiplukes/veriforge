@@ -330,6 +330,9 @@ def _emit_module(module: Module, *, indent: str, emit_comments: bool) -> str:  #
 
     # Port list
     old_style = _style().old_style_ports and module.ports and not any(p.default_value for p in module.ports)
+    # (`module id(a, a);`: a name listed twice only has a non-ANSI form.)
+    unique_ports = list({p.name: p for p in module.ports}.values())
+    old_style = old_style or len(unique_ports) < len(module.ports)
     slots = module.port_expressions
     if slots:
         # (Port expressions, `m(d[7:0], , .B(A[2:1]))`: the header as written,
@@ -382,7 +385,7 @@ def _emit_module(module: Module, *, indent: str, emit_comments: bool) -> str:  #
         stubs = {n for n, e in slots.items() if not (isinstance(e, Identifier) and e.name == n)}
         body_items.extend(f"{indent}{_emit_port(p)};" for p in module.ports if p.name not in stubs)
     elif old_style:
-        body_items.extend(f"{indent}{_emit_port(p)};" for p in module.ports)
+        body_items.extend(f"{indent}{_emit_port(p)};" for p in unique_ports)
 
     # Localparams (from parameter list with is_local=True)
     for p in module.parameters:

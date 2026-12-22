@@ -97,6 +97,11 @@ standard leaves open), but an engine that stops at a different time is.
 drops files the suite no longer has); the header warns when the checkout is
 at a different commit than the baseline was made at.
 
+`tools/corpus_summary.py` prints the headline numbers of the baselines
+(files that parse and why the others don't, module outcomes, gold passes
+per engine); [conformance.md](../conformance.md) quotes them, so refresh it
+after a baseline update that moves them.
+
 ## Compiled-engine suite specifics
 
 `tests/test_sim/compiled/` is the compiled-engine regression suite —

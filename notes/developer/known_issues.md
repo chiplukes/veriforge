@@ -407,7 +407,15 @@ simulation unless noted:
   applied since 2026-12-19 (ivtest param-width; it was ignored, or
   rejected when the module had instances). Paths upward beyond the module, or from another module, raise a
   `ValueError`; Icarus supports them, and only warns about a path to a
-  missing instance (we raise).
+  missing instance (we raise). A simple name the module has no parameter
+  of (`defparam foo = 3;`, ivtest pr498) is an error by IEEE 1800-2017
+  23.8, where Icarus warns; its message says so since 2026-12-22 (it read
+  as an unsupported path).
+- **A port name listed twice** (`module id(a, a); inout a;`: two ports of
+  the one net, which joins the two connections) works since 2026-12-22
+  (ivtest inout): the body declaration applies to both, and the emitter
+  keeps the non-ANSI header for such a module. (The first `a` stayed a
+  1-bit input and the second connection was "connects port 'a' twice".)
 - **Verilog-95 port expressions** (`module m({a, b}, d[7:0], , .B(A[2:1]))`,
   since 2026-12-18: sim/port_expressions.py) leave out an `inout` one and one
   joining ports of different directions (both raise).

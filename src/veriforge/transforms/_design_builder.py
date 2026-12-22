@@ -564,15 +564,20 @@ def _merge_ports_by_name(ports: list[Port], new_ports: list[Port]) -> None:
     `new_ports` (from this same name's body-level `port_declaration`)
     carries the REAL direction/width/signedness for the identical port,
     not a separate one, so it replaces the stub in place rather than
-    appending a duplicate.
+    appending a duplicate. A name the header lists twice (`module id(a, a);`,
+    two ports of the one net) gets the declaration at both places (the first
+    stayed a 1-bit input; ivtest inout).
     """
-    by_name = {p.name: i for i, p in enumerate(ports)}
+    by_name: dict[str, list[int]] = {}
+    for i, p in enumerate(ports):
+        by_name.setdefault(p.name, []).append(i)
     for new_port in new_ports:
-        idx = by_name.get(new_port.name)
-        if idx is not None:
-            ports[idx] = new_port
+        indexes = by_name.get(new_port.name)
+        if indexes:
+            for idx in indexes:
+                ports[idx] = new_port
         else:
-            by_name[new_port.name] = len(ports)
+            by_name[new_port.name] = [len(ports)]
             ports.append(new_port)
 
 

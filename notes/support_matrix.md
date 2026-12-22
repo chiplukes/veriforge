@@ -34,6 +34,7 @@ current detailed story.
 
 | Surface | Primary detail source | Notes |
 | --- | --- | --- |
+| Whole-suite conformance (ivtest, sv-tests) | [`notes/conformance.md`](conformance.md) | Pass rates on every engine, failure categories, scope. |
 | Parser / model / emitter / formatter | [`docs/grammar_support.md`](../docs/grammar_support.md), [`notes/developer/files.md`](developer/files.md) | Grammar metadata plus codebase structure overview. |
 | Reference and VM simulation | focused `tests/test_sim/...` files | Simulator test suites are the primary coverage record. |
 | Compiled simulation | [`notes/simulation/wide_signal_coverage.md`](simulation/wide_signal_coverage.md) | Wide-signal operation coverage matrix for the compiled engine. |

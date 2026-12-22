@@ -87,6 +87,40 @@ class TestPortConnections:
         with pytest.raises(ValueError, match="Instance 'u1' connects port 'a' twice"):
             _flatten(_parse(tmp_path, "child u1 (.a(a), .y(y), .a(a));"))
 
+    @pytest.mark.parametrize("engine", ENGINES)
+    def test_port_listed_twice(self, engine, tmp_path):
+        # `module id(a, a);`: two ports of the one net, so the instance's
+        # two connections are joined through it (ivtest inout). The first
+        # `a` stayed a 1-bit input and the second connection was "connects
+        # port 'a' twice". (Icarus.)
+        source = """module id(a, a); inout [69:0] a; endmodule
+module top; wire [69:0] b, c; reg [69:0] v; reg e, f; id i1(b, c);
+  assign b = e ? v : 70'bz;
+  assign c = f ? ~v : 70'bz;
+  initial begin
+    e = 0; f = 0; #1 $display("%h", c);
+    v = 70'h2a_0000_0000_0000_0001; e = 1; #1 $display("%h %h", b, c);
+    e = 0; f = 1; #1 $display("%h %h", b, c);
+  end
+endmodule
+"""
+        path = tmp_path / "dut.v"
+        path.write_text(source)
+        design = parse_file(path)
+        assert [(p.name, p.direction.value, p.width.msb.value) for p in design.get_module("id").ports] == [
+            ("a", "inout", 69),
+            ("a", "inout", 69),
+        ]
+        sim = Simulator(design.get_module("top"), engine=engine, design=design)
+        sim.run(max_time=5)
+        assert sim.display_output == [
+            "zzzzzzzzzzzzzzzzzz",
+            "2a0000000000000001 2a0000000000000001",
+            "15fffffffffffffffe 15fffffffffffffffe",
+        ]
+        text = emit_module(design.get_module("id"))
+        assert text.startswith("module id (a, a);") and text.count("inout [69:0] a;") == 1
+
 
 class TestParameterOverrides:
     _LOCAL_FIRST = "module child (input [7:0] a, output [7:0] y); localparam L = 2; parameter W = 4; assign y = a + W + L; endmodule\n"
@@ -210,12 +244,17 @@ class TestDefparam:
         [
             ("defparam u9.W = 3; child u1 (.a(a), .y(y));", "u9.W"),
             ("defparam u1.u9.W = 3; mid u1 (.a(a), .y(y));", "u9.W"),
-            ("defparam W2 = 3; assign y = a;", "W2"),
         ],
     )
     def test_unreachable_path(self, body, path, tmp_path):
         with pytest.raises(ValueError, match=rf"defparam {path} in module '\w+' doesn't reach a parameter"):
             _flatten(_parse(tmp_path, body, _CHILD + _MID))
+
+    def test_simple_name_of_no_parameter(self, tmp_path):
+        # A name that resolves to nothing is an error (IEEE 1800-2017 23.8);
+        # Icarus only warns (ivtest pr498).
+        with pytest.raises(ValueError, match=r"defparam W2 in module 'top' names no parameter: 'top' has no parameter"):
+            _flatten(_parse(tmp_path, "defparam W2 = 3; assign y = a;"))
 
     def test_emit_and_format_keep_it(self, tmp_path):
         top = _parse(tmp_path, "child u1 (.a(a), .y(y));\ndefparam u1.W = 4 + 6;").get_module("top")

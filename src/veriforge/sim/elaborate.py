@@ -1592,6 +1592,14 @@ def _route_defparams(
         if found is None and path.startswith(module.name + "."):
             found = reached(path[len(module.name) + 1 :])
         inst_name, rest = found if found is not None else (None, "")
+        if inst_name is None and "." not in path and not any(p.name == path for p in module.parameters):
+            # (`defparam foo = 3;` in a module with no parameter `foo`: a name
+            # that resolves to nothing, an error (IEEE 1800-2017 23.8); Icarus
+            # only warns. ivtest pr498.)
+            raise ValueError(
+                f"defparam {path} in module '{module.name}' names no parameter: '{module.name}' has no "
+                f"parameter '{path}' (an instance's is named through it, as `inst.{path}`)"
+            )
         if inst_name is None:
             listed = ", ".join(sorted(names)) or "none"
             raise ValueError(
@@ -2442,7 +2450,7 @@ def _wire_port_connections(flat: Module, inst: Instance, sub: Module, prefix: st
             )
         if port is None:
             continue
-        if port.name in connected:
+        if port.name in connected and (conn.is_named or [q.name for q in sub.ports].count(port.name) < 2):  # noqa: PLR2004
             raise ValueError(f"Instance '{inst.instance_name}' connects port '{port.name}' twice")
         connected.add(port.name)
         if conn.expression is None:

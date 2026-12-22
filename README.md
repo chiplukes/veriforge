@@ -7,7 +7,7 @@ A Python library for parsing, analyzing, generating, and simulating Verilog/Syst
 
 ## Features
 
-- **Simulate** — event-driven 4-state simulator (x and z share one representation — see [known issues](notes/developer/known_issues.md)) with three engines (reference, bytecode VM, compiled Cython)
+- **Simulate** — event-driven 4-state simulator (0, 1, x and z, with drive strengths) with three engines (reference, bytecode VM, compiled Cython), checked against Icarus Verilog's regression suite (see [Conformance](#conformance))
 - **Python DSL** — build hardware with operator-overloaded Python, emit to Verilog or simulate directly
 - **Language Server** — `veriforge-lsp` provides editor diagnostics, symbols, navigation, hover, and custom hierarchy/trace commands (install [Verible](https://github.com/chipsalliance/verible) for fast between-save diagnostics; the server falls back to the built-in Lark parser when Verible is absent)
 - **Parse** Verilog 2005 (with SystemVerilog extensions) into a semantic model
@@ -22,6 +22,17 @@ A Python library for parsing, analyzing, generating, and simulating Verilog/Syst
 - **VCD output** — IEEE 1364-2001 waveform dumps, cross-simulator validation
 - **Inspect** semantic models through lookup helpers and JSON serialization
 
+## Conformance
+
+Every simulator engine is run against two public test suites:
+
+| Suite | Result |
+| --- | --- |
+| [ivtest](https://github.com/steveicarus/ivtest) (Icarus Verilog's regression suite) | **1,772 of 1,905** tests with expected output match Icarus on all four engines (93%); **96%** leaving out out-of-scope features (switch-level primitives, SDF, Icarus-only system tasks) |
+| [sv-tests](https://github.com/chipsalliance/sv-tests) (IEEE 1800-2017 feature tests) | **582 of 848** files parse; most of the rest use the SystemVerilog verification layer (classes, queues, randomization), which is out of scope |
+
+Out-of-scope constructs stop with an error naming the construct; none is silently ignored. Where Icarus and the IEEE standard disagree, veriforge follows the standard. The breakdown, scope and how to reproduce it are in [notes/conformance.md](notes/conformance.md).
+
 ## Documentation
 
 - [Getting Started](notes/getting_started.md) — installation and quick workflows, Simulation and DSL first
@@ -32,6 +43,7 @@ A Python library for parsing, analyzing, generating, and simulating Verilog/Syst
 - [Architecture](notes/developer/architecture.md) — layer overview and links to sub-topics
 - [Public API Guide](notes/developer/public_api.md) — recommended imports for user code
 - [Support Matrix](notes/support_matrix.md) — practical support status across project surfaces
+- [Conformance](notes/conformance.md) — ivtest and sv-tests results on every engine, by failure category
 - [LSP Server](notes/veriforge_lsp.md) — Verilog/SystemVerilog Language Server Protocol support
 - [Roadmap](notes/developer/roadmap.md) — known future work items
 - [Grammar Support Status](docs/grammar_support.md) — parser-rule metadata table
@@ -221,13 +233,13 @@ veriforge targets RTL-level behavioral simulation and analysis. Before using it,
 **Simulation scope**
 - This is a behavioral RTL simulator, not a replacement for Icarus Verilog, Verilator, or commercial tools for full-chip verification. It is well-suited for unit-level testbenches, design exploration, and cross-validating specific behaviors.
 - X/Z propagation is modeled but corner cases in complex expressions may not match the IEEE spec in all situations. For designs where X-propagation correctness is critical, cross-validate with `IcarusCosim`.
-- Specify blocks (timing annotations) and gate-level / UDP primitives are parsed and emitted but not executed.
+- Gate primitives and UDPs are simulated (with delays and drive strengths). Switch-level primitives (`tran`, `nmos`, ...) and SDF back-annotation are not supported, and specify-block path delays are parsed and emitted but not applied.
 - The compiled Cython engine falls back to reference coroutines for `#delay` / `@(posedge)` inside `initial`/`always` blocks; a `warnings.warn` is emitted when this happens. The workaround is to move timing control into the Python testbench layer.
 
 **SystemVerilog subset**
 - The SystemVerilog verification layer is out of scope: classes, SVA assertions, covergroups, `randomize`/constraints, dynamic arrays, queues, `bind`, and `program` blocks are not simulated.
 - Packed structs, interfaces, and parameterized interfaces work for common RTL patterns but may require flat wrapper modules for complex cases. The [support matrix](notes/support_matrix.md) has the per-construct breakdown.
-- Functions and tasks cover the common RTL patterns used by the validation examples; unusual calling conventions or recursive functions may fail.
+- Functions and tasks, including automatic and recursive ones, are supported (recursive calls run on the slower reference path on some engines and stop at 256 nested calls); a task with timing controls that calls itself is not.
 
 **Verilog-to-DSL conversion**
 - The converter (`export-dsl`) is intentionally conservative. Control-flow-heavy constructs, complex always blocks, and module-level generate blocks often require manual rewriting. See [notes/dsl/dsl_conversion_coverage.md](notes/dsl/dsl_conversion_coverage.md) for the detailed gap list.
