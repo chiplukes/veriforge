@@ -28,7 +28,7 @@ Every simulator engine is run against two public test suites:
 
 | Suite | Result |
 | --- | --- |
-| [ivtest](https://github.com/steveicarus/ivtest) (Icarus Verilog's regression suite) | **1,772 of 1,905** tests with expected output match Icarus on all four engines (93%); **96%** leaving out out-of-scope features (switch-level primitives, SDF, Icarus-only system tasks) |
+| [ivtest](https://github.com/steveicarus/ivtest) (Icarus Verilog's regression suite) | **1,783 of 1,905** tests with expected output match Icarus on all four engines (94%); **97%** leaving out out-of-scope features (switch-level primitives, SDF, Icarus-only system tasks) |
 | [sv-tests](https://github.com/chipsalliance/sv-tests) (IEEE 1800-2017 feature tests) | **582 of 848** files parse; most of the rest use the SystemVerilog verification layer (classes, queues, randomization), which is out of scope |
 
 Out-of-scope constructs stop with an error naming the construct; none is silently ignored. Where Icarus and the IEEE standard disagree, veriforge follows the standard. The breakdown, scope and how to reproduce it are in [notes/conformance.md](notes/conformance.md).

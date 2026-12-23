@@ -41,7 +41,7 @@ from veriforge.model.functions import unranged_return_width
 from veriforge.semantics import DIST_FUNCTIONS as _DIST_FUNCTIONS
 
 from .file_io import FILE_FUNCTIONS as _FILE_FUNCTIONS
-from .strings import FORMAT_VALUE_ATTR
+from .strings import FORMAT_VALUE_ATTR, RUNTIME_FORMAT_ATTR
 from .strings import STRING_FUNCTION_WIDTHS as _STRING_FUNCTION_WIDTHS
 from .strings import STRING_FUNCTIONS as _STRING_FUNCTIONS
 from .strings import STRING_WIDTH as _STRING_WIDTH
@@ -1796,7 +1796,14 @@ class ExpressionEvaluator:  # cm:7e8b5d
                 if self._executor is None:
                     return Value.x(_STRING_WIDTH)
                 # (A C string, as in Icarus: it ends at an embedded NUL, `%u`/`%z`'s or `%c`'s.)
-                if FORMAT_VALUE_ATTR in call.attributes:  # (the format is a value's text: `$sformat(r, fmt, x)`)
+                if RUNTIME_FORMAT_ATTR in call.attributes:  # (a string argument is a format: display_format.py)
+                    indexes, canonical = call.attributes[RUNTIME_FORMAT_ATTR]
+                    values = list(call.arguments)
+                    for i in indexes:
+                        values[i] = StringLiteral(value=_value_text(self.eval(values[i], ctx)))
+                    fmt_lit, data_exprs = canonical(values)
+                    text = self._executor._apply_format(fmt_lit.value, [self.eval(a, ctx) for a in data_exprs])
+                elif FORMAT_VALUE_ATTR in call.attributes:  # (the format is a value's text: `$sformat(r, fmt, x)`)
                     fmt = _value_text(self.eval(call.arguments[0], ctx))
                     data = [self.eval(a, ctx) for a in call.arguments[1:]]
                     text = self._executor._apply_format(fmt, data)

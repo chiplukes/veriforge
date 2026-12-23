@@ -100,6 +100,10 @@ PORT_OUTPUT_ATTR = "__vf_port_output"
 """Marks flattening's ``assign parent = child.port;`` for an output port: a
 port connection makes one net of both sides (when the child's side can be
 z, `resolve_net_drivers` aliases them)."""
+PORT_INPUT_ATTR = "__vf_port_input"
+"""Marks flattening's ``assign child.port = parent;`` for an input port, as
+`PORT_OUTPUT_ATTR` does an output's: a child's ``pulldown`` on its input
+pulls the parent's undriven net too (ivtest pr3194155)."""
 GATE_OUTPUT_ATTR = "__vf_gate_output"
 """Marks a gate primitive's ``assign`` (`lower_gate_primitives`): its unknown
 bits are a driven x even when it reads a variable -- a gate never passes a
@@ -148,8 +152,8 @@ class _Driver:
     """The tri-state idiom's condition (``c`` of ``c ? e : 'z``), or None."""
     alias: bool = False
     from_variable: bool = False
-    """Its value is a variable's bits (``assign bus = drv;``): it drives
-    only its bits that aren't z."""
+    """Its value (with an enable: its data) is a variable's bits (``assign
+    bus = drv;``, ``c ? drv : 'z``): it drives only its bits that aren't z."""
     data: Expression | None = None
     """With an enable: the value driven while it's on (``e`` of ``c ? e : 'z``)."""
     strength: tuple[int, int] = _STRONG
@@ -237,11 +241,11 @@ def resolve_net_drivers(module: Module, strengths: StrengthTable | None = None) 
     variables = {v.name for v in module.variables} | {n.name for n in module.nets}
     for drv in drivers:
         drv.from_variable = GATE_OUTPUT_ATTR not in drv.assign.attributes and _reads_variables(
-            drv.assign.rhs, variables, env
+            drv.data if drv.data is not None else drv.assign.rhs, variables, env
         )
     _mark_aliases(drivers)
     pulled_bits = {bit for ca in pulls for bit in bits_of(ca.lhs) or [] if bit is not None}
-    _collapse_output_ports(drivers, kinds, pulled_bits)
+    _collapse_port_connections(drivers, kinds, pulled_bits)
 
     # Union-find over bits: an alias makes its two sides one net.
     parent: dict[Bit, Bit] = {}
@@ -632,13 +636,15 @@ def _mark_aliases(drivers: list[_Driver]) -> None:
             by_first.setdefault((drv.targets[0], first_src), []).append(drv)
 
 
-def _collapse_output_ports(drivers: list[_Driver], kinds, pulled_bits: set[Bit]) -> None:
-    """An output port connection (`PORT_OUTPUT_ATTR`) whose child side can be
-    z or has a strength -- a tri-state or z driver, a pull, a driver with a
-    strength, a supply, or another such port -- aliases the
-    two nets, as a port collapses them: as a copy it drove the parent's net
-    with x while the child's driver was off, so a ``pulldown`` on the parent
-    net never showed (ivtest br_gh316a). Other connections stay copies."""
+def _collapse_port_connections(drivers: list[_Driver], kinds, pulled_bits: set[Bit]) -> None:
+    """A port connection of nets (`PORT_OUTPUT_ATTR`, `PORT_INPUT_ATTR`) one
+    side of which can be z or has a strength -- a tri-state or z driver, a
+    pull, a driver with a strength, a supply, or another such port -- aliases
+    the two nets, as a port collapses them (IEEE 1364-2005 12.3.10): as a copy
+    an output drove the parent's net with x while the child's driver was off,
+    so a ``pulldown`` on the parent net never showed (ivtest br_gh316a), and
+    a child's ``pulldown`` on an input left the parent's net z (pr3194155).
+    Other connections stay copies."""
     can_be_z: set[Bit] = set(pulled_bits)
     pull_names = {name for name, kind in kinds.items() if kind in _PULL_KINDS or kind in _SUPPLY_KINDS}
     for drv in drivers:
@@ -648,7 +654,7 @@ def _collapse_output_ports(drivers: list[_Driver], kinds, pulled_bits: set[Bit])
         drv
         for drv in drivers
         if not drv.alias
-        and PORT_OUTPUT_ATTR in drv.assign.attributes
+        and (PORT_OUTPUT_ATTR in drv.assign.attributes or PORT_INPUT_ATTR in drv.assign.attributes)
         and drv.targets
         and len(drv.sources) == len(drv.targets)
         and all(src is not None and kinds.get(src[0]) is not None for src in drv.sources)
@@ -856,24 +862,26 @@ def _generate(  # noqa: PLR0913
         holder = net(value_of[index], width, layout_name(drv.assign.lhs))
         out.append(_driver_value(ContinuousAssign(holder, drv.assign.rhs, loc=drv.assign.loc), drv))
         mask = "".join("0" if driver_is_z(index, k) else "1" for k in reversed(range(width)))
-        if drv.enable is not None:
-            enable_of[index] = fresh("nde")
-            out.append(
-                ContinuousAssign(
-                    net(enable_of[index], width),
-                    TernaryOp(drv.enable, _literal(mask), _literal("0" * width)),
-                )
-            )
-        elif drv.from_variable and width <= _MAX_KNOWN_MASK:
-            # (A test bench's `reg [7:0] drv = 'z; assign bus = drv;`: on
-            # where its bit isn't z; an x bit is a driven x.)
-            enable_of[index] = fresh("nde")
+        # (A test bench's `reg [7:0] drv = 'z; assign bus = drv;`: on where
+        # its bit isn't z; an x bit is a driven x. So is the tri-state
+        # idiom's data while it's on: `c ? 'z : drv` with `drv` z leaves a
+        # pullup's 1, ivtest pr2172606.)
+        known: Expression | None = None
+        if drv.from_variable and width <= _MAX_KNOWN_MASK:
             known = Concatenation(
                 [
                     BinaryOp("!==", BitSelect(_ident(value_of[index]), Literal(k, width=32)), _literal("z"))
                     for k in reversed(range(width))
                 ]
             )
+        if drv.enable is not None:
+            enable_of[index] = fresh("nde")
+            on: Expression = TernaryOp(drv.enable, _literal(mask), _literal("0" * width))
+            out.append(
+                ContinuousAssign(net(enable_of[index], width), on if known is None else BinaryOp("&", on, known))
+            )
+        elif known is not None:
+            enable_of[index] = fresh("nde")
             out.append(ContinuousAssign(net(enable_of[index], width), BinaryOp("&", known, _literal(mask))))
 
     reps = {root: _rep(members.get(root, [root])) for root in component}

@@ -113,6 +113,13 @@ FORMAT_VALUE_ATTR = "__vf_format_value"
 """On a ``$sformatf`` whose format is a value (``$sformat(r, fmt, x)`` of a
 register ``fmt``): the format is that value's text, applied when the call is
 evaluated."""
+RUNTIME_FORMAT_ATTR = "__vf_runtime_format"
+"""On a ``$sformatf`` with a ``string``-typed argument that is a format, as
+a string literal is (Icarus: ``$display(fmt, x)`` with ``string fmt =
+"%0d"``, ivtest sv_string3; a register's text is a number): its value
+``(indexes, canonical)``, the string arguments' indexes and a function from
+the arguments -- each of those a literal of its text now -- to `display_format._canonical`'s
+format and data, applied when the call is evaluated."""
 STRING_RESULT_FUNCTIONS = frozenset(f for f, w in STRING_FUNCTION_WIDTHS.items() if w == STRING_WIDTH)
 # Those returning a signed int.
 SIGNED_STRING_FUNCTIONS = frozenset(f for f, w in STRING_FUNCTION_WIDTHS.items() if w == 32)  # noqa: PLR2004

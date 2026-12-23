@@ -11,6 +11,9 @@ ivtest and examples/ (2026-11-25); expected values: Icarus 14.
   it (`reg \\-clock;`, `module \\m;`, `.\\p(x)`), a null then-branch
   (`if (c) ; else`) without its `;`, and a sized delay (`#32'hf0000000`)
   without parentheses: none re-parsed.
+- (ivtest escape3, 2026-12-22) An escaped identifier that is a simple one
+  but for its backslash (`\\cpu3 `) was another name than `cpu3`, so
+  `cpu3 = 1` left `\\cpu3` x on every engine (IEEE 1364-2005 3.7.1).
 """
 
 from __future__ import annotations
@@ -83,3 +86,27 @@ def test_sized_delay_is_parenthesized():
     # built in Python may hold one.)
     design = parse_text("module top; initial #(32'hf) $display(1); endmodule")
     assert "#(32'hf) " in emit_design(design)
+
+
+_ESCAPED_SIMPLE = """\
+module top;
+  reg \\cpu3 ;
+  reg [69:0] \\w$1 ;
+  reg \\a+b ;
+  reg \\begin ;
+  initial begin
+    cpu3 = 1; w$1 = {6'h2a, 64'h1}; \\a+b = 0; \\begin = 1;
+    $display("%b %b %h %b %b", \\cpu3 , top.\\cpu3 , \\w$1 , \\a+b , \\begin );
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_escaped_simple_identifier_is_the_simple_one(engine):
+    design = parse_text(_ESCAPED_SIMPLE)
+    names = [v.name for v in design.get_module("top").variables]
+    assert names == ["cpu3", "w$1", "\\a+b", "\\begin"]
+    sim = Simulator(design.get_module("top"), engine=engine, design=design)
+    sim.run(max_time=10)
+    assert sim.display_output == ["1 1 2a0000000000000001 0 1"]

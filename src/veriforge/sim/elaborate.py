@@ -55,7 +55,7 @@ from ..model.instances import WILDCARD_PORT, DefParam, Instance, PortConnection,
 from ..model.nets import Net, NetKind
 from .gates import lower_gate_primitives
 from .udps import lower_udp_instances
-from .net_drivers import PORT_OUTPUT_ATTR
+from .net_drivers import PORT_INPUT_ATTR, PORT_OUTPUT_ATTR
 from .value import Value
 from ..model.parameters import Parameter
 from ..model.ports import Port, PortDirection
@@ -1952,10 +1952,23 @@ def _has_negative_signed_operand(expr: Expression) -> bool:
     )
 
 
+def _reads_negative(expr: Expression, env: dict[str, int | str]) -> bool:
+    """An operator over a parameter held negative (a signed one): the integer
+    folder ignores signedness, so ``8'h80 / D`` of a signed ``D = -1``
+    divided signed; with an unsigned operand the operation is unsigned
+    (IEEE 1800-2017 11.8.1). `_signed_literal_parameter` re-evaluates it."""
+    if isinstance(expr, Identifier):
+        return False
+    return any(
+        isinstance(n, Identifier) and isinstance(env.get(n.name), int) and env[n.name] < 0  # type: ignore[operator]
+        for n in expr.walk()
+    )
+
+
 def _signed_literal_parameter(param: Parameter, module: Module, env: dict[str, int | str], folded: int) -> int:
     """*param*'s value from the 4-state evaluator, which sizes and signs each
     operand, as an integer (*folded*, the integer folder's, if it has x bits)."""
-    four_state = _four_state_parameter(param, env)
+    four_state = _four_state_parameter(param, env, signed=[q.name for q in module.parameters if q.signed])
     if four_state is None or four_state.mask:
         return folded
     signed = {q.name: q.signed for q in module.parameters}
@@ -2468,7 +2481,10 @@ def _wire_port_connections(flat: Module, inst: Instance, sub: Module, prefix: st
         if port.direction in (PortDirection.INPUT, PortDirection.INOUT):
             # Parent drives child: assign child = parent_expr
             for child_expr, source_expr in pairs:
-                flat.continuous_assigns.append(ContinuousAssign(child_expr, source_expr))
+                in_assign = ContinuousAssign(child_expr, source_expr)
+                if port.direction == PortDirection.INPUT:
+                    in_assign.attributes[PORT_INPUT_ATTR] = None  # (see `resolve_net_drivers`)
+                flat.continuous_assigns.append(in_assign)
         if port.direction in (PortDirection.OUTPUT, PortDirection.INOUT):
             # Child drives parent: assign parent_expr = child
             for child_expr, source_expr in pairs:
@@ -4180,8 +4196,27 @@ def _build_param_env(module: Module, overrides: dict[str, int] | None = None) ->
                 value = _function_parameter(p, local_env, module_funcs or [], signed_params)
                 if value is None:
                     value = _eval_const_expr(p.default_value, local_env)
-                if isinstance(value, int) and _has_negative_signed_operand(p.default_value):
+                if isinstance(value, int) and (
+                    _has_negative_signed_operand(p.default_value) or _reads_negative(p.default_value, local_env)
+                ):
                     value = _signed_literal_parameter(p, module, local_env, value)
+                if isinstance(value, str) and p.width is not None and width is not None:
+                    # (A vector parameter of a string keeps its low *width* bits:
+                    # `localparam [64:0] E = "0123456789"` kept all ten
+                    # characters; ivtest br937.)
+                    value = int.from_bytes(value.encode("latin-1"), "big") & ((1 << width) - 1)
+                if (
+                    isinstance(value, int)
+                    and p.signed
+                    and width is not None
+                    and (p.width is not None or p.param_type is not None)
+                    and 0 <= value < 1 << width
+                    and value >> (width - 1)
+                ):
+                    # (A signed parameter is held negative: `localparam signed
+                    # [31:0] D = 32'hFFFF_FFFF` was 4294967295, so `N / D` and
+                    # `D < 0` folded unsigned; ivtest br_gh199b.)
+                    value -= 1 << width
                 if p.name not in env or env[p.name] != value:
                     env[p.name] = value
                     progress = True

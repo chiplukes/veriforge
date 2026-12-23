@@ -271,6 +271,7 @@ def oracle_passes(oracle: dict, display: list[str], line_open: bool = False) -> 
 
 
 IVTEST_TESTBENCH_TIME = 1 << 60  # (an ivtest test's time limit, in its top's units: none in practice)
+IVTEST_TESTBENCH_STEPS = 1 << 60  # (its limit in time steps: none -- `--timeout` stops a run that never ends)
 
 
 def ivtest_meta(corpus: Path, test: IvTest) -> dict:
@@ -298,6 +299,9 @@ def ivtest_meta(corpus: Path, test: IvTest) -> dict:
         # (Run to the end, as Icarus does -- every `normal` test ends: abstime
         # runs to 10 s, sqrt32 to 910255 ns, past the default limit.)
         "testbench_time": IVTEST_TESTBENCH_TIME,
+        # (sint_test takes 406719 steps of #1, past the default 100000: it
+        # printed nothing.)
+        "testbench_steps": IVTEST_TESTBENCH_STEPS,
     }
 
 
@@ -544,7 +548,12 @@ def run_engine(job: dict) -> dict:
     try:
         if job.get("testbench_time"):
             tr = record_testbench_trace(
-                design, job["module"], job["engine"], max_time=job["testbench_time"], plusargs=job.get("plusargs")
+                design,
+                job["module"],
+                job["engine"],
+                max_time=job["testbench_time"],
+                max_steps=job.get("testbench_steps", 100_000),
+                plusargs=job.get("plusargs"),
             )
         else:
             tr = record_trace(design, job["module"], job["engine"], stim)
@@ -826,6 +835,11 @@ def plan_unit(  # noqa: PLR0913
                         "pickle": str(pkl),
                         "cycles": cycles,
                         **({"testbench_time": meta.get("testbench_time", testbench_time)} if testbench else {}),
+                        **(
+                            {"testbench_steps": meta["testbench_steps"]}
+                            if testbench and "testbench_steps" in meta
+                            else {}
+                        ),
                     }
                 )
     if meta.get("run_dir"):

@@ -107,3 +107,36 @@ endmodule
 @pytest.mark.parametrize("engine", ENGINES)
 def test_string_argument_of_a_constant_function(engine: str) -> None:
     assert _run(_STRINGS, engine) == ["b9b0b0 000000000048454c4c50 1"]
+
+
+# A signed, sized parameter whose value has its sign bit set is negative:
+# `-2**31 / -1` folded as two unsigned values (quotient 0; ivtest
+# br_gh199b) and `D < 0` was 0. An operation with an unsigned operand stays
+# unsigned (`8'h80 / D`, `{1'b1, 69'b0} / D70`).
+_SIGNED_PARAMETERS = """module t;
+  localparam signed [31:0] n1 = 32'h8000_0000;
+  localparam signed [31:0] d1 = 32'hFFFF_FFFF;
+  localparam signed [31:0] q1 = n1 / d1;
+  localparam signed [31:0] m1 = n1 % d1;
+  localparam signed [63:0] n2 = 64'h8000_0000_0000_0000;
+  localparam signed [63:0] d2 = 64'hFFFF_FFFF_FFFF_FFFF;
+  localparam signed [63:0] q2 = n2 / d2;
+  localparam signed [69:0] d70 = 70'h3f_ffff_ffff_ffff_ffff;
+  localparam signed [69:0] q70s = -70'sd6 / d70;
+  localparam signed [69:0] q70u = {1'b1, 69'b0} / d70;
+  localparam integer i1 = 32'hFFFF_FFFE;
+  localparam lt = d1 < 0;
+  localparam signed [7:0] d8 = 8'hFF;
+  localparam signed [7:0] q8 = 8'h80 / d8;
+  localparam gtu = d8 > 8'd1;
+  initial begin
+    $display("%h %h %h", q1, m1, q2);
+    $display("%0d %0d %0d %0d %0d %h %0d", q70s, q70u, i1, lt, d8, q8, gtu);
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_signed_parameters_are_negative(engine: str) -> None:
+    assert _run(_SIGNED_PARAMETERS, engine) == ["80000000 00000000 8000000000000000", "6 0 -2 1 -1 00 1"]

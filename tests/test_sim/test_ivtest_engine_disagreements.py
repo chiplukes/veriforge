@@ -71,6 +71,10 @@
   variable). Such an assign now runs once per change of an operand.
 - (sbyte_test and its seven siblings) A variable with a continuous driver
   was forced like a variable; see `test_process_control.py`.
+- (br991a) On vm and vm-fast, what an `always` block run as a reference
+  coroutine printed before it waited was collected only when an iteration
+  ended: never, for `always begin $display(..); @(posedge clk); end` whose
+  edge doesn't come again (nothing at all at t=0 alone).
 
 The expected output is Icarus 12's.
 """
@@ -900,3 +904,20 @@ def test_a_function_called_from_a_continuous_assign_settles(engine):
     assert [line for line in out if line.startswith("out")] == ["out 1", "out 0"]
     assert out.index("out 1") > out.index("f 0 1 0")
     assert out.index("out 0") > out.index("f 1 0 1") > out.index("out 1")
+
+
+_ALWAYS_PRINTS_BEFORE_WAITING = """\
+module main;
+  reg clk;
+  always begin
+    $display("A %0t", $time);
+    @(posedge clk);
+  end
+  initial begin clk = 0; #5 clk = 1; #5 clk = 0; #5 clk = 1; end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_an_always_block_prints_before_its_last_wait(engine):
+    assert _run(_ALWAYS_PRINTS_BEFORE_WAITING, engine) == ["A 0", "A 5", "A 15"]

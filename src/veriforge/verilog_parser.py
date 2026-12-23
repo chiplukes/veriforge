@@ -88,12 +88,36 @@ class VerilogParser:
                 line_map=line_map,
             ) from exc
         attach_assertion_source(tree, netlist)
+        if "\\" in netlist:
+            unescape_simple_identifiers(tree)
         return tree
 
     def reconstruct(self, tree: Any = None) -> str:
         """Reconstruct Verilog source text from a parse tree."""
         new_verilog = Reconstructor(self.parser, term_subs=_FILTERED_TERMINAL_TEXT).reconstruct(tree)
         return new_verilog
+
+
+_SIMPLE_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_$]*")
+
+
+def unescape_simple_identifiers(tree: Any) -> None:  # cm:e4b9d2
+    """Rename each escaped identifier of *tree* that is a simple one but for
+    its backslash (``\\cpu3 ``) to that simple identifier: the two name the
+    same object (IEEE 1364-2005 3.7.1). It was a different name, so ``cpu3 =
+    1`` left ``\\cpu3`` x (ivtest escape3). An escaped keyword (``\\begin``)
+    stays escaped."""
+    from .dsl._varname import VERILOG_KEYWORDS  # noqa: PLC0415
+
+    for node in tree.iter_subtrees():
+        for i, child in enumerate(node.children):
+            if (
+                isinstance(child, Token)
+                and child.value.startswith("\\")
+                and _SIMPLE_IDENTIFIER.fullmatch(child.value[1:])
+                and child.value[1:] not in VERILOG_KEYWORDS
+            ):
+                node.children[i] = Token.new_borrow_pos(child.type, child.value[1:], child)
 
 
 # Parse-tree nodes kept as their source text (concurrent assertions, property

@@ -7,7 +7,7 @@ headline numbers from the checked-in baselines.
 
 | Suite | What it is | Result |
 | --- | --- | --- |
-| [ivtest](https://github.com/steveicarus/ivtest) | Icarus Verilog's regression suite: ~2,150 runnable tests of Verilog-1995/2001/2005 and synthesizable SystemVerilog, each with Icarus's expected output | **1,772 of 1,905** tests with an expected output (93%) match Icarus on all four engines; **96%** leaving out features outside the project's scope |
+| [ivtest](https://github.com/steveicarus/ivtest) | Icarus Verilog's regression suite: ~2,150 runnable tests of Verilog-1995/2001/2005 and synthesizable SystemVerilog, each with Icarus's expected output | **1,783 of 1,905** tests with an expected output (94%) match Icarus on all four engines; **97%** leaving out features outside the project's scope |
 | [sv-tests](https://github.com/chipsalliance/sv-tests) | CHIPS Alliance's IEEE 1800-2017 feature tests, one or more per LRM section | **582 of 848** files parse (the rest use mostly the verification layer: classes, queues, randomization); **520** of their modules simulate with identical results on all four engines |
 
 ## How the suites are run
@@ -37,9 +37,9 @@ Of 2,149 runnable tests (`normal` and `CO` entries in ivtest's own run lists):
   are reported as a clear "... is not supported" error naming the feature.
 - **111 parse but have no oracle** (Icarus's expected output is itself an
   error).
-- **1,905 have an oracle; 1,772 pass on all four engines.**
+- **1,905 have an oracle; 1,783 pass on all four engines.**
 
-The 133 that don't pass:
+The 122 that don't pass:
 
 | Count | Reason | Status |
 | ---: | --- | --- |
@@ -48,16 +48,16 @@ The 133 that don't pass:
 | 8 | Icarus/PLI-specific system tasks (`$countdrivers`, `$q_*`, `$simparam`, `$fopenr`) | Out of scope |
 | 3 | Designs the IEEE standard makes illegal but Icarus accepts (a parameter assigned a specparam, a `defparam` to a missing or local parameter) | Rejected with an error on purpose, following the LRM |
 | 3 | Class objects (2), a timed task that calls itself (1) | Unsupported, with a clear error |
-| 59 | Simulate, but the output differs from Icarus | Tracked individually in [known_issues.md](developer/known_issues.md) |
+| 48 | Simulate, but the output differs from Icarus | Tracked individually in [known_issues.md](developer/known_issues.md) |
 
-The 59 output differences are mostly:
+The 48 output differences are mostly:
 - specify-block path delays, which are parsed but not applied;
 - messages whose exact text or file path differs from Icarus's;
 - `` `line ``/`__FILE__` locations;
 - Icarus-specific extensions;
 - a handful of real bugs.
 
-Leaving out the 68 out-of-scope tests, 1,772 of 1,837 pass (96%).
+Leaving out the 68 out-of-scope tests, 1,783 of 1,837 pass (97%).
 
 ## sv-tests in detail
 

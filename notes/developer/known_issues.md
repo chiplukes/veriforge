@@ -321,6 +321,11 @@ Icarus differences, not replicated:
   bits.
 - Icarus converts a partly-x signed value to real by its own rule (see "Icarus:
   real formats of signed expressions" below).
+- Icarus evaluates an integer's compound assignment with a real operand
+  (`x /= 2.0`, x = 5) in integer arithmetic: 2 (ivtest
+  cfunc_assign_op_mixed, a constant function). IEEE 1800-2017 11.4.1 makes
+  it `x = x / 2.0`, a real division rounded on assignment: 3 (2.5 rounds
+  away from 0), as in veriforge.
 - Icarus prints `%d` of a negative real that rounds to 0 (`-0.125`) as `-0`;
   the LRM converts it to the integer 0 first, as veriforge does.
 - Icarus negates a real as `0.0 - x`: `-x` of +0.0 is +0.0 there (so the
@@ -724,7 +729,16 @@ found these; each needs its own fix:
     sqrt32: Icarus widens an unsized `1 << ss` past 32 bits, so `%d` pads
     it a column more than the LRM's 32-bit signed value) is not a defect.
     The corpus time cap (pr511, pr913, test_tliteral, stime ran past it) is
-    gone since 2026-12-20: an ivtest test runs to its end.
+    gone since 2026-12-20, and its step cap since 2026-12-22 (sint_test,
+    uint_test, sqrt32, sqrt32synth and mcl1 stopped at 100000 time steps,
+    printing nothing past them): an ivtest test runs to its end, and only
+    the harness's `--timeout` stops one that never ends. pr2815398a and
+    pr2815398a_std, like pr2172606b, fail their own check without
+    `__ICARUS__` (their generate loop then leaves `res[7]` unwritten); with
+    it, every engine passes. Fixed 2026-12-22 on the way (br991a): on vm and
+    vm-fast, what a reference-run `always` block printed before its first
+    wait came out only when an iteration ended -- never, if its event didn't
+    come again.
 
 ## Reference notes (not defects)
 

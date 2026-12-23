@@ -361,6 +361,11 @@ class CoroutineMixin:  # cm:f1d5b8
             suspend = self._coro_step(("always", proc_id), coro)
             self._coro_flush_nba()
             self._coro_sync_out(names)
+            # (As a resumed initial block's: the vm took what it printed
+            # before its first wait only when an iteration ended -- never,
+            # for `always begin $display(..); @(posedge clk); end` with no
+            # edge; ivtest br991a.)
+            self._coro_post_resume()
             self._always_timing_coroutines[proc_id] = (coro, body)
             self._coro_suspended("always", proc_id, suspend)
         except StopIteration:
@@ -398,6 +403,7 @@ class CoroutineMixin:  # cm:f1d5b8
             suspend = self._coro_step(("always", proc_id), coro)
             self._coro_flush_nba()
             self._coro_sync_out(names)
+            self._coro_post_resume()
             self._always_timing_coroutines[proc_id] = (coro, body)
             self._coro_suspended("always", proc_id, suspend)
         except StopIteration:

@@ -614,6 +614,7 @@ def _lower_task(
     is_string=None,
     strength_of=None,
 ) -> None:
+    signed_of = (lambda n: n in signed_names, lambda f: func_signed.get(f, False), memories)
     if isinstance(task, FunctionCall):
         if task.name.lower() == "$sformatf" and task.arguments:
             from .strings import FORMAT_VALUE_ATTR, SFORMAT_ATTR  # noqa: PLC0415
@@ -624,6 +625,8 @@ def _lower_task(
             sformat = SFORMAT_ATTR in task.attributes
             if sformat and not isinstance(task.arguments[0], StringLiteral):
                 task.attributes[FORMAT_VALUE_ATTR] = None
+                return
+            if not sformat and _mark_string_formats(task, list(task.arguments), signed_of, "d", is_string, strength_of):
                 return
             fmt, data = _canonical(
                 list(task.arguments),
@@ -652,14 +655,59 @@ def _lower_task(
         return
     if len(args) <= keep:
         return
+    runtime = FunctionCall("$sformatf", args[keep:])
+    if _mark_string_formats(runtime, args[keep:], signed_of, default_spec, is_string, strength_of):
+        # (Printed as the string it makes: `%s`, without padding.)
+        task.arguments = [*args[:keep], StringLiteral(value=f"%{STRING_FLAG}s"), runtime]
+        return
     fmt, data = _canonical(
         args[keep:],
-        (lambda n: n in signed_names, lambda f: func_signed.get(f, False), memories),
+        signed_of,
         default_spec,
         is_string=is_string,
         strength_of=strength_of,
     )
     task.arguments = [*args[:keep], fmt, *data]
+
+
+def _mark_string_formats(  # noqa: PLR0913
+    call: FunctionCall, args: list[Expression], signed_of, default_spec: str, is_string, strength_of
+) -> bool:
+    """Mark *call* (*args*: a display's formatted arguments) with
+    `RUNTIME_FORMAT_ATTR` when one of them is of type ``string``; whether it was."""
+    from .strings import RUNTIME_FORMAT_ATTR  # noqa: PLC0415
+
+    if is_string is None:
+        return False
+    # (Not a `$sformatf`: lowering makes those, e.g. `$realtime` after an
+    # empty argument, timescale's `%t`; their text is data, never a format.)
+    indexes = [
+        i
+        for i, a in enumerate(args)
+        if not isinstance(a, StringLiteral)
+        and not (isinstance(a, FunctionCall) and a.name.lower() == "$sformatf")
+        and is_string(a)
+    ]
+    # (Only one where a format would be: `$display("%s", s)` prints `s`.)
+    i = 0
+    while i < len(args) and (i not in indexes):
+        i += 1 + (_consumed_count(args[i].value) if isinstance(args[i], StringLiteral) else 0)  # type: ignore[attr-defined]
+    if i >= len(args):
+        return False
+
+    def canonical(values: list[Expression]) -> tuple[StringLiteral, list[Expression]]:
+        return _canonical(values, signed_of, default_spec, is_string=is_string, strength_of=strength_of)
+
+    call.attributes[RUNTIME_FORMAT_ATTR] = (indexes, canonical)  # type: ignore[assignment]  # (read back by the evaluator)
+    return True
+
+
+_SPEC_RE = re.compile(r"%[\x1d]?[0-9.+-]*([A-Za-z%])")
+
+
+def _consumed_count(fmt: str) -> int:
+    """How many arguments a format string's specifiers consume."""
+    return sum(1 for m in _SPEC_RE.finditer(fmt) if m.group(1).lower() in CONSUMING)
 
 
 def _signed_names(scope: Module | FunctionDecl | TaskDecl) -> set[str]:

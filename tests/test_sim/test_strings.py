@@ -214,3 +214,61 @@ def test_associative_arrays_fail_explicitly(decl):
 def test_fixed_arrays_sized_by_a_parameter_still_work():
     src = 'module tb; parameter N = 3; string s [N]; initial begin s[2] = "x"; $display("%s", s[2]); end endmodule\n'
     assert _run(src, "reference") == ["x"]
+
+
+# A `string` argument where a format would be is one, read when the call
+# runs, as a literal is (ivtest sv_string3); one a format consumes is data,
+# and a register's text is a number. It printed the format's text (`%0s`).
+_STRING_FORMAT = """\
+module tb;
+  string f, g; reg [8*3:1] r; reg [69:0] w;
+  initial begin
+    f = "%0s"; g = "<%0d>"; r = "%0d"; w = {6'h2a, 64'h1};
+    $display(f, "A");
+    $display("x", g, 5);
+    $display(g, 7, f, "B");
+    $display("%s|%s", f, g);
+    $display("%s", f, g, 3);
+    $display(r, 9);
+    g = "%h.";
+    $display(g, w, f, $sformatf(g, 8'hc3));
+    $display(f, "C");
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_string_variable_is_a_format(engine):
+    assert _run(_STRING_FORMAT, engine) == [
+        "A",
+        "x<5>",
+        "<7>B",
+        "%0s|<%0d>",
+        "%0s<3>",
+        " 2437220          9",
+        "2a0000000000000001.c3.",
+        "C",
+    ]
+
+
+_LOWERED_TEXT = """\
+`timescale 1ns/1ps
+module tb;
+  realtime rtime;
+  initial begin
+    repeat (2) begin
+      rtime = $realtime;
+      $display("%4t,", rtime,, $realtime);
+      #0.6;
+    end
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_lowered_real_text_is_not_a_format(engine):
+    # `,, $realtime` lowers to a `$sformatf` in a format's place: its text
+    # is data, not a runtime format (pr1985582).
+    assert _run(_LOWERED_TEXT, engine) == ["   0, 0.000", " 600, 0.600"]

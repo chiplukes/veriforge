@@ -162,6 +162,83 @@ def test_sformat_register_format_and_extra_arguments(engine: str) -> None:
     ]
 
 
+# The tri-state idiom whose data is z while it's on: it drives nothing, so
+# the pull shows (ivtest pr2172606) and another driver of the bus wins; it
+# read z (x against another driver) on every engine. Narrow, 70-bit, and
+# with strengths.
+_ENABLED_Z = """module t;
+  wire n; reg nm, nl;
+  assign n = nm ? 1'bz : nl;
+  pullup(n);
+  wire [69:0] w; wire [69:0] bus; wire s;
+  reg m, e1, e2; reg [69:0] l, d1, d2; reg sl;
+  assign w = m ? 70'bz : l;
+  pullup p[69:0] (w);
+  assign bus = e1 ? d1 : 70'bz;
+  assign bus = e2 ? d2 : 70'bz;
+  assign (strong0, weak1) s = m ? 1'bz : sl;
+  pulldown(s);
+  initial begin
+    m = 0; l = {2'b01, {34{2'bz0}}}; e1 = 1; e2 = 1;
+    d1 = {35{2'bzz}}; d1[69] = 1'b0; d2 = {35{2'b10}}; d2[69] = 1'bz; sl = 1'bz;
+    nm = 0; nl = 1'bz;
+    #1 $display("%b", n); $display("%b", w); $display("%b", bus); $display("%b %v", s, s);
+    sl = 1; #1 $display("%b %v", s, s);
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_enabled_tristate_driving_z_drives_nothing(engine: str) -> None:
+    assert _run(_ENABLED_Z, engine) == [
+        "1",
+        "01" + "10" * 34,
+        "00" + "10" * 34,
+        "0 Pu0",
+        "0 Pu0",
+    ]
+
+
+# A child's pull on an input port pulls the parent's net, which a port
+# collapses into one with the child's (ivtest pr3194155): it read z on every
+# engine. 70-bit, under a parent tri-state driver, a parent `reg`, and a net
+# only another child reads.
+_INPUT_PULL = """module pd(input [69:0] x);
+  pulldown p[69:0] (x);
+endmodule
+module pu(input x);
+  pullup(x);
+endmodule
+module rd(input x, output y);
+  assign y = x;
+endmodule
+module t;
+  wire [69:0] bus; wire a, b, c, d, e; reg en, r; wire ry;
+  assign bus[69:60] = en ? 10'h3a5 : 10'bz;
+  pd u0(bus);
+  assign a = en ? 1'b0 : 1'bz;
+  pu u1(a);
+  pu u2(b);
+  rd u3(c, d);
+  pu u4(r);
+  rd u5(e, ry);
+  pu u6(e);
+  initial begin
+    en = 0; r = 0;
+    #1 $display("%h %b %b %b %b %b %b", bus, a, b, c, d, e, ry);
+    en = 1;
+    #1 $display("%h %b %b %b %b %b %b", bus, a, b, c, d, e, ry);
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_pull_on_an_input_port_pulls_the_parent_net(engine: str) -> None:
+    assert _run(_INPUT_PULL, engine) == ["000000000000000000 1 1 z z 1 1", "3a5000000000000000 0 1 z z 1 1"]
+
+
 def test_strength_bytes() -> None:
     st0, st1, pu1 = strength_byte("0", 6, 6), strength_byte("1", 6, 6), strength_byte("1", 5, 5)
     assert [strength_text(b) for b in (st0, st1, pu1, 0)] == ["St0", "St1", "Pu1", "HiZ"]
