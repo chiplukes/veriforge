@@ -1180,11 +1180,8 @@ class _ExprEmitterMixin:
         if true_expr is None or false_expr is None or cond_mask is None or true_mask is None or false_mask is None:
             return None
         known_mask = f"((~((({true_expr}) ^ ({false_expr})) | ({true_mask}) | ({false_mask}))) & {width_mask})"
+        # (a bit z in both branches is x too: sim.value.merge_xz)
         merged_value = f"(({true_expr}) & ({known_mask}))"
-        if self._z_visible(expr.true_expr) and self._z_visible(expr.false_expr):
-            # (a bit z in both branches stays z; see sim.value.merge_xz)
-            both_z = f"({true_expr}) & ({true_mask}) & ({false_expr}) & ({false_mask})"
-            merged_value = f"({merged_value} | ({both_z} & {width_mask}))"
         merged_mask = f"(({width_mask}) ^ ({known_mask}))"
         # A known-1 bit anywhere in the condition makes it definitely true
         # regardless of unrelated x/z bits elsewhere (mirrors Value.reduce_or

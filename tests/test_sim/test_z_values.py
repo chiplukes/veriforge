@@ -4,8 +4,11 @@ Icarus's (``$countbits``, which Icarus lacks: IEEE 1800 20.9).
 Before, ``Value`` stored z as x: ``===``/``case`` matched ``4'b1x0z``
 against ``4'b1x0x``, ``casez`` treated x bits as don't-care, and every z
 printed as x. Operators still turn z into x; data movement (copies,
-selects, concatenations, shifts, extension, a ``?:`` merge) keeps it, also
-above 64 bits and through continuous assigns and memories.
+selects, concatenations, shifts, extension, a ``?:`` with a known
+condition) keeps it, also above 64 bits and through continuous assigns and
+memories. Where Icarus departs from IEEE 1800-2017 (a ``?:`` with an x
+condition keeps a bit z in both branches), the expected value is the
+standard's.
 """
 
 from __future__ import annotations
@@ -266,13 +269,16 @@ def _run(source: str, engine: str) -> list[str]:
 
 @pytest.mark.parametrize("engine", ENGINES)
 def test_data_movement_keeps_z_and_operators_make_x(engine: str) -> None:
+    # (`r_tern` `xx1x` and `n_tern` `xxxx`: a bit z in both branches of a
+    # `?:` with an x condition is x, IEEE 1800-2017 Table 11-20; Icarus
+    # keeps it, `zx1x` and `zxxx`.)
     assert _run(_DATA_MOVEMENT, engine) == [
         "z01x 1xz0 01x0 0z01 xxxx x010 xx1x xx0x x10x",
-        "xxxx xxxx xxxx zx1x 0000z01x zzzzz01x z01xz01x xxxxz01x",
+        "xxxx xxxx xxxx xx1x 0000z01x zzzzz01x z01xz01x xxxxz01x",
         "x 1 1 0 1 0z00 11z0",
         "z0123456789abcdefX Xz0123456789abcdef x0123456789abcdefX 00z0123456789abcdefX",
         "z01x",
-        "z01x zxxx 1xzz z0123456789abcdefX x010zzzz",
+        "z01x xxxx 1xzz z0123456789abcdefX x010zzzz",
         "z01x z01x",
         "zz10 zzzz",
     ]
@@ -375,3 +381,33 @@ def test_a_z_operand_is_not_true(engine: str) -> None:
     # (A z bit's val is 1: compiled's `if`/`&&`/`||` and vm-fast's `&&`/`||`
     # read an undriven net as true.)
     assert _run(_Z_TRUTH, engine) == ["x x xx 0 0 0"]
+
+
+# A `?:` with an x condition and z in both branches (narrow, wide, in a
+# continuous assign and as a task argument) is x (IEEE 1800-2017 Table
+# 11-20; Icarus gives z: ivtest pr2172606b). A z passed to an automatic
+# task from an always block, and returned through its outputs, stays z
+# (compiled read it as x: task ports weren't in its z-capable set). Icarus
+# gives the same output but for the second line (z kept: `z z Zzz...zX`).
+_TERNARY_AND_TASK = """module t;
+  reg s; reg a, b; reg [69:0] wa, wb, o; reg ob;
+  wire n = s ? a : b; wire [69:0] wn = s ? wa : wb;
+  task automatic t(input i, input [69:0] v, output ro, output [69:0] rv); begin ro = i; rv = v; end endtask
+  always @(a) begin t(a, wa, ob, o); $display("t %b %h %b %b", ob, o, ob === 1'bz, o === {70{1'bz}}); end
+  initial begin
+    s = 1'bx; b = 1'bz; wb = {{69{1'bz}}, 1'b1};
+    #1 wa = {70{1'bz}}; a = 1'bz;
+    #1 $display("%b %b %h %h", s ? a : b, n, s ? wa : wb, wn);
+    s = 1'b0; #1 $display("%b %b %h", s ? a : b, n, wn);
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_unknown_condition_merges_z_to_x_and_tasks_keep_z(engine: str) -> None:
+    assert _run(_TERNARY_AND_TASK, engine) == [
+        "t z zzzzzzzzzzzzzzzzzz 1 1",
+        "x x xxxxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxxxx",
+        "z z zzzzzzzzzzzzzzzzzZ",
+    ]

@@ -889,7 +889,8 @@ def merge_xz(a: Value, b: Value) -> Value:  # cm:7d2e4a
     happens to match (mask=1 pairs with a placeholder val=0 in this
     codebase's Value encoding); confirmed against Icarus: merging two x/z
     branches must stay x, not collapse to a defined 0. A bit that is z in
-    both stays z (Icarus: ``c ? 4'bz : 'bz`` with an x ``c`` is z).
+    both is x too (IEEE 1800-2017 Table 11-20; Icarus keeps z, so
+    ``c ? 4'bz : 'bz`` with an x ``c`` was z; ivtest pr2172606b).
     """
     w = max(a.width, b.width)
     wmask = (1 << w) - 1
@@ -897,9 +898,7 @@ def merge_xz(a: Value, b: Value) -> Value:  # cm:7d2e4a
     same_value = ~(a.val ^ b.val) & wmask
     agree = both_known & same_value
     new_mask = ~agree & wmask
-    both_z = a.val & a.mask & b.val & b.mask & wmask
-    new_val = (a.val & b.val & ~new_mask) | both_z
-    return Value.raw(new_val, w, new_mask)
+    return Value.raw(a.val & b.val & ~new_mask, w, new_mask)
 
 
 def _coerce(v: Value | int, width: int) -> Value:

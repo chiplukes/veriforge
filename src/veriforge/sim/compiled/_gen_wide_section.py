@@ -672,10 +672,8 @@ class _GenWideSectionsMixin:
             "            remaining_w = dst_width - i * 64",
             "            tail_mask = _word_mask64(remaining_w)",
             "            agree_known = ~am[i] & ~bm[i] & ~(av[i] ^ bv[i]) & tail_mask",
-            # (a bit z in both branches stays z: sim.value.merge_xz; a junk
-            # val bit under the mask, from operator code, is read as x
-            # wherever z isn't expected)
-            "            dv[i] = (av[i] & agree_known) | (av[i] & am[i] & bv[i] & bm[i] & tail_mask)",
+            # (a bit z in both branches is x too: sim.value.merge_xz)
+            "            dv[i] = av[i] & agree_known",
             "            dm[i] = tail_mask & ~agree_known",
             "",
         ]

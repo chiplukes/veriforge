@@ -1822,6 +1822,15 @@ class CythonCodegen(
                 names = {port.name for port in func.ports} | {var.name for var in func.locals} | {func.name}
                 self._remap_local_identifiers(body, names, f"__func_{func.name}")
                 roots.append(body)
+        # A task's body, by its ports' signals (`__task_t.b`); a call binds
+        # its input ports and is bound by its outputs. (Not scanned before: a
+        # z argument of a task called from a compiled process read x.)
+        tasks = {t.name: t for t in module.tasks}
+        for task in module.tasks:
+            if task.body is not None:
+                body = copy.deepcopy(task.body)
+                self._remap_local_identifiers(body, {port.name for port in task.ports}, f"__task_{task.name}")
+                roots.append(body)
         for node in (n for root in roots for n in root.walk()):
             if isinstance(node, (BlockingAssign, NonblockingAssign, ContinuousAssign, ProceduralContinuousAssign)):
                 if node.rhs is not None:
@@ -1830,6 +1839,13 @@ class CythonCodegen(
                 ports = functions[node.name].ports
                 for port, arg in zip(ports, node.arguments, strict=False):
                     assignments.append(([f"__func_{node.name}.{port.name}"], arg))
+            elif isinstance(node, TaskEnable) and node.task_name in tasks:
+                for port, arg in zip(tasks[node.task_name].ports, node.arguments or [], strict=False):
+                    local = f"__task_{node.task_name}.{port.name}"
+                    if port.direction in (PortDirection.INPUT, PortDirection.INOUT):
+                        assignments.append(([local], arg))
+                    if port.direction in (PortDirection.OUTPUT, PortDirection.INOUT):
+                        assignments.append((bases(arg), Identifier(local)))
             elif isinstance(node, SystemTaskCall) and node.task_name.lower() in _Z_SOURCE_TASKS:
                 for arg in node.arguments:
                     seeds.update(bases(arg))

@@ -4101,8 +4101,8 @@ cdef int _execute_core(
                     bm_w = wm[(sp + 2) * WIDE_WORDS + wi] if b_wide else (<unsigned long long>b.mask if wi == 0 else 0)
                     agree_word = (~am_w) & (~bm_w) & (~(av_w ^ bv_w))
                     wm[sp * WIDE_WORDS + wi] = ~agree_word
-                    # (a bit z in both branches stays z)
-                    wv[sp * WIDE_WORDS + wi] = (av_w & bv_w & agree_word) | (av_w & am_w & bv_w & bm_w)
+                    # (a bit z in both branches is x too: sim.value.merge_xz)
+                    wv[sp * WIDE_WORDS + wi] = av_w & bv_w & agree_word
                 # Mask result to w bits
                 wsp = w >> 6; bit_in_word = w & 63
                 if bit_in_word > 0 and wsp < WIDE_WORDS:
@@ -4125,7 +4125,7 @@ cdef int _execute_core(
                 wmask = mask_for_width(w)
                 agree = (~a.mask) & (~b.mask) & (~(a.val ^ b.val)) & wmask
                 new_mask = ~agree & wmask
-                stack[sp].val = ((a.val & b.val & ~new_mask) | (a.val & a.mask & b.val & b.mask)) & wmask
+                stack[sp].val = a.val & b.val & ~new_mask & wmask
                 stack[sp].mask = new_mask
                 stack[sp].width = w
                 wflag[sp] = 0

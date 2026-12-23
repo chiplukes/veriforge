@@ -2,7 +2,9 @@
 
 An operator with an x/z operand gives x, so z reaches a variable only
 through *data movement*: a copy, a select, a concatenation or replication,
-a shift, a ``?:`` (a bit z in both branches, with an x/z condition, stays z),
+a shift, a ``?:`` with a known condition (with an x/z one, every bit the
+branches don't agree on as 0 or 1 is x, a z in both included: IEEE
+1800-2017 Table 11-20, where Icarus keeps z),
 ``$signed``/``$unsigned`` and a width cast. Every engine stores z as
 ``mask=1, val=1`` (`sim.value.Value`).
 

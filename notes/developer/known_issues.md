@@ -801,8 +801,13 @@ bug with a 65-bit slice; the fuzzer's streaming targets don't use 65.
 z as mask 1 with val 1 (x: mask 1, val 0; `Value.raw`, `Value.zbits`). As
 in Icarus, every operator turns z into x, and data movement keeps it: copy,
 select, concatenation, replication, shifts, resizing, sign extension (a z
-sign bit fills with z), `$signed`/`$unsigned`, and a `?:` with an unknown
-condition (a bit that is z in both branches stays z, `merge_xz`). `===`,
+sign bit fills with z), `$signed`/`$unsigned`, and a `?:` with a known
+condition. With an unknown one (`merge_xz`) a bit is kept only when both
+branches have the same 0 or 1: a bit z in both is x, as IEEE 1800-2017
+Table 11-20 says, where Icarus keeps z (since 2026-12-22; ivtest
+pr2172606b, whose check without `__ICARUS__` fails either way). The
+compiled engine's z-capable analysis covers task ports since then too (a
+z passed to a task from a compiled process read x). `===`,
 `case` and the display formats see it (`%d`/`%h`/`%o`: `z`/`Z` digits,
 `%v`: `HiZ`, `%z`: aval = val ^ mask); `casez` treats z bits as don't-care.
 
