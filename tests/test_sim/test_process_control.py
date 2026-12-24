@@ -432,8 +432,8 @@ _FINISH_AT_ZERO = """\
 module top;
   reg clk;
   integer n = 0;
-  initial begin clk = 1'b1; #3 forever #10 clk = ~clk; end
   always @(posedge clk) begin n = n + 1; $display("PASSED %0t", $time); $finish(0); end
+  initial begin clk = 1'b1; #3 forever #10 clk = ~clk; end
 endmodule
 """
 
@@ -442,7 +442,8 @@ endmodule
 def test_time_stays_after_finish(engine):
     # (ivtest pr841: `$finish` at t=0 from `run()`; the next `run_step()`
     # moved vm/vm-fast/compiled's time to the next event, t=3, without
-    # running it.)
+    # running it. The always block goes first: after the initial block it
+    # misses its t=0 edge, as in Icarus -- pr841 itself passes at t=23.)
     design = parse_text(_FINISH_AT_ZERO)
     sim = Simulator(design.get_module("top"), engine=engine, design=design)
     sim.run(max_time=0)

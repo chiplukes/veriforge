@@ -234,10 +234,16 @@ blocks run on every `run()` call to propagate external `drive()` changes.
 At the first `run()` or `settle()`, `always_comb`/`always_latch` run once;
 an `always @*` or level-sensitive block waits for a change, as in Icarus.
 The changes it sees there, never as edges, are drives made before start-up
-and the nets continuous assignments of constants drive
-(`scheduler.constant_driven_signals`: `wire w = 8'h5;` and its continuous
-fan-out, when not all x or z), which reach their value before any block
-waits. A variable's declaration initializer isn't one (Icarus -g2012).
+and the nets continuous assignments drive at time 0
+(`scheduler.constant_driven_signals`: `wire w = 8'h5;`, `assign d = a <<< 2;`
+of an unwritten `a`, and their continuous fan-out, when not all x or z),
+which reach their value before any block waits; they count as changes made
+after the time-0 initial blocks start. One reading a variable's declaration
+initializer isn't one (Icarus -g2012).
+
+An edge-triggered `always` that Icarus starts after an initial block (an
+instance's processes first, then source order) misses that block's time-0
+edges, as in Icarus (`start_order.guard_late_edge_blocks`).
 
 ### Compiled Delta-Loop Engines (`VERIFORGE_DELTA_ENGINE`)
 

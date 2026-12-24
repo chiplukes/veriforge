@@ -197,3 +197,26 @@ endmodule
 @pytest.mark.parametrize("engine", ENGINES)
 def test_integer_atom_read_in_the_step_its_inputs_change(engine: str) -> None:
     assert _run(_ATOMS, engine) == ["-4 -9000 -9 9000000000000 5000000009 3f0000000100000000"]
+
+
+# A force of a net nothing drives follows its expression, as one of a
+# driven net does, and its release leaves z (ivtest pr245, pr1735836: it
+# was a one-time assignment).
+_UNDRIVEN = """module t;
+  wire [69:0] w; wire [3:0] v; reg [69:0] y; integer i;
+  initial begin
+    y = {6'h2a, 64'h1}; i = 3;
+    force w = y; force v = i;
+    #1 $display("%h %0d", w, v);
+    y = 70'h5; i = 7;
+    #0 $display("%h %0d", w, v);
+    release w;
+    #1 $display("%h %0d", w, v);
+  end
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_force_of_an_undriven_net_follows_its_expression(engine: str) -> None:
+    assert _run(_UNDRIVEN, engine) == ["2a0000000000000001 3", "000000000000000005 7", "zzzzzzzzzzzzzzzzzz 7"]

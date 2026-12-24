@@ -36,8 +36,9 @@ simulation, so all four engines run them the same way (Icarus-checked,
   their branches in order.
 - `q <= #d v` keeps up to 32 updates in flight per statement; with an event
   (`q <= @(posedge c) v`) the queued updates wait for successive events.
-- `force`/`assign` of a variable-index select or a concatenation, and
-  `force` of a net with no continuous driver, still assign once.
+- `force`/`assign` of a variable-index select or a concatenation still
+  assign once. A `force` of a net nothing drives follows its expression
+  since 2026-12-23 (pr245, pr1735836).
 - A process waiting at an `@(...)`/`wait` inside its body resumes before the
   NBA region of the change that fires it on every engine (since 2026-12-15,
   `test_event_wait_timing.py`; it used to resume after the step's delta loop
@@ -511,11 +512,22 @@ found these; each needs its own fix:
   investigated.
 - **compiled: `itrig * $time` in a continuous assignment** fails the Cython
   build (ca_time).
-- **t=0 process start order**: Icarus starts t=0 processes in source order;
-  we start every `initial` block before every `always` block, so a race
-  between them (an `always` waiting on an event an `initial` triggers at
-  t=0) goes the other way (pr2053944, pr3064375). IEEE leaves the order
-  open. Across the hierarchy we follow Icarus since 2026-12-20
+- **t=0 process start order**: Icarus starts t=0 processes in source order,
+  except an `always` whose event control lists only levels (`@(a)`,
+  `@(a or b)`, an edge of a select too), which waits from the start. IEEE
+  leaves the order open. Since 2026-12-23 an edge-triggered `always` after
+  an initial block in that order misses the initial blocks' t=0 edges, as
+  in Icarus (`start_order.guard_late_edge_blocks`; every engine caught
+  them: pr3064375, pr1662508). Only where every block writing its edge
+  variables starts before it, as an initial block or an `always` with no
+  event control, and none writes one nonblocking; a net (a child's output
+  `reg` is its parent's net), a write from a task or a later block, and a
+  list mixing edges and levels still catch the edge. An `always` with no
+  event control still starts after every initial block, wherever it is
+  (br991a: Icarus runs one placed first before them; pr243 needs one placed
+  after to start after). Processes woken by the same edge wake in the
+  order they began waiting; Icarus wakes the last first (pr2001162: two
+  tasks' `@(posedge CLK)`). Across the hierarchy we follow Icarus since 2026-12-20
   (`flatten_module`, `tests/test_sim/test_process_order.py`): an instance's
   processes, its own instances' first, start ahead of its parent's (they
   started after: pr985, pr812). A generate block's scope isn't one of those
@@ -580,7 +592,8 @@ found these; each needs its own fix:
     foo = bar;` read x: pr1032). `force`/`assign` of a constant select works
     since 2026-11-29, and of a constant element of a net array with its own
     driver since 2026-12-12; a select with a variable index, and one of an
-    undriven net, still run once. A `release` of part of a whole-signal force
+    undriven net, still run once (an undriven net forced whole follows its
+    expression since 2026-12-23). A `release` of part of a whole-signal force
     (`force sb = e; release sb[1:0];`) ends nothing: the whole force stays
     (IEEE releases those bits);
   - fixed 2026-12-20, every engine (`scheduler.constant_driven_signals`,
@@ -714,8 +727,8 @@ found these; each needs its own fix:
     constant evaluator (10, above); automatic
     tasks run concurrently shared their locals and arguments (9, fixed
     2026-12-16: `tests/test_sim/test_automatic_subprograms.py`); specify/specparam/path delays (7); port
-    expressions (pr377, fixed 2026-12-18); the time-0 start order (br991a: Icarus starts
-    processes in source order); and pr2986528, an `always @*` reading only
+    expressions (pr377, fixed 2026-12-18); the time-0 start order (br991a, pr2001162: see "t=0 process start
+    order"; pr3064375 and pr1662508 fixed 2026-12-23); and pr2986528, an `always @*` reading only
     constant-driven wires, which Icarus wakes at time 0 (fixed 2026-12-20,
     above). The pr2470181b difference left is x/z. Fixed
     2026-12-14 (`tests/test_sim/test_ivtest_wrong_values.py`): unnamed
@@ -981,7 +994,13 @@ A declaration initializer (`reg rst_n = 0;`) doesn't, also as in Icarus.
 
 A *constant*-driven wire (`wire c = 1'b1;`, and its continuous fan-out)
 wakes an `always @*` reading it at t=0, as in Icarus, since 2026-12-20
-(`scheduler.constant_driven_signals`; it was left x, ivtest pr2986528). The
+(`scheduler.constant_driven_signals`; it was left x, ivtest pr2986528), and
+since 2026-12-23 so does any continuous assignment's first value that
+isn't all x or z (`assign d = a <<< 2;` of an unwritten `a` is `x..x00`:
+pr1002a). Reference wakes them after the t=0 initial blocks start, as vm
+and compiled do; when an initial block changes an operand at t=0 the
+reader runs once, where Icarus runs it for the first value and again for
+the change. The
 LRM doesn't order a t=0 net update against a block starting to wait, so
 either is conforming; this used to be recorded as "do not replicate". A
 wire driven from a declaration-initialized register (`wire b = a;`) still

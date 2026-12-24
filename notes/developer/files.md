@@ -128,6 +128,7 @@ src/veriforge/
 │   ├── struct_members.py # signed struct members and members with several packed ranges (lower_struct_member_types)
 │   ├── enum_methods.py   # SV enum methods (first/last/num/next/prev/name) as plain expressions (lower_enum_methods)
 │   ├── system_calls.py   # the system tasks/functions the engines implement; check_system_calls rejects any other
+│   ├── start_order.py    # time 0's start order: an edge block after an initial block misses its edges (Icarus)
 │   ├── strings.py        # SV string variables as 1024-byte vectors: methods, concat, compare, $sformatf (lower_strings)
 │   ├── scanf.py          # $sscanf / $fscanf / $value$plusargs input conversion (scan: %d %h %o %b %s %c %e %f %g %t %u %z %m, x/z digits)
 │   ├── severity.py       # $info/$warning/$error/$fatal lowered to marked $display (+ $finish)

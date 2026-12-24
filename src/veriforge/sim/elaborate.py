@@ -96,7 +96,23 @@ SYNTH_MEM_MARKER_PREFIX = "__mem_"
 # A FinalBlock's instance path in the flattened module (`m1.l1`; absent in
 # the top), recorded by _inline_logic for testbench.take_final_blocks.
 FINAL_SCOPE_ATTR = "__vf_final_scope"
+# A process's place in time 0's start order, which flattening reorders
+# children first: `start_key`.
+START_KEY_ATTR = "__vf_start_key"
+_OWN_SCOPE = 1 << 30
 _T = TypeVar("_T")
+
+
+def start_key(block: VerilogNode) -> tuple[int, ...]:
+    """Where *block* (an always or initial block of a flattened module)
+    starts at time 0, as Icarus starts them: a smaller key first. An
+    instance's processes (its own instances' first, instances in
+    declaration order) go ahead of its parent's own, which go in source
+    order (`flatten_module`)."""
+    key: tuple[int, ...] | None = block.attributes.get(START_KEY_ATTR)  # type: ignore[assignment]
+    if key is None:
+        return (_OWN_SCOPE, block.loc.line if block.loc else 0)
+    return key
 
 
 def check_signed_declarations(module: Module) -> None:
@@ -1061,7 +1077,11 @@ def _inline_instances(
         _wire_port_connections(flat, inst, sub, prefix)
 
         # --- Inline submodule logic with renamed identifiers ---
+        n_always, n_initial = len(flat.always_blocks), len(flat.initial_blocks)
         _inline_logic(flat, sub, prefix, sub_signals)
+        seq = len(hierarchy_map)  # (grows with every instance inlined, in order)
+        for block in [*flat.always_blocks[n_always:], *flat.initial_blocks[n_initial:]]:
+            block.attributes[START_KEY_ATTR] = (seq, *start_key(block))  # type: ignore[assignment]
 
         # --- Merge typedefs (needed for enum constants during simulation) ---
         _merge_typedefs(flat, sub)

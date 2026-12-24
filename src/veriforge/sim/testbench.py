@@ -74,6 +74,7 @@ from .interfaces import lower_interfaces
 from .loops import lower_loops
 from .strings import lower_strings
 from .system_calls import check_system_calls
+from .start_order import guard_late_edge_blocks
 from .severity import WRITE_MARK
 from .sv_functions import (
     expand_pattern_replications,
@@ -391,6 +392,7 @@ class Simulator:  # cm:a5c8f4
         _resolve_top_references(module)
         _validate_hierarchical_calls(module)
         lower_deposits(module)  # (after flattening: `$deposit(U1.r, 1)`)
+        guard_late_edge_blocks(module)  # (first after flattening: later passes add processes of their own)
         self._module = module
         expand_pattern_replications(module, final=True)  # (`'{N{x}}`, with the instance's N)
 

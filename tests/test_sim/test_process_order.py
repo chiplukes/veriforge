@@ -97,3 +97,41 @@ def test_port_copy_of_clock_fires_with_parent_in_process_order(engine):
         "k 2a0000000000000001",
         "t 2a0000000000000001",
     ]
+
+
+# An edge-triggered always block after an initial block in Icarus's start
+# order misses that block's time-0 edges (ivtest pr3064375, pr1662508); one
+# before it (b), one in a child instance (d1), one whose variable a later
+# block (f) or a nonblocking write (g) changes catches it, and a later edge
+# (h) counts.
+_LATE_EDGES = """module d;
+  integer m = 0;
+  always @(posedge t.p) m = m + 1;
+endmodule
+module t;
+  reg a, b, e, f, g, h, p;
+  reg [69:0] w;
+  integer na = 0, nb = 0, ne = 0, nf = 0, ng = 0, nh = 0;
+  always @(posedge b) nb = nb + 1;
+  d d1();
+  initial begin
+    a = 1; b = 1; e = 0; p = 1;
+    w = {6'h2a, 64'h1};
+    g <= 1;
+    h = 0;
+    #2 h = 1;
+  end
+  always @(posedge a) na = na + w[69:64];
+  always @(negedge e) ne = ne + 1;
+  always @(posedge f) nf = nf + 1;
+  always @(posedge g) ng = ng + 1;
+  always @(posedge h or negedge h) nh = nh + 1;
+  initial f = 1;
+  initial #3 $display("%0d %0d %0d %0d %0d %0d %0d %h", na, nb, ne, nf, ng, nh, d1.m, w);
+endmodule
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_edge_block_after_an_initial_block_misses_its_edges(engine):
+    assert _run(_LATE_EDGES, engine) == ["0 1 0 1 1 1 1 2a0000000000000001"]

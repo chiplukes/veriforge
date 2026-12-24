@@ -607,11 +607,6 @@ module main;
   reg clk;
   reg [69:0] q;
   integer f, n, v;
-  initial begin
-    clk = 0;
-    q = 0;
-    f = $fopen("{path}", "r");
-  end
   always #5 clk = ~clk;
   always @(posedge clk) q <= q + (70'd1 << 64);
   always @(negedge clk) begin
@@ -622,6 +617,11 @@ module main;
     n = $fscanf(f, "%d\n", v);
     $display("pos %0t %h %0d", $time, q, v);
     if (q[65:64] == 2) $finish;
+  end
+  initial begin
+    clk = 0;
+    q = 0;
+    f = $fopen("{path}", "r");
   end
 endmodule
 """
@@ -635,8 +635,9 @@ def _coroutine_edges(engine: str, tmp_path) -> list[str]:
 
 @pytest.mark.parametrize("engine", ENGINES)
 def test_coroutine_always_blocks_see_t0_edges(engine, tmp_path):
-    # (Icarus doesn't wake `@(negedge clk)` for the initial block's x->0:
-    # the t=0 start-order race, known_issues.md. Otherwise as Icarus.)
+    # (The initial block goes last: Icarus starts an edge-triggered block
+    # after one too late for its t=0 edges -- `start_order`; so does every
+    # engine since 2026-12-23. As Icarus.)
     lines = _coroutine_edges(engine, tmp_path)
     assert lines[0] == "neg 0 7"
     assert lines[1].startswith("pos 5 ") and lines[1].endswith(" 8")

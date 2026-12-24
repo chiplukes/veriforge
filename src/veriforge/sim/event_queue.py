@@ -146,12 +146,19 @@ class CoroutineMixin:  # cm:f1d5b8
         keep = (1 << width) - 1
         return (value.val & keep, value.mask & keep)
 
-    def _coro_poll_waits(self) -> bool:
+    def _coro_poll_waits(self, *, first: bool = False) -> bool:
         """Schedule (at the current time, the next step) each waiting
-        coroutine whose event fired since it suspended; True if any did."""
+        coroutine whose event fired since it suspended; True if any did.
+        *first*: ahead of the events already queued then -- the start-up's
+        wakes, which reference runs in time 0's active region, before an
+        initial block's ``#0`` resumes (`start_order`'s guard is set by one)."""
         fired = self._coro_take_fired()
         for event in fired:
-            self._schedule_event(self.time, event)  # type: ignore[attr-defined]
+            if first:
+                self._event_seq += 1  # type: ignore[attr-defined]
+                heapq.heappush(self._event_queue, TimedEvent(self.time, self._event_seq - (1 << 62), event))  # type: ignore[attr-defined]
+            else:
+                self._schedule_event(self.time, event)  # type: ignore[attr-defined]
         return bool(fired)
 
     def _coro_take_fired(self) -> list[tuple[str, int]]:

@@ -231,6 +231,7 @@ class Scheduler:  # cm:9a7f2c
         "_combo_procs",
         "_constant_driven",
         "_continuous_procs",
+        "_deferred_boot",
         "_disabled",
         "_edge_changed",
         "_edge_to_seq_procs",
@@ -314,6 +315,7 @@ class Scheduler:  # cm:9a7f2c
         # since the last settle() or run() call.
         self._pending_drives: set[str] = set()
         self._constant_driven: set[str] = set()  # (`constant_driven_signals`: woken at bootstrap)
+        self._deferred_boot: set[str] = set()  # (drives at bootstrap: t=0 changes after its initial blocks)
         # Signal state captured just before the first pending drive — used by
         # settle() as the "previous" snapshot for edge detection.
         self._settle_snapshot: dict[str, Value] = {}
@@ -696,7 +698,7 @@ class Scheduler:  # cm:9a7f2c
         # propagated).
         if bootstrapping:
             self._combo_bootstrapped = True
-            self._bootstrap_combos(drives=drives)
+            self._bootstrap_combos(drives=drives, defer=self.event_queue.peek_time() == 0)
 
         # Start the $dumpvars trace session, if an initial block requested one.
         start_dump(self, self.executor)
@@ -850,9 +852,18 @@ class Scheduler:  # cm:9a7f2c
             # `#0 clk = 1` would in Icarus and as vm/compiled run them (their
             # initials run at bootstrap, before the queue). fork() queues it
             # first, so `initial clk = 0;` used to undo it within the step:
-            # no posedge at t=0, and every clocked block lagged one edge.
-            procs.sort(key=lambda p: hasattr(p, "sig_name") and hasattr(p, "value"))
+            # no posedge at t=0, and every clocked block lagged one edge. It
+            # runs after this batch's own `#0`s too (`start_order`'s guard is
+            # set by one): queued again, behind them.
+            clocks = [p for p in procs if hasattr(p, "sig_name") and hasattr(p, "value")]
+            if clocks and len(clocks) < len(procs):
+                procs = [p for p in procs if not (hasattr(p, "sig_name") and hasattr(p, "value"))]
+                for clock in clocks:
+                    self.event_queue.schedule(0, clock)
         active_dirty = self._run_active_region(procs)
+        if self._deferred_boot:
+            active_dirty |= self._deferred_boot
+            self._deferred_boot = set()
 
         self._run_deltas(active_dirty, f"at t={self.time}")
 
@@ -1640,17 +1651,23 @@ class Scheduler:  # cm:9a7f2c
                 out.add(name)
         return out
 
-    def _bootstrap_combos(self, where: str = "bootstrap", drives: Collection[str] = ()) -> None:
+    def _bootstrap_combos(self, where: str = "bootstrap", drives: Collection[str] = (), *, defer: bool = False) -> None:
         """Run every `always_comb`/`always_latch` block once (IEEE 1800-2017
         9.2.2.2.2), then settle the result through the ordinary
         trigger/NBA/delta loop (an inter-combo dependency -- B reads A's
         output, B ran first -- re-runs B). An `always @*` waits for its first
         change (IEEE 1364-2005 9.7.5, as in Icarus); it used to run too.
         *drives*: signals driven before this, whose readers run too (no edge
-        detection: the drives were made before time 0's snapshot)."""
+        detection: the drives were made before time 0's snapshot). *defer*:
+        the drives are instead changes of time 0's active region, after the
+        processes queued then (the initial blocks) start, as on vm and
+        compiled, whose initial blocks run before their bootstrap: a reader
+        the initial blocks wake too runs once (Icarus runs it for each)."""
         start = self._start_procs()
         active_dirty = self._run_active_region(start) if start else set()
-        if drives:
+        if drives and defer:
+            self._deferred_boot = set(drives)
+        elif drives:
             self._prev_signals = self._snapshot_signals()
             started = set(start)
             woken = [
@@ -1737,24 +1754,29 @@ def _has_timing(stmt) -> bool:  # noqa: PLR0911
 
 # cm:b4e7a2
 def constant_driven_signals(module: Module) -> set[str]:
-    """The signals a continuous assignment of a constant drives at time 0
-    (``wire w = 8'h5;``, ``assign p = P;``: its right side reads only
-    parameters), and those that read them through other continuous
-    assignments (``assign b = w + 1;``). Every engine's bootstrap wakes the
-    combinational blocks reading those whose value isn't all x or z, as
-    the drives before the first run do: Icarus wakes an ``always @*`` or
-    ``always @(w)`` on the net's first value, x to 5 (not an edge one).
-    They were already settled before the blocks waited, so ``always @* o =
-    w % 3;`` left o x on every engine (ivtest pr2986528). A variable's
-    initializer is left alone: Icarus wakes on it under -g2005, not -g2012."""
-    params = {p.name for p in module.parameters}
+    """The signals continuous assignments drive at time 0 -- of a constant
+    (``wire w = 8'h5;``, ``assign p = P;``) or of variables not yet written
+    (``assign d = a <<< 2;``: ``x..x00``) -- and those that read them
+    through other continuous assignments (``assign b = w + 1;``). Every
+    engine's bootstrap wakes the combinational blocks reading those whose
+    value isn't all x or z, as the drives before the first run do: Icarus
+    evaluates each continuous assignment at time 0 and wakes an ``always
+    @*`` or ``always @(w)`` on the net's first value, x to 5 (not an edge
+    one). They were already settled before the blocks waited, so ``always
+    @* o = w % 3;`` left o x on every engine (ivtest pr2986528), and
+    ``always @(d)`` missed d's first value (pr1002a). One reading a
+    variable's initializer is left alone: Icarus wakes on it under -g2005,
+    not -g2012."""
+    initialized = {v.name for v in module.variables if v.initial_value is not None}
     readers: dict[str, list[ContinuousAssign]] = {}
     out: set[str] = set()
     for assign in module.continuous_assigns:
         reads = _collect_reads(assign.rhs)
-        if reads <= params and not has_impure_call(assign.rhs):
+        if reads & initialized:
+            continue  # (nor through its fan-out: `u8.w6 = u8.aa` reads the instance prefix `u8` too)
+        if not has_impure_call(assign.rhs):
             out |= _lhs_base_names(assign.lhs)
-        for name in reads - params:
+        for name in reads:
             readers.setdefault(name, []).append(assign)
     frontier = list(out)
     while frontier:

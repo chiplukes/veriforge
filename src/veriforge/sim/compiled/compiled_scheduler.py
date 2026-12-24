@@ -1262,7 +1262,7 @@ class CompiledScheduler(EventQueueMixin, CoroutineMixin):  # cm:f8e1c2
 
         # (A coroutine's `@(...)`/`wait` the start-up changes fired.)
         if not self._stopped:
-            self._coro_poll_waits()
+            self._coro_poll_waits(first=True)
         self._coro_postponed(final=self._stopped)
 
         while self._event_queue and not self._stopped:

@@ -763,7 +763,15 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
             self._combo_bootstrapped = True
             # (Drives before this first run() wake the combinational blocks
             # reading them -- not as edges, as before.)
-            drives = boot_drives | self._pending_drives | self._constant_drives()
+            # Continuous-assign values wake their readers with the initial
+            # blocks' changes, in `_fire_initial_edges` (as on reference): a
+            # separate wake here ran `always @* $display(out, in);` twice at
+            # t=0 for `assign out = in;` (ivtest stask_sens_null_arg).
+            constant = self._constant_drives()
+            if self._pre_initial is not None:
+                self._initial_dirty |= constant
+                constant = set()
+            drives = boot_drives | self._pending_drives | constant
             self._pending_drives.clear()
             self._bootstrap_combos(drives)
 
@@ -786,7 +794,7 @@ class VMScheduler(EventQueueMixin, CoroutineMixin):  # cm:6d8a2f
         self._fire_time_step_callback()
 
         # (A coroutine's `@(...)`/`wait` the start-up changes fired.)
-        self._coro_poll_waits()
+        self._coro_poll_waits(first=True)
         self._coro_postponed()
 
         # Run event loop. (After a `$finish` at t=0: only the rest of t=0.)

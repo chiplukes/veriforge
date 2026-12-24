@@ -2622,9 +2622,10 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
     re-applying its active selects, so the selected bits keep the assigned
     value at once (they used to take the one-time assignment, which the
     next write of ``q`` overwrote); a ``deassign``/``release`` of ``q`` or
-    of a select also ends each select it overlaps. Other targets (a concatenation, a
-    select of a net other than a driven array element, an undriven net) keep
-    the old one-time assignment.
+    of a select also ends each select it overlaps. A net nothing drives (no
+    continuous assignment, no instance connection) is forced like a driven
+    one, its unforced value z. Other targets (a concatenation, a select of a
+    net other than a driven array element) keep the old one-time assignment.
     """
     from veriforge.model.behavioral import AlwaysBlock, SensitivityType  # noqa: PLC0415
     from veriforge.model.expressions import TernaryOp  # noqa: PLC0415
@@ -2694,8 +2695,20 @@ def lower_procedural_assign(module: Module) -> Module:  # noqa: PLR0915
         for node in a.lhs.walk()
         if isinstance(node, Identifier) and not node.hierarchy
     }
+    # (A net nothing drives -- no continuous assignment, no gate or instance
+    # connection -- is forced the same way: its unforced value is z, and a
+    # force follows its expression; it was a one-time assignment: ivtest
+    # pr245's `force iodata = i;` then `i = i + 1`.)
+    connected = {
+        node.name
+        for inst in module.instances
+        for node in inst.walk()
+        if isinstance(node, Identifier) and not node.hierarchy
+    }
     retargetable = {
-        name for name, net in nets.items() if isinstance(net, Net) and not net.dimensions and name in lhs_names
+        name
+        for name, net in nets.items()
+        if isinstance(net, Net) and not net.dimensions and (name in lhs_names or name not in connected)
     }
     forced_nets: dict[str, list[str]] = {}  # net -> its keys (whole, selects, a deposit)
     forced_selects: dict[str, tuple[int, int, int]] = {}  # select key -> (net width, low position, width)
